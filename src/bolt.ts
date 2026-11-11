@@ -1,0 +1,542 @@
+import type { DatabaseSync } from 'node:sqlite';
+import type { Config } from './config.js';
+import { ADULT_AGE, ageOn, checkAge, isValidDate, localDate } from './core/age.js';
+import { eligibleFor, type Campaign } from './core/campaigns.js';
+import { SMS } from './core/messages.js';
+import { decideProfile, isPremium, type Profile } from './core/policy.js';
+import { applyPaymentEvent, type PaymentEvent, type Subscription, type SubscriptionStatus } from './core/subscription.js';
+import { hashToken, newId, newToken, safeEqual } from './core/tokens.js';
+import { transaction } from './db.js';
+import type { NetworkGateway } from './gateways/network.js';
+import type { Payer, PaymentProvider } from './gateways/payments.js';
+import { AdmobVerificationError, verifyAdmobCallback, type AdmobKeyStore } from './verify/admob.js';
+
+export class BoltError extends Error {
+  constructor(
+    readonly code: string,
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export interface BoltDeps {
+  db: DatabaseSync;
+  config: Config;
+  network: NetworkGateway;
+  payments: PaymentProvider;
+  admobKeys: AdmobKeyStore;
+  now?: () => Date;
+}
+
+export interface MemberStatus {
+  memberId: string;
+  plan: 'premium' | 'free';
+  profile: Profile;
+  /** False while the network hasn't confirmed the latest profile or data credits. The next tick retries. */
+  networkSynced: boolean;
+  bucketMb: number;
+  premiumUntil: string | null;
+  subscription: SubscriptionStatus | null;
+  isMinor: boolean;
+  messagesLeftToday: number;
+}
+
+type CreditSource = 'welcome' | 'courtesy' | 'admob' | 'direct';
+type CreditOutcome = 'credited' | 'daily_cap' | 'not_eligible';
+
+interface MemberRow {
+  id: string;
+  birth_date: string;
+  parental_consent_ref: string | null;
+  token_hash: string;
+  sim_id: string;
+  activation_code: string;
+  bucket_mb: number;
+  bucket_updated_at: string;
+  applied_profile: Profile | null;
+  created_at: string;
+}
+
+interface SubscriptionRow {
+  member_id: string;
+  status: SubscriptionStatus;
+  paid_through: string | null;
+  failed_attempts: number;
+  next_retry_at: string | null;
+}
+
+interface CreditRow {
+  transaction_id: string;
+  mb: number;
+}
+
+interface CampaignRow {
+  id: string;
+  sponsor: string;
+  creative_url: string;
+  duration_sec: number;
+  category: string;
+  min_age: number;
+}
+
+interface ViewRow {
+  id: string;
+  member_id: string;
+  token_hash: string;
+  started_at: string;
+  duration_sec: number;
+  completed_at: string | null;
+}
+
+const toCampaign = (r: CampaignRow): Campaign => ({
+  id: r.id,
+  sponsor: r.sponsor,
+  creativeUrl: r.creative_url,
+  durationSec: r.duration_sec,
+  category: r.category,
+  minAge: r.min_age,
+});
+
+export class Bolt {
+  private readonly db: DatabaseSync;
+  private readonly config: Config;
+
+  constructor(private readonly deps: BoltDeps) {
+    this.db = deps.db;
+    this.config = deps.config;
+  }
+
+  // ---------------------------------------------------------------- members
+
+  async signup(input: { birthDate: string; parentalConsentRef?: string }) {
+    if (!isValidDate(input.birthDate)) {
+      throw new BoltError('invalid_birth_date', 400, 'Birth date must be a real date written as YYYY-MM-DD.');
+    }
+    const decision = checkAge(input.birthDate, this.today(), this.config.minAge, Boolean(input.parentalConsentRef));
+    if (!decision.allowed) {
+      throw decision.reason === 'below_min_age'
+        ? new BoltError('below_min_age', 403, `BOLT is open to members aged ${this.config.minAge} and over.`)
+        : new BoltError('parental_consent_required', 403, 'Members under 16 need verified consent from a parent or guardian.');
+    }
+
+    const memberId = newId('mbr');
+    let esim: { simId: string; activationCode: string };
+    try {
+      esim = await this.deps.network.provisionEsim(memberId);
+    } catch {
+      throw new BoltError('esim_unavailable', 503, 'We could not create your eSIM right now. Try again in a few minutes.');
+    }
+
+    const token = newToken();
+    const now = this.now();
+    transaction(this.db, () => {
+      this.db
+        .prepare(
+          `INSERT INTO members (id, birth_date, parental_consent_ref, token_hash, sim_id, activation_code, bucket_mb, bucket_updated_at, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          memberId,
+          input.birthDate,
+          decision.age < 16 ? (input.parentalConsentRef ?? null) : null,
+          hashToken(token),
+          esim.simId,
+          esim.activationCode,
+          this.config.welcomeBucketMb,
+          now.toISOString(),
+          now.toISOString(),
+        );
+      if (this.config.welcomeBucketMb > 0) {
+        this.insertCredit(memberId, `welcome:${memberId}`, 'welcome', 'credited', this.config.welcomeBucketMb, now);
+      }
+      this.logEvent(memberId, 'member.created', { isMinor: decision.isMinor });
+    });
+
+    await this.reconcile(memberId);
+    return { memberId, token, esim, status: this.status(memberId) };
+  }
+
+  /** Member id for an app token, or null. */
+  authenticate(token: string): string | null {
+    const row = this.db.prepare('SELECT id FROM members WHERE token_hash = ?').get(hashToken(token)) as { id: string } | undefined;
+    return row?.id ?? null;
+  }
+
+  status(memberId: string): MemberStatus {
+    const m = this.member(memberId);
+    const sub = this.subscription(memberId);
+    const profile = decideProfile({ paidThrough: sub?.paidThrough ?? null, bucketMb: m.bucket_mb }, this.now());
+    const premium = profile === 'PREMIUM_MAX';
+    return {
+      memberId,
+      plan: premium ? 'premium' : 'free',
+      profile,
+      networkSynced: m.applied_profile === profile && this.unpushedCredits(memberId).length === 0,
+      bucketMb: m.bucket_mb,
+      premiumUntil: premium ? (sub?.paidThrough ?? null) : null,
+      subscription: sub?.status ?? null,
+      isMinor: ageOn(m.birth_date, this.today()) < ADULT_AGE,
+      messagesLeftToday: premium ? 0 : Math.max(0, this.config.dailyMessageCap - this.adCreditsToday(memberId)),
+    };
+  }
+
+  // ------------------------------------------------- sponsored messages: direct
+
+  /** Start a direct-sold sponsored message. The app plays it, then calls completeView with the token. */
+  startView(memberId: string) {
+    const m = this.member(memberId);
+    const st = this.status(memberId);
+    if (st.plan === 'premium') throw new BoltError('premium_member', 409, "Premium members don't get sponsored messages.");
+    if (st.messagesLeftToday <= 0) {
+      throw new BoltError('daily_cap', 429, `You've watched today's ${this.config.dailyMessageCap} messages. More tomorrow.`);
+    }
+
+    const age = ageOn(m.birth_date, this.today());
+    const campaigns = (this.db.prepare('SELECT * FROM campaigns WHERE active = 1 ORDER BY id').all() as unknown as CampaignRow[])
+      .map(toCampaign)
+      .filter((c) => eligibleFor(c, age));
+    if (campaigns.length === 0) throw new BoltError('no_campaign', 404, 'No sponsored messages are available right now.');
+
+    // Rotate: the campaign this member has seen least today goes first.
+    const shown = this.viewsToday(memberId);
+    const [campaign] = [...campaigns].sort((a, b) => (shown.get(a.id) ?? 0) - (shown.get(b.id) ?? 0));
+    if (!campaign) throw new BoltError('no_campaign', 404, 'No sponsored messages are available right now.');
+
+    const viewId = newId('view');
+    const viewToken = newToken();
+    const now = this.now();
+    this.db
+      .prepare('INSERT INTO views (id, member_id, campaign_id, token_hash, started_at, duration_sec) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(viewId, memberId, campaign.id, hashToken(viewToken), now.toISOString(), campaign.durationSec);
+
+    return {
+      viewId,
+      viewToken,
+      campaign: { id: campaign.id, sponsor: campaign.sponsor, creativeUrl: campaign.creativeUrl, durationSec: campaign.durationSec },
+      rewardMb: this.config.mbPerMessage,
+      expiresAt: new Date(now.getTime() + this.config.viewTokenTtlSec * 1000).toISOString(),
+    };
+  }
+
+  /**
+   * Credit data for a direct-sold message, but only if this server issued the
+   * view, the token matches, it is used once, and the full duration has passed.
+   */
+  async completeView(memberId: string, viewId: string, viewToken: string) {
+    const view = this.db.prepare('SELECT * FROM views WHERE id = ? AND member_id = ?').get(viewId, memberId) as ViewRow | undefined;
+    if (!view) throw new BoltError('unknown_view', 404, 'That sponsored message was not found.');
+    if (!safeEqual(view.token_hash, hashToken(viewToken))) throw new BoltError('bad_view_token', 403, 'The view token does not match.');
+    if (view.completed_at) throw new BoltError('already_completed', 409, 'This message has already been rewarded.');
+
+    const elapsedMs = this.now().getTime() - Date.parse(view.started_at);
+    if (elapsedMs < view.duration_sec * 1000) throw new BoltError('too_early', 409, "The message hasn't finished yet.");
+    if (elapsedMs > this.config.viewTokenTtlSec * 1000) throw new BoltError('view_expired', 410, 'This message expired. Start a new one.');
+
+    const marked = this.db
+      .prepare('UPDATE views SET completed_at = ? WHERE id = ? AND completed_at IS NULL')
+      .run(this.now().toISOString(), viewId);
+    if (Number(marked.changes) !== 1) throw new BoltError('already_completed', 409, 'This message has already been rewarded.');
+
+    return this.creditAd(memberId, 'direct', `view:${viewId}`);
+  }
+
+  // ------------------------------------------------- sponsored messages: AdMob
+
+  /** Handle an AdMob server-side verification callback. rawQuery is the query string exactly as received. */
+  async handleAdmobCallback(rawQuery: string) {
+    let reward;
+    try {
+      reward = await verifyAdmobCallback(rawQuery, this.deps.admobKeys);
+    } catch (err) {
+      if (err instanceof AdmobVerificationError) throw new BoltError('invalid_signature', 403, err.message);
+      throw err;
+    }
+    // Google signs callbacks for every publisher with the same keys. Only BOLT's own ad units count.
+    if (!this.config.admobAdUnits.includes(reward.adUnit)) {
+      throw new BoltError('unknown_ad_unit', 403, 'This ad unit does not belong to BOLT.');
+    }
+    const result = await this.creditAd(reward.userId, 'admob', `admob:${reward.transactionId}`);
+    return { outcome: result.outcome, mb: result.mb };
+  }
+
+  // ---------------------------------------------------------------- network
+
+  /**
+   * Apply a balance report from the MVNE. Reports older than BOLT's last change
+   * to the bucket are ignored. When the bucket runs out the member drops to
+   * LIFELINE_128K and gets a service text; they are never disconnected.
+   */
+  async applyNetworkBalance(input: { simId: string; remainingMb: number; observedAt: string }) {
+    const m = this.db.prepare('SELECT * FROM members WHERE sim_id = ?').get(input.simId) as MemberRow | undefined;
+    if (!m) throw new BoltError('unknown_sim', 404, 'No member has that SIM.');
+    const observed = Date.parse(input.observedAt);
+    if (Number.isNaN(observed)) throw new BoltError('invalid_observed_at', 400, 'observedAt must be an ISO timestamp.');
+    if (observed < Date.parse(m.bucket_updated_at)) return { applied: false, reason: 'stale', status: this.status(m.id) };
+
+    const now = this.now();
+    const paidThrough = this.subscription(m.id)?.paidThrough ?? null;
+    const before = decideProfile({ paidThrough, bucketMb: m.bucket_mb }, now);
+
+    // Credits the network hasn't received yet are not in its balance; keep them.
+    const pending = this.unpushedCredits(m.id).reduce((sum, c) => sum + c.mb, 0);
+    const bucketMb = input.remainingMb + pending;
+    this.db
+      .prepare('UPDATE members SET bucket_mb = ?, bucket_updated_at = ? WHERE id = ?')
+      .run(bucketMb, new Date(observed).toISOString(), m.id);
+    const after = decideProfile({ paidThrough, bucketMb }, now);
+
+    await this.reconcile(m.id);
+    if (before === 'FREE_1M' && after === 'LIFELINE_128K') await this.sendSms(m, SMS.bucketEmpty);
+    return { applied: true, status: this.status(m.id) };
+  }
+
+  /**
+   * Make the network match BOLT's records: push data credits the network
+   * hasn't confirmed, then the speed profile. Safe to call any time; failures
+   * are logged and retried on the next tick.
+   */
+  async reconcile(memberId: string): Promise<boolean> {
+    const m = this.member(memberId);
+    try {
+      for (const credit of this.unpushedCredits(memberId)) {
+        await this.deps.network.creditBucket(m.sim_id, credit.mb, credit.transaction_id);
+        this.db.prepare('UPDATE credits SET pushed_at = ? WHERE transaction_id = ?').run(this.now().toISOString(), credit.transaction_id);
+      }
+      const current = this.member(memberId);
+      const paidThrough = this.subscription(memberId)?.paidThrough ?? null;
+      const desired = decideProfile({ paidThrough, bucketMb: current.bucket_mb }, this.now());
+      if (current.applied_profile !== desired) {
+        await this.deps.network.setProfile(m.sim_id, desired);
+        this.db.prepare('UPDATE members SET applied_profile = ? WHERE id = ?').run(desired, memberId);
+        this.logEvent(memberId, 'profile.applied', { from: current.applied_profile, to: desired });
+      }
+      return true;
+    } catch (err) {
+      this.logEvent(memberId, 'network.sync_failed', { error: String(err) });
+      return false;
+    }
+  }
+
+  async reconcileAll(): Promise<{ checked: number; failed: number }> {
+    const ids = (this.db.prepare('SELECT id FROM members').all() as { id: string }[]).map((r) => r.id);
+    let failed = 0;
+    for (const id of ids) if (!(await this.reconcile(id))) failed++;
+    return { checked: ids.length, failed };
+  }
+
+  // ---------------------------------------------------------------- premium
+
+  async startPremium(memberId: string): Promise<{ checkoutUrl: string; payer: Payer; amountCents: number }> {
+    const st = this.status(memberId);
+    if (st.plan === 'premium') throw new BoltError('already_premium', 409, "You're already on BOLT premium.");
+    // Under-18s can't take on a monthly contract themselves: a parent pays.
+    const payer: Payer = st.isMinor ? 'parent' : 'member';
+    const amountCents = this.config.premiumPriceCents;
+    const { checkoutUrl } = await this.deps.payments.createFirstPayment({ memberId, amountCents, payer });
+    return { checkoutUrl, payer, amountCents };
+  }
+
+  /**
+   * Apply a payment result. A failed payment never bars the SIM: the member
+   * drops to BOLT free (with a small courtesy bucket if theirs is empty), gets
+   * a service text, and BOLT retries on the configured schedule without fees.
+   */
+  async applyPaymentEvent(input: { eventId: string; memberId: string; event: PaymentEvent }) {
+    const m = this.member(input.memberId);
+    const now = this.now();
+    const event: PaymentEvent =
+      input.event.type === 'payment.succeeded'
+        ? { type: 'payment.succeeded', paidThrough: this.normalizeTimestamp(input.event.paidThrough) }
+        : input.event;
+
+    const change = transaction(this.db, () => {
+      if (this.db.prepare('SELECT 1 FROM payment_events WHERE event_id = ?').get(input.eventId)) return null;
+      this.db
+        .prepare('INSERT INTO payment_events (event_id, member_id, type, received_at) VALUES (?, ?, ?, ?)')
+        .run(input.eventId, m.id, event.type, now.toISOString());
+
+      const prev = this.subscription(m.id);
+      const next = applyPaymentEvent(prev, event, now, this.config.retryDelaysHours);
+      if (next) this.saveSubscription(m.id, next, now);
+
+      const droppedToFree = event.type === 'payment.failed' && next?.failedAttempts === 1 && !isPremium(next.paidThrough, now);
+      if (droppedToFree && m.bucket_mb === 0 && this.config.courtesyBucketMb > 0) {
+        this.insertCredit(m.id, `courtesy:${input.eventId}`, 'courtesy', 'credited', this.config.courtesyBucketMb, now);
+        this.db
+          .prepare('UPDATE members SET bucket_mb = bucket_mb + ?, bucket_updated_at = ? WHERE id = ?')
+          .run(this.config.courtesyBucketMb, now.toISOString(), m.id);
+      }
+      this.logEvent(m.id, event.type, { from: prev?.status ?? null, to: next?.status ?? null });
+      return { prev, next, droppedToFree };
+    });
+    if (!change) return { duplicate: true, status: this.status(m.id) };
+
+    await this.reconcile(m.id);
+    if (change.droppedToFree && change.prev?.status === 'active') await this.sendSms(m, SMS.paymentFailed);
+    if (event.type === 'payment.succeeded' && (change.prev?.status === 'past_due' || change.prev?.status === 'lapsed')) {
+      await this.sendSms(m, SMS.paymentRecovered);
+    }
+    return { duplicate: false, status: this.status(m.id) };
+  }
+
+  /** Ask the payment provider to retry every past-due subscription whose retry time has come. */
+  async runDueRetries(): Promise<number> {
+    const now = this.now().toISOString();
+    const due = this.db
+      .prepare("SELECT * FROM subscriptions WHERE status = 'past_due' AND next_retry_at IS NOT NULL AND next_retry_at <= ?")
+      .all(now) as unknown as SubscriptionRow[];
+    let started = 0;
+    for (const s of due) {
+      try {
+        await this.deps.payments.chargeRecurring({
+          memberId: s.member_id,
+          amountCents: this.config.premiumPriceCents,
+          idempotencyKey: `retry:${s.member_id}:${s.failed_attempts}`,
+        });
+        // The result arrives as a payment event, which schedules the next retry if needed.
+        this.db.prepare('UPDATE subscriptions SET next_retry_at = NULL, updated_at = ? WHERE member_id = ?').run(now, s.member_id);
+        started++;
+      } catch (err) {
+        this.logEvent(s.member_id, 'payment.retry_not_started', { error: String(err) });
+      }
+    }
+    return started;
+  }
+
+  /** Periodic work: payment retries, then bring the network in line (expired premium periods, failed pushes). */
+  async tick() {
+    const retries = await this.runDueRetries();
+    const sync = await this.reconcileAll();
+    return { retries, ...sync };
+  }
+
+  // -------------------------------------------------------------- campaigns
+
+  addCampaign(input: { id?: string; sponsor: string; creativeUrl: string; durationSec: number; category: string; minAge?: number }) {
+    const id = input.id ?? newId('cmp');
+    this.db
+      .prepare('INSERT INTO campaigns (id, sponsor, creative_url, duration_sec, category, min_age) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(id, input.sponsor, input.creativeUrl, input.durationSec, input.category.toLowerCase(), input.minAge ?? 0);
+    return { id };
+  }
+
+  // ---------------------------------------------------------------- helpers
+
+  private async creditAd(memberId: string, source: 'admob' | 'direct', transactionId: string) {
+    const now = this.now();
+    const result = transaction(this.db, () => {
+      if (this.db.prepare('SELECT 1 FROM credits WHERE transaction_id = ?').get(transactionId)) {
+        return { outcome: 'duplicate' as const, mb: 0 };
+      }
+      this.member(memberId);
+      let outcome: CreditOutcome = 'credited';
+      let mb = this.config.mbPerMessage;
+      if (isPremium(this.subscription(memberId)?.paidThrough ?? null, now)) {
+        outcome = 'not_eligible';
+        mb = 0;
+      } else if (this.adCreditsToday(memberId) >= this.config.dailyMessageCap) {
+        outcome = 'daily_cap';
+        mb = 0;
+      }
+      this.insertCredit(memberId, transactionId, source, outcome, mb, now);
+      if (mb > 0) {
+        this.db
+          .prepare('UPDATE members SET bucket_mb = bucket_mb + ?, bucket_updated_at = ? WHERE id = ?')
+          .run(mb, now.toISOString(), memberId);
+      }
+      return { outcome, mb };
+    });
+    if (result.mb > 0) await this.reconcile(memberId);
+    return { ...result, status: this.status(memberId) };
+  }
+
+  private member(memberId: string): MemberRow {
+    const row = this.db.prepare('SELECT * FROM members WHERE id = ?').get(memberId) as MemberRow | undefined;
+    if (!row) throw new BoltError('unknown_member', 404, 'Member not found.');
+    return row;
+  }
+
+  private subscription(memberId: string): Subscription | null {
+    const row = this.db.prepare('SELECT * FROM subscriptions WHERE member_id = ?').get(memberId) as SubscriptionRow | undefined;
+    if (!row) return null;
+    return { status: row.status, paidThrough: row.paid_through, failedAttempts: row.failed_attempts, nextRetryAt: row.next_retry_at };
+  }
+
+  private saveSubscription(memberId: string, s: Subscription, now: Date) {
+    this.db
+      .prepare(
+        `INSERT INTO subscriptions (member_id, status, paid_through, failed_attempts, next_retry_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT (member_id) DO UPDATE SET
+           status = excluded.status, paid_through = excluded.paid_through, failed_attempts = excluded.failed_attempts,
+           next_retry_at = excluded.next_retry_at, updated_at = excluded.updated_at`,
+      )
+      .run(memberId, s.status, s.paidThrough, s.failedAttempts, s.nextRetryAt, now.toISOString());
+  }
+
+  private insertCredit(memberId: string, transactionId: string, source: CreditSource, outcome: CreditOutcome, mb: number, now: Date) {
+    this.db
+      .prepare('INSERT INTO credits (transaction_id, member_id, source, outcome, mb, local_day, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(transactionId, memberId, source, outcome, mb, localDate(now, this.config.timezone), now.toISOString());
+  }
+
+  private unpushedCredits(memberId: string): CreditRow[] {
+    return this.db
+      .prepare('SELECT transaction_id, mb FROM credits WHERE member_id = ? AND pushed_at IS NULL AND mb > 0 ORDER BY created_at')
+      .all(memberId) as unknown as CreditRow[];
+  }
+
+  private adCreditsToday(memberId: string): number {
+    const row = this.db
+      .prepare(
+        "SELECT COUNT(*) AS n FROM credits WHERE member_id = ? AND local_day = ? AND outcome = 'credited' AND source IN ('admob', 'direct')",
+      )
+      .get(memberId, this.today()) as { n: number };
+    return row.n;
+  }
+
+  private viewsToday(memberId: string): Map<string, number> {
+    const since = new Date(this.now().getTime() - 36 * 3_600_000).toISOString();
+    const rows = this.db
+      .prepare('SELECT campaign_id, started_at FROM views WHERE member_id = ? AND started_at >= ?')
+      .all(memberId, since) as { campaign_id: string; started_at: string }[];
+    const today = this.today();
+    const counts = new Map<string, number>();
+    for (const r of rows) {
+      if (localDate(new Date(r.started_at), this.config.timezone) !== today) continue;
+      counts.set(r.campaign_id, (counts.get(r.campaign_id) ?? 0) + 1);
+    }
+    return counts;
+  }
+
+  private async sendSms(m: MemberRow, text: string) {
+    try {
+      await this.deps.network.sendServiceSms(m.sim_id, text);
+      this.logEvent(m.id, 'sms.sent', { text });
+    } catch (err) {
+      this.logEvent(m.id, 'sms.failed', { text, error: String(err) });
+    }
+  }
+
+  private logEvent(memberId: string | null, type: string, detail: unknown) {
+    this.db
+      .prepare('INSERT INTO events (member_id, type, detail, at) VALUES (?, ?, ?, ?)')
+      .run(memberId, type, JSON.stringify(detail), this.now().toISOString());
+  }
+
+  private normalizeTimestamp(value: string): string {
+    const t = Date.parse(value);
+    if (Number.isNaN(t)) throw new BoltError('invalid_timestamp', 400, `Not a valid timestamp: ${value}`);
+    return new Date(t).toISOString();
+  }
+
+  private now(): Date {
+    return this.deps.now ? this.deps.now() : new Date();
+  }
+
+  private today(): string {
+    return localDate(this.now(), this.config.timezone);
+  }
+}

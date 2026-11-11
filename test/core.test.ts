@@ -1,0 +1,98 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import { ageOn, checkAge, isValidDate, localDate } from '../src/core/age.js';
+import { eligibleFor } from '../src/core/campaigns.js';
+import { decideProfile, PROFILES } from '../src/core/policy.js';
+import { applyPaymentEvent, type Subscription } from '../src/core/subscription.js';
+
+const NOW = new Date('2026-11-11T09:00:00Z');
+const FUTURE = '2026-12-11T09:00:00.000Z';
+const PAST = '2026-11-01T09:00:00.000Z';
+
+describe('decideProfile', () => {
+  it('gives premium speed only while a paid period is running', () => {
+    assert.equal(decideProfile({ paidThrough: FUTURE, bucketMb: 0 }, NOW), 'PREMIUM_MAX');
+    assert.equal(decideProfile({ paidThrough: PAST, bucketMb: 0 }, NOW), 'LIFELINE_128K');
+    assert.equal(decideProfile({ paidThrough: PAST, bucketMb: 20 }, NOW), 'FREE_1M');
+    assert.equal(decideProfile({ paidThrough: null, bucketMb: 1 }, NOW), 'FREE_1M');
+  });
+
+  it('never returns anything outside the three profiles, whatever the state', () => {
+    for (const paidThrough of [null, PAST, FUTURE, 'not a date']) {
+      for (const bucketMb of [0, 1, 50, 10_000]) {
+        assert.ok(PROFILES.includes(decideProfile({ paidThrough, bucketMb }, NOW)));
+      }
+    }
+  });
+});
+
+describe('applyPaymentEvent', () => {
+  const delays = [24, 72, 168];
+  const active: Subscription = { status: 'active', paidThrough: PAST, failedAttempts: 0, nextRetryAt: null };
+
+  it('schedules retries, then lapses to free without fees', () => {
+    let s = applyPaymentEvent(active, { type: 'payment.failed' }, NOW, delays);
+    assert.deepEqual(s, { ...active, status: 'past_due', failedAttempts: 1, nextRetryAt: '2026-11-12T09:00:00.000Z' });
+    s = applyPaymentEvent(s, { type: 'payment.failed' }, NOW, delays);
+    assert.equal(s?.nextRetryAt, '2026-11-14T09:00:00.000Z');
+    s = applyPaymentEvent(s, { type: 'payment.failed' }, NOW, delays);
+    assert.equal(s?.nextRetryAt, '2026-11-18T09:00:00.000Z');
+    s = applyPaymentEvent(s, { type: 'payment.failed' }, NOW, delays);
+    assert.deepEqual(s, { ...active, status: 'lapsed', failedAttempts: 4, nextRetryAt: null });
+    // A lapsed subscription is not charged again on its own.
+    assert.deepEqual(applyPaymentEvent(s, { type: 'payment.failed' }, NOW, delays), s);
+  });
+
+  it('a failed first payment creates no subscription', () => {
+    assert.equal(applyPaymentEvent(null, { type: 'payment.failed' }, NOW, delays), null);
+  });
+
+  it('a late payment restores premium and clears retries', () => {
+    const pastDue: Subscription = { status: 'past_due', paidThrough: PAST, failedAttempts: 2, nextRetryAt: FUTURE };
+    assert.deepEqual(applyPaymentEvent(pastDue, { type: 'payment.succeeded', paidThrough: FUTURE }, NOW, delays), {
+      status: 'active',
+      paidThrough: FUTURE,
+      failedAttempts: 0,
+      nextRetryAt: null,
+    });
+  });
+
+  it('never moves paidThrough backwards when events arrive out of order', () => {
+    const s: Subscription = { status: 'active', paidThrough: FUTURE, failedAttempts: 0, nextRetryAt: null };
+    assert.equal(applyPaymentEvent(s, { type: 'payment.succeeded', paidThrough: PAST }, NOW, delays)?.paidThrough, FUTURE);
+  });
+});
+
+describe('age rules', () => {
+  it('counts birthdays correctly', () => {
+    assert.equal(ageOn('2010-11-11', '2026-11-11'), 16);
+    assert.equal(ageOn('2010-11-12', '2026-11-11'), 15);
+    assert.equal(ageOn('2008-02-29', '2026-02-28'), 17);
+  });
+
+  it('validates dates', () => {
+    assert.ok(isValidDate('2010-02-28'));
+    assert.ok(!isValidDate('2010-02-30'));
+    assert.ok(!isValidDate('28-02-2010'));
+  });
+
+  it('needs a parent under 16 and refuses below the minimum age', () => {
+    assert.deepEqual(checkAge('2012-01-01', '2026-11-11', 16, true), { allowed: false, age: 14, reason: 'below_min_age' });
+    assert.deepEqual(checkAge('2012-01-01', '2026-11-11', 13, false), { allowed: false, age: 14, reason: 'parental_consent_required' });
+    assert.deepEqual(checkAge('2012-01-01', '2026-11-11', 13, true), { allowed: true, age: 14, isMinor: true });
+    assert.deepEqual(checkAge('2000-01-01', '2026-11-11', 16, false), { allowed: true, age: 26, isMinor: false });
+  });
+
+  it('uses Amsterdam days for daily limits', () => {
+    // 23:30 UTC on 11 Nov is already 12 Nov in Amsterdam.
+    assert.equal(localDate(new Date('2026-11-11T23:30:00Z'), 'Europe/Amsterdam'), '2026-11-12');
+  });
+});
+
+describe('campaign eligibility', () => {
+  const beer = { id: 'b', sponsor: 'x', creativeUrl: 'x', durationSec: 15, category: 'alcohol', minAge: 0 };
+  it('keeps blocked categories away from minors even if the campaign forgot its age limit', () => {
+    assert.equal(eligibleFor(beer, 17), false);
+    assert.equal(eligibleFor(beer, 18), true);
+  });
+});

@@ -1,0 +1,65 @@
+export interface Config {
+  port: number;
+  host: string;
+  databasePath: string;
+  /** Day boundaries for daily message caps follow this time zone. */
+  timezone: string;
+  /** Youngest age that can join. Under 16 also needs a parent's consent. */
+  minAge: number;
+  welcomeBucketMb: number;
+  mbPerMessage: number;
+  /** One-off data given when a premium payment fails and the member has no bucket left. 0 turns it off. */
+  courtesyBucketMb: number;
+  dailyMessageCap: number;
+  premiumPriceCents: number;
+  /** Delay before each payment retry. After the last one the subscription lapses to BOLT free. */
+  retryDelaysHours: number[];
+  viewTokenTtlSec: number;
+  /** Shared secret for /internal/* endpoints. Empty refuses every internal call. */
+  internalToken: string;
+  admobKeysUrl: string;
+  /** ad_unit values AdMob sends for BOLT's own rewarded ad units. Callbacks for any other unit are refused. */
+  admobAdUnits: string[];
+}
+
+function int(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
+  const raw = env[name];
+  if (raw === undefined || raw === '') return fallback;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 0) throw new Error(`${name} must be a whole number of 0 or more, got "${raw}"`);
+  return value;
+}
+
+function list(env: NodeJS.ProcessEnv, name: string, fallback: string[]): string[] {
+  const raw = env[name];
+  if (raw === undefined || raw === '') return fallback;
+  return raw.split(',').map((s) => s.trim()).filter(Boolean);
+}
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  const minAge = int(env, 'MIN_AGE', 16);
+  if (minAge < 13) throw new Error('MIN_AGE cannot be below 13');
+
+  const retryDelaysHours = list(env, 'RETRY_DELAYS_HOURS', ['24', '72', '168']).map(Number);
+  if (retryDelaysHours.some((h) => !Number.isFinite(h) || h <= 0)) {
+    throw new Error('RETRY_DELAYS_HOURS must be a comma-separated list of positive numbers');
+  }
+
+  return {
+    port: int(env, 'PORT', 3000),
+    host: env.HOST || '127.0.0.1',
+    databasePath: env.DATABASE_PATH || 'bolt.db',
+    timezone: env.TIMEZONE || 'Europe/Amsterdam',
+    minAge,
+    welcomeBucketMb: int(env, 'WELCOME_BUCKET_MB', 50),
+    mbPerMessage: int(env, 'MB_PER_MESSAGE', 50),
+    courtesyBucketMb: int(env, 'COURTESY_BUCKET_MB', 50),
+    dailyMessageCap: int(env, 'DAILY_MESSAGE_CAP', 6),
+    premiumPriceCents: int(env, 'PREMIUM_PRICE_CENTS', 2000),
+    retryDelaysHours,
+    viewTokenTtlSec: int(env, 'VIEW_TOKEN_TTL_SEC', 600),
+    internalToken: env.INTERNAL_TOKEN ?? '',
+    admobKeysUrl: env.ADMOB_KEYS_URL || 'https://www.gstatic.com/admob/reward/verifier-keys.json',
+    admobAdUnits: list(env, 'ADMOB_AD_UNITS', []),
+  };
+}

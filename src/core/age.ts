@@ -1,0 +1,34 @@
+/** Dutch age of digital consent: below it, consent-based processing needs a parent (GDPR art. 8, UAVG art. 5). */
+export const DIGITAL_CONSENT_AGE = 16;
+export const ADULT_AGE = 18;
+
+/** Calendar date (YYYY-MM-DD) of an instant in the given time zone. */
+export function localDate(now: Date, timeZone: string): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
+}
+
+export function isValidDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const d = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === value;
+}
+
+/** Whole years between two YYYY-MM-DD dates. */
+export function ageOn(birthDate: string, today: string): number {
+  const [by = 0, bm = 0, bd = 0] = birthDate.split('-').map(Number);
+  const [ty = 0, tm = 0, td = 0] = today.split('-').map(Number);
+  let age = ty - by;
+  if (tm < bm || (tm === bm && td < bd)) age--;
+  return age;
+}
+
+export type AgeDecision =
+  | { allowed: true; age: number; isMinor: boolean }
+  | { allowed: false; age: number; reason: 'below_min_age' | 'parental_consent_required' };
+
+export function checkAge(birthDate: string, today: string, minAge: number, hasParentalConsent: boolean): AgeDecision {
+  const age = ageOn(birthDate, today);
+  if (age < minAge) return { allowed: false, age, reason: 'below_min_age' };
+  if (age < DIGITAL_CONSENT_AGE && !hasParentalConsent) return { allowed: false, age, reason: 'parental_consent_required' };
+  return { allowed: true, age, isMinor: age < ADULT_AGE };
+}

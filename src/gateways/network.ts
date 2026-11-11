@@ -1,0 +1,60 @@
+import type { Profile } from '../core/policy.js';
+
+/**
+ * What BOLT needs from its MVNE (the platform that runs the core network,
+ * charging and eSIM server on top of the host network). Each MVNE has its own
+ * API; an adapter per MVNE implements this interface.
+ */
+export interface NetworkGateway {
+  /** Order a consumer eSIM profile (GSMA SGP.22). Returns the ICCID and the LPA activation code for the QR. */
+  provisionEsim(memberId: string): Promise<{ simId: string; activationCode: string }>;
+  /** Switch the SIM's speed profile. Must be idempotent. */
+  setProfile(simId: string, profile: Profile): Promise<void>;
+  /** Add data to the SIM's bucket. Must be idempotent by key: the same key never credits twice. */
+  creditBucket(simId: string, mb: number, idempotencyKey: string): Promise<void>;
+  /** Send a service text to the SIM. */
+  sendServiceSms(simId: string, text: string): Promise<void>;
+}
+
+/** In-memory network for development and tests. */
+export class FakeNetwork implements NetworkGateway {
+  readonly profiles = new Map<string, Profile>();
+  readonly buckets = new Map<string, number>();
+  readonly sms: { simId: string; text: string }[] = [];
+  /** Every profile ever applied, in order, per SIM. */
+  readonly profileHistory: { simId: string; profile: Profile }[] = [];
+  /** Set to true to simulate an MVNE outage. */
+  down = false;
+  private readonly appliedKeys = new Set<string>();
+  private seq = 0;
+
+  async provisionEsim(memberId: string) {
+    this.check();
+    this.seq += 1;
+    // 89 = telecom, 31 = Netherlands
+    const simId = `8931${String(this.seq).padStart(15, '0')}`;
+    return { simId, activationCode: `LPA:1$smdp.example.invalid$${memberId.toUpperCase()}` };
+  }
+
+  async setProfile(simId: string, profile: Profile) {
+    this.check();
+    this.profiles.set(simId, profile);
+    this.profileHistory.push({ simId, profile });
+  }
+
+  async creditBucket(simId: string, mb: number, idempotencyKey: string) {
+    this.check();
+    if (this.appliedKeys.has(idempotencyKey)) return;
+    this.appliedKeys.add(idempotencyKey);
+    this.buckets.set(simId, (this.buckets.get(simId) ?? 0) + mb);
+  }
+
+  async sendServiceSms(simId: string, text: string) {
+    this.check();
+    this.sms.push({ simId, text });
+  }
+
+  private check() {
+    if (this.down) throw new Error('MVNE unavailable');
+  }
+}

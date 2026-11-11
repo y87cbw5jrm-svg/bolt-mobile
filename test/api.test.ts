@@ -1,0 +1,288 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import { SMS } from '../src/core/messages.js';
+import { PROFILES } from '../src/core/policy.js';
+import { ADMOB_UNIT, harness, HOUR, INTERNAL, signAdmobQuery } from './helpers.js';
+
+const DAY = 24 * HOUR;
+
+describe('joining', () => {
+  it('a new member gets an eSIM and is online at 1 Mbit/s with a welcome bucket', async () => {
+    const h = harness();
+    const m = await h.join(20);
+    assert.match(m.esim.activationCode, /^LPA:1\$/);
+
+    const me = (await h.app.inject({ method: 'GET', url: '/v1/me', headers: m.auth })).json();
+    assert.equal(me.plan, 'free');
+    assert.equal(me.profile, 'FREE_1M');
+    assert.equal(me.bucketMb, 50);
+    assert.equal(me.networkSynced, true);
+    assert.equal(h.network.profiles.get(m.esim.simId), 'FREE_1M');
+    assert.equal(h.network.buckets.get(m.esim.simId), 50);
+  });
+
+  it('refuses members under the pilot minimum age', async () => {
+    const h = harness();
+    const res = await h.app.inject({ method: 'POST', url: '/v1/members', payload: { birthDate: '2011-06-01' } });
+    assert.equal(res.statusCode, 403);
+    assert.equal(res.json().error, 'below_min_age');
+  });
+
+  it('requires parental consent under 16 when the minimum age is lowered', async () => {
+    const h = harness({ minAge: 13 });
+    const without = await h.app.inject({ method: 'POST', url: '/v1/members', payload: { birthDate: '2012-03-01' } });
+    assert.equal(without.statusCode, 403);
+    assert.equal(without.json().error, 'parental_consent_required');
+
+    const m = await h.join(14, { parentalConsentRef: 'consent-ref-001' });
+    const me = (await h.app.inject({ method: 'GET', url: '/v1/me', headers: m.auth })).json();
+    assert.equal(me.isMinor, true);
+  });
+
+  it('rejects impossible birth dates', async () => {
+    const h = harness();
+    const res = await h.app.inject({ method: 'POST', url: '/v1/members', payload: { birthDate: '2001-02-30' } });
+    assert.equal(res.statusCode, 400);
+  });
+});
+
+describe('direct-sold sponsored messages', () => {
+  it('credits data only after the full message has played, and only once', async () => {
+    const h = harness();
+    const m = await h.join(20);
+    const start = await h.app.inject({ method: 'POST', url: '/v1/me/views', headers: m.auth });
+    assert.equal(start.statusCode, 201);
+    const view = start.json();
+    const complete = (viewToken: string) =>
+      h.app.inject({ method: 'POST', url: `/v1/me/views/${view.viewId}/complete`, headers: m.auth, payload: { viewToken } });
+
+    assert.equal((await complete(view.viewToken)).json().error, 'too_early');
+    h.clock.advance(15_000);
+    assert.equal((await complete('not-the-token')).statusCode, 403);
+
+    const done = await complete(view.viewToken);
+    assert.equal(done.statusCode, 200);
+    assert.equal(done.json().outcome, 'credited');
+    assert.equal(done.json().status.bucketMb, 100);
+    assert.equal(h.network.buckets.get(m.esim.simId), 100);
+
+    assert.equal((await complete(view.viewToken)).json().error, 'already_completed');
+  });
+
+  it('expires views that are completed too late', async () => {
+    const h = harness();
+    const m = await h.join(20);
+    const view = (await h.app.inject({ method: 'POST', url: '/v1/me/views', headers: m.auth })).json();
+    h.clock.advance(601_000);
+    const res = await h.app.inject({
+      method: 'POST',
+      url: `/v1/me/views/${view.viewId}/complete`,
+      headers: m.auth,
+      payload: { viewToken: view.viewToken },
+    });
+    assert.equal(res.statusCode, 410);
+  });
+
+  it("never shows an alcohol campaign to a minor, and rotates campaigns for adults", async () => {
+    const h = harness();
+    const minor = await h.join(17);
+    const adult = await h.join(25);
+    const campaignFor = async (auth: Record<string, string>) =>
+      (await h.app.inject({ method: 'POST', url: '/v1/me/views', headers: auth })).json().campaign.id;
+
+    assert.deepEqual([await campaignFor(minor.auth), await campaignFor(minor.auth), await campaignFor(minor.auth)], [
+      'cmp_bikes',
+      'cmp_bikes',
+      'cmp_bikes',
+    ]);
+    assert.deepEqual(new Set([await campaignFor(adult.auth), await campaignFor(adult.auth)]), new Set(['cmp_beer', 'cmp_bikes']));
+  });
+
+  it('caps messages per Amsterdam day', async () => {
+    const h = harness({ dailyMessageCap: 2 });
+    const m = await h.join(20);
+    for (let i = 0; i < 2; i++) {
+      const v = (await h.app.inject({ method: 'POST', url: '/v1/me/views', headers: m.auth })).json();
+      h.clock.advance(15_000);
+      await h.app.inject({ method: 'POST', url: `/v1/me/views/${v.viewId}/complete`, headers: m.auth, payload: { viewToken: v.viewToken } });
+    }
+    const capped = await h.app.inject({ method: 'POST', url: '/v1/me/views', headers: m.auth });
+    assert.equal(capped.statusCode, 429);
+
+    h.clock.advance(DAY);
+    assert.equal((await h.app.inject({ method: 'POST', url: '/v1/me/views', headers: m.auth })).statusCode, 201);
+  });
+});
+
+describe('AdMob rewarded ads', () => {
+  const callback = (h: ReturnType<typeof harness>, params: Record<string, string>) =>
+    h.app.inject({ method: 'GET', url: `/v1/rewards/admob?${signAdmobQuery(params, h.privateKey)}` });
+
+  it('credits a verified callback once, and refuses replays, forgeries and other publishers', async () => {
+    const h = harness();
+    const m = await h.join(20);
+    const params = { ad_network: '5450213213286189855', ad_unit: ADMOB_UNIT, transaction_id: 'tx-1', user_id: m.memberId, reward_amount: '1', reward_item: 'message', timestamp: '1762851600000' };
+
+    const first = await callback(h, params);
+    assert.equal(first.statusCode, 200);
+    assert.deepEqual(first.json(), { outcome: 'credited', mb: 50 });
+
+    const replay = await callback(h, params);
+    assert.deepEqual(replay.json(), { outcome: 'duplicate', mb: 0 });
+
+    const otherApp = await callback(h, { ...params, ad_unit: '9999999999', transaction_id: 'tx-2' });
+    assert.equal(otherApp.statusCode, 403);
+    assert.equal(otherApp.json().error, 'unknown_ad_unit');
+
+    const forged = signAdmobQuery({ ...params, transaction_id: 'tx-3' }, h.privateKey).replace('tx-3', 'tx-4');
+    const forgedRes = await h.app.inject({ method: 'GET', url: `/v1/rewards/admob?${forged}` });
+    assert.equal(forgedRes.statusCode, 403);
+    assert.equal(forgedRes.json().error, 'invalid_signature');
+
+    const me = (await h.app.inject({ method: 'GET', url: '/v1/me', headers: m.auth })).json();
+    assert.equal(me.bucketMb, 100);
+  });
+});
+
+describe('never cut off', () => {
+  it('drops to 128 kbit/s when data runs out and sends a service text with no sponsor in it', async () => {
+    const h = harness();
+    const m = await h.join(20);
+    const res = await h.balance(m.esim.simId, 0);
+    assert.equal(res.json().status.profile, 'LIFELINE_128K');
+    assert.equal(h.network.profiles.get(m.esim.simId), 'LIFELINE_128K');
+    assert.deepEqual(h.network.sms, [{ simId: m.esim.simId, text: SMS.bucketEmpty }]);
+  });
+
+  it('ignores balance reports older than the latest credit', async () => {
+    const h = harness();
+    const m = await h.join(20);
+    const reportedAt = new Date(h.clock.now().getTime() - 60_000).toISOString();
+    const res = await h.balance(m.esim.simId, 0, reportedAt);
+    assert.equal(res.json().applied, false);
+    assert.equal(res.json().status.profile, 'FREE_1M');
+  });
+
+  it('a failed premium payment downgrades to free, retries without fees, and never bars the SIM', async () => {
+    const h = harness();
+    const m = await h.join(25);
+    const sim = m.esim.simId;
+    const status = async () => (await h.app.inject({ method: 'GET', url: '/v1/me', headers: m.auth })).json();
+    const in30Days = () => new Date(h.clock.now().getTime() + 30 * DAY).toISOString();
+
+    await h.payment(m.memberId, 'pay-1', 'payment.succeeded', in30Days());
+    assert.equal(h.network.profiles.get(sim), 'PREMIUM_MAX');
+    await h.balance(sim, 0);
+    assert.equal(h.network.sms.length, 0, 'no data-empty text while premium');
+
+    // The paid month ends before the renewal result arrives: speed drops, the line stays up.
+    h.clock.advance(30 * DAY + HOUR);
+    await h.bolt.tick();
+    assert.equal(h.network.profiles.get(sim), 'LIFELINE_128K');
+
+    // Renewal fails: courtesy data, one service text, retry tomorrow.
+    await h.payment(m.memberId, 'pay-2', 'payment.failed');
+    let me = await status();
+    assert.equal(me.profile, 'FREE_1M');
+    assert.equal(me.bucketMb, 50);
+    assert.equal(me.subscription, 'past_due');
+    assert.deepEqual(h.network.sms.map((s) => s.text), [SMS.paymentFailed]);
+
+    // The same webhook delivered twice changes nothing.
+    assert.equal((await h.payment(m.memberId, 'pay-2', 'payment.failed')).json().duplicate, true);
+
+    assert.equal(await h.bolt.runDueRetries(), 0, 'not due yet');
+    for (const [waitHours, eventId] of [[24, 'pay-3'], [72, 'pay-4'], [168, 'pay-5']] as const) {
+      h.clock.advance(waitHours * HOUR);
+      assert.equal((await h.bolt.tick()).retries, 1);
+      await h.payment(m.memberId, eventId, 'payment.failed');
+    }
+    assert.deepEqual(h.payments.charges.map((c) => c.idempotencyKey), [
+      `retry:${m.memberId}:1`,
+      `retry:${m.memberId}:2`,
+      `retry:${m.memberId}:3`,
+    ]);
+    me = await status();
+    assert.equal(me.subscription, 'lapsed');
+    assert.equal(me.plan, 'free');
+    assert.equal(h.network.sms.length, 1, 'one text per failure episode, not per retry');
+
+    // Paying later brings premium straight back.
+    await h.payment(m.memberId, 'pay-6', 'payment.succeeded', in30Days());
+    assert.equal((await status()).profile, 'PREMIUM_MAX');
+    assert.equal(h.network.sms.at(-1)?.text, SMS.paymentRecovered);
+
+    // Through all of it, the SIM only ever moved between the three speed profiles.
+    assert.ok(h.network.profileHistory.every((p) => PROFILES.includes(p.profile)));
+  });
+
+  it('keeps state during a network outage and catches up on the next tick', async () => {
+    const h = harness();
+    const m = await h.join(20);
+    h.network.down = true;
+
+    const v = (await h.app.inject({ method: 'POST', url: '/v1/me/views', headers: m.auth })).json();
+    h.clock.advance(15_000);
+    const done = await h.app.inject({ method: 'POST', url: `/v1/me/views/${v.viewId}/complete`, headers: m.auth, payload: { viewToken: v.viewToken } });
+    assert.equal(done.json().outcome, 'credited');
+    assert.equal(done.json().status.networkSynced, false);
+    assert.equal(h.network.buckets.get(m.esim.simId), 50);
+
+    const signup = await h.app.inject({ method: 'POST', url: '/v1/members', payload: { birthDate: '2000-01-01' } });
+    assert.equal(signup.statusCode, 503);
+
+    h.network.down = false;
+    assert.deepEqual(await h.bolt.tick(), { retries: 0, checked: 1, failed: 0 });
+    assert.equal(h.network.buckets.get(m.esim.simId), 100);
+    assert.equal((await h.app.inject({ method: 'GET', url: '/v1/me', headers: m.auth })).json().networkSynced, true);
+  });
+});
+
+describe('premium', () => {
+  it('sends the checkout to a parent for under-18s', async () => {
+    const h = harness();
+    const minor = await h.join(17);
+    const adult = await h.join(30);
+    const minorRes = (await h.app.inject({ method: 'POST', url: '/v1/me/premium', headers: minor.auth })).json();
+    const adultRes = (await h.app.inject({ method: 'POST', url: '/v1/me/premium', headers: adult.auth })).json();
+    assert.equal(minorRes.payer, 'parent');
+    assert.equal(adultRes.payer, 'member');
+    assert.equal(adultRes.amountCents, 2000);
+  });
+
+  it('premium members get no sponsored messages and earn no data from ads', async () => {
+    const h = harness();
+    const m = await h.join(20);
+    await h.payment(m.memberId, 'pay-1', 'payment.succeeded', '2026-12-11T09:00:00Z');
+    assert.equal((await h.app.inject({ method: 'POST', url: '/v1/me/views', headers: m.auth })).statusCode, 409);
+    assert.equal((await h.app.inject({ method: 'POST', url: '/v1/me/premium', headers: m.auth })).statusCode, 409);
+
+    const res = await h.app.inject({
+      method: 'GET',
+      url: `/v1/rewards/admob?${signAdmobQuery({ ad_unit: ADMOB_UNIT, transaction_id: 'tx-p', user_id: m.memberId }, h.privateKey)}`,
+    });
+    assert.deepEqual(res.json(), { outcome: 'not_eligible', mb: 0 });
+  });
+});
+
+describe('access', () => {
+  it('needs a member token for /v1/me and the internal token for /internal', async () => {
+    const h = harness();
+    assert.equal((await h.app.inject({ method: 'GET', url: '/v1/me' })).statusCode, 401);
+    assert.equal((await h.app.inject({ method: 'GET', url: '/v1/me', headers: { authorization: 'Bearer nope' } })).statusCode, 401);
+    const noToken = await h.app.inject({ method: 'POST', url: '/internal/network-events', payload: { simId: 'x', remainingMb: 0, observedAt: '2026-11-11T09:00:00Z' } });
+    assert.equal(noToken.statusCode, 401);
+  });
+
+  it('refuses every internal call when no internal token is configured', async () => {
+    const h = harness({ internalToken: '' });
+    const res = await h.app.inject({
+      method: 'POST',
+      url: '/internal/campaigns',
+      headers: { authorization: 'Bearer ' },
+      payload: { sponsor: 'x', creativeUrl: 'x', durationSec: 10, category: 'retail' },
+    });
+    assert.equal(res.statusCode, 401);
+    assert.equal((await h.app.inject({ method: 'POST', url: '/internal/campaigns', headers: INTERNAL, payload: { sponsor: 'x', creativeUrl: 'x', durationSec: 10, category: 'retail' } })).statusCode, 401);
+  });
+});
