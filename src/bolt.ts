@@ -4,7 +4,7 @@ import { ADULT_AGE, ageOn, checkAge, isValidDate, localDate } from './core/age.j
 import { eligibleFor, type Campaign } from './core/campaigns.js';
 import { SMS } from './core/messages.js';
 import { decideProfile, isPremium, type Profile } from './core/policy.js';
-import { applyPaymentEvent, type PaymentEvent, type Subscription, type SubscriptionStatus } from './core/subscription.js';
+import { applyPaymentEvent, premiumEndsAt, type PaymentEvent, type Subscription, type SubscriptionStatus } from './core/subscription.js';
 import { hashToken, newId, newToken, safeEqual } from './core/tokens.js';
 import { transaction } from './db.js';
 import type { NetworkGateway } from './gateways/network.js';
@@ -37,7 +37,9 @@ export interface MemberStatus {
   /** False while the network hasn't confirmed the latest profile or data credits. The next tick retries. */
   networkSynced: boolean;
   bucketMb: number;
+  /** End of the paid period. Premium can run a few days past it while a renewal settles. */
   premiumUntil: string | null;
+  renewalPending: boolean;
   subscription: SubscriptionStatus | null;
   isMinor: boolean;
   messagesLeftToday: number;
@@ -167,7 +169,7 @@ export class Bolt {
   status(memberId: string): MemberStatus {
     const m = this.member(memberId);
     const sub = this.subscription(memberId);
-    const profile = decideProfile({ paidThrough: sub?.paidThrough ?? null, bucketMb: m.bucket_mb }, this.now());
+    const profile = decideProfile({ premiumUntil: this.premiumEnds(sub), bucketMb: m.bucket_mb }, this.now());
     const premium = profile === 'PREMIUM_MAX';
     return {
       memberId,
@@ -176,6 +178,7 @@ export class Bolt {
       networkSynced: m.applied_profile === profile && this.unpushedCredits(memberId).length === 0,
       bucketMb: m.bucket_mb,
       premiumUntil: premium ? (sub?.paidThrough ?? null) : null,
+      renewalPending: premium && sub?.paidThrough != null && Date.parse(sub.paidThrough) <= this.now().getTime(),
       subscription: sub?.status ?? null,
       isMinor: ageOn(m.birth_date, this.today()) < ADULT_AGE,
       messagesLeftToday: premium ? 0 : Math.max(0, this.config.dailyMessageCap - this.adCreditsToday(memberId)),
@@ -276,8 +279,8 @@ export class Bolt {
     if (observed < Date.parse(m.bucket_updated_at)) return { applied: false, reason: 'stale', status: this.status(m.id) };
 
     const now = this.now();
-    const paidThrough = this.subscription(m.id)?.paidThrough ?? null;
-    const before = decideProfile({ paidThrough, bucketMb: m.bucket_mb }, now);
+    const premiumUntil = this.premiumEnds(this.subscription(m.id));
+    const before = decideProfile({ premiumUntil, bucketMb: m.bucket_mb }, now);
 
     // Credits the network hasn't received yet are not in its balance; keep them.
     const pending = this.unpushedCredits(m.id).reduce((sum, c) => sum + c.mb, 0);
@@ -285,7 +288,7 @@ export class Bolt {
     this.db
       .prepare('UPDATE members SET bucket_mb = ?, bucket_updated_at = ? WHERE id = ?')
       .run(bucketMb, new Date(observed).toISOString(), m.id);
-    const after = decideProfile({ paidThrough, bucketMb }, now);
+    const after = decideProfile({ premiumUntil, bucketMb }, now);
 
     await this.reconcile(m.id);
     if (before === 'FREE_1M' && after === 'LIFELINE_128K') await this.sendSms(m, SMS.bucketEmpty);
@@ -305,8 +308,8 @@ export class Bolt {
         this.db.prepare('UPDATE credits SET pushed_at = ? WHERE transaction_id = ?').run(this.now().toISOString(), credit.transaction_id);
       }
       const current = this.member(memberId);
-      const paidThrough = this.subscription(memberId)?.paidThrough ?? null;
-      const desired = decideProfile({ paidThrough, bucketMb: current.bucket_mb }, this.now());
+      const premiumUntil = this.premiumEnds(this.subscription(memberId));
+      const desired = decideProfile({ premiumUntil, bucketMb: current.bucket_mb }, this.now());
       if (current.applied_profile !== desired) {
         await this.deps.network.setProfile(m.sim_id, desired);
         this.db.prepare('UPDATE members SET applied_profile = ? WHERE id = ?').run(desired, memberId);
@@ -338,6 +341,22 @@ export class Bolt {
     return { checkoutUrl, payer, amountCents };
   }
 
+  /** Member cancels premium. It stays on until the end of the period already paid for, then BOLT free. */
+  async cancelPremium(memberId: string) {
+    const sub = this.subscription(memberId);
+    if (!sub || sub.status === 'cancelled' || sub.status === 'lapsed') {
+      throw new BoltError('no_subscription', 409, "You don't have a premium subscription to cancel.");
+    }
+    try {
+      await this.deps.payments.cancelSubscription(memberId);
+    } catch {
+      throw new BoltError('payments_unavailable', 503, "We couldn't reach the payment provider. Try again in a few minutes.");
+    }
+    const at = this.now().toISOString();
+    await this.applyPaymentEvent({ eventId: `cancel:${memberId}:${at}`, memberId, event: { type: 'subscription.cancelled' } });
+    return this.status(memberId);
+  }
+
   /**
    * Apply a payment result. A failed payment never bars the SIM: the member
    * drops to BOLT free (with a small courtesy bucket if theirs is empty), gets
@@ -361,7 +380,7 @@ export class Bolt {
       const next = applyPaymentEvent(prev, event, now, this.config.retryDelaysHours);
       if (next) this.saveSubscription(m.id, next, now);
 
-      const droppedToFree = event.type === 'payment.failed' && next?.failedAttempts === 1 && !isPremium(next.paidThrough, now);
+      const droppedToFree = event.type === 'payment.failed' && next?.failedAttempts === 1 && !isPremium(this.premiumEnds(next), now);
       if (droppedToFree && m.bucket_mb === 0 && this.config.courtesyBucketMb > 0) {
         this.insertCredit(m.id, `courtesy:${input.eventId}`, 'courtesy', 'credited', this.config.courtesyBucketMb, now);
         this.db
@@ -374,6 +393,10 @@ export class Bolt {
     if (!change) return { duplicate: true, status: this.status(m.id) };
 
     await this.reconcile(m.id);
+    if (change.next?.status === 'lapsed' && change.prev?.status !== 'lapsed') {
+      // Retries are used up: stop the monthly charge so nobody is billed by surprise later.
+      await this.stopProviderSubscription(m.id);
+    }
     if (change.droppedToFree && change.prev?.status === 'active') await this.sendSms(m, SMS.paymentFailed);
     if (event.type === 'payment.succeeded' && (change.prev?.status === 'past_due' || change.prev?.status === 'lapsed')) {
       await this.sendSms(m, SMS.paymentRecovered);
@@ -433,7 +456,7 @@ export class Bolt {
       this.member(memberId);
       let outcome: CreditOutcome = 'credited';
       let mb = this.config.mbPerMessage;
-      if (isPremium(this.subscription(memberId)?.paidThrough ?? null, now)) {
+      if (isPremium(this.premiumEnds(this.subscription(memberId)), now)) {
         outcome = 'not_eligible';
         mb = 0;
       } else if (this.adCreditsToday(memberId) >= this.config.dailyMessageCap) {
@@ -450,6 +473,19 @@ export class Bolt {
     });
     if (result.mb > 0) await this.reconcile(memberId);
     return { ...result, status: this.status(memberId) };
+  }
+
+  private premiumEnds(sub: Subscription | null): string | null {
+    return premiumEndsAt(sub, this.config.renewalGraceHours);
+  }
+
+  private async stopProviderSubscription(memberId: string) {
+    try {
+      await this.deps.payments.cancelSubscription(memberId);
+      this.logEvent(memberId, 'subscription.stopped_at_provider', {});
+    } catch (err) {
+      this.logEvent(memberId, 'subscription.stop_failed', { error: String(err) });
+    }
   }
 
   private member(memberId: string): MemberRow {

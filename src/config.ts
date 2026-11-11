@@ -14,12 +14,20 @@ export interface Config {
   premiumPriceCents: number;
   /** Delay before each payment retry. After the last one the subscription lapses to BOLT free. */
   retryDelaysHours: number[];
+  /** How long premium stays on past the paid period while a renewal settles (SEPA takes days). */
+  renewalGraceHours: number;
   viewTokenTtlSec: number;
   /** Shared secret for /internal/* endpoints. Empty refuses every internal call. */
   internalToken: string;
   admobKeysUrl: string;
   /** ad_unit values AdMob sends for BOLT's own rewarded ad units. Callbacks for any other unit are refused. */
   admobAdUnits: string[];
+  /** Base URL where Mollie can reach this server, e.g. https://api.boltmobile.example. */
+  publicBaseUrl: string;
+  /** Mollie API key (test_ or live_). Empty runs with fake payments. */
+  mollieApiKey: string;
+  /** Where Mollie sends the payer after checkout: a page or app link that reopens the BOLT app. */
+  premiumReturnUrl: string;
 }
 
 function int(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
@@ -57,9 +65,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     dailyMessageCap: int(env, 'DAILY_MESSAGE_CAP', 6),
     premiumPriceCents: int(env, 'PREMIUM_PRICE_CENTS', 2000),
     retryDelaysHours,
+    renewalGraceHours: int(env, 'RENEWAL_GRACE_HOURS', 240),
     viewTokenTtlSec: int(env, 'VIEW_TOKEN_TTL_SEC', 600),
     internalToken: env.INTERNAL_TOKEN ?? '',
     admobKeysUrl: env.ADMOB_KEYS_URL || 'https://www.gstatic.com/admob/reward/verifier-keys.json',
     admobAdUnits: list(env, 'ADMOB_AD_UNITS', []),
+    publicBaseUrl: (env.PUBLIC_BASE_URL || 'http://127.0.0.1:3000').replace(/\/+$/, ''),
+    mollieApiKey: env.MOLLIE_API_KEY ?? '',
+    premiumReturnUrl: env.PREMIUM_RETURN_URL || 'https://boltmobile.example/premium/done',
   };
 }

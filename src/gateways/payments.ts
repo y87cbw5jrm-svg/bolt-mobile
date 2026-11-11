@@ -11,12 +11,15 @@ export interface PaymentProvider {
   createFirstPayment(input: { memberId: string; amountCents: number; payer: Payer }): Promise<{ checkoutUrl: string }>;
   /** Charge the stored mandate again after a failed payment. Must be idempotent by key. */
   chargeRecurring(input: { memberId: string; amountCents: number; idempotencyKey: string }): Promise<void>;
+  /** Stop future monthly charges. Succeeds if there is nothing to stop. */
+  cancelSubscription(memberId: string): Promise<void>;
 }
 
 /** Records calls instead of charging anyone. For development and tests. */
 export class FakePayments implements PaymentProvider {
   readonly checkouts: { memberId: string; amountCents: number; payer: Payer }[] = [];
   readonly charges: { memberId: string; amountCents: number; idempotencyKey: string }[] = [];
+  readonly cancellations: string[] = [];
 
   async createFirstPayment(input: { memberId: string; amountCents: number; payer: Payer }) {
     this.checkouts.push(input);
@@ -26,5 +29,9 @@ export class FakePayments implements PaymentProvider {
   async chargeRecurring(input: { memberId: string; amountCents: number; idempotencyKey: string }) {
     if (this.charges.some((c) => c.idempotencyKey === input.idempotencyKey)) return;
     this.charges.push(input);
+  }
+
+  async cancelSubscription(memberId: string) {
+    this.cancellations.push(memberId);
   }
 }

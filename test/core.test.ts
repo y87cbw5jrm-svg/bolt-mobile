@@ -3,7 +3,7 @@ import { describe, it } from 'node:test';
 import { ageOn, checkAge, isValidDate, localDate } from '../src/core/age.js';
 import { eligibleFor } from '../src/core/campaigns.js';
 import { decideProfile, PROFILES } from '../src/core/policy.js';
-import { applyPaymentEvent, type Subscription } from '../src/core/subscription.js';
+import { applyPaymentEvent, premiumEndsAt, type Subscription } from '../src/core/subscription.js';
 
 const NOW = new Date('2026-11-11T09:00:00Z');
 const FUTURE = '2026-12-11T09:00:00.000Z';
@@ -11,16 +11,16 @@ const PAST = '2026-11-01T09:00:00.000Z';
 
 describe('decideProfile', () => {
   it('gives premium speed only while a paid period is running', () => {
-    assert.equal(decideProfile({ paidThrough: FUTURE, bucketMb: 0 }, NOW), 'PREMIUM_MAX');
-    assert.equal(decideProfile({ paidThrough: PAST, bucketMb: 0 }, NOW), 'LIFELINE_128K');
-    assert.equal(decideProfile({ paidThrough: PAST, bucketMb: 20 }, NOW), 'FREE_1M');
-    assert.equal(decideProfile({ paidThrough: null, bucketMb: 1 }, NOW), 'FREE_1M');
+    assert.equal(decideProfile({ premiumUntil: FUTURE, bucketMb: 0 }, NOW), 'PREMIUM_MAX');
+    assert.equal(decideProfile({ premiumUntil: PAST, bucketMb: 0 }, NOW), 'LIFELINE_128K');
+    assert.equal(decideProfile({ premiumUntil: PAST, bucketMb: 20 }, NOW), 'FREE_1M');
+    assert.equal(decideProfile({ premiumUntil: null, bucketMb: 1 }, NOW), 'FREE_1M');
   });
 
   it('never returns anything outside the three profiles, whatever the state', () => {
-    for (const paidThrough of [null, PAST, FUTURE, 'not a date']) {
+    for (const premiumUntil of [null, PAST, FUTURE, 'not a date']) {
       for (const bucketMb of [0, 1, 50, 10_000]) {
-        assert.ok(PROFILES.includes(decideProfile({ paidThrough, bucketMb }, NOW)));
+        assert.ok(PROFILES.includes(decideProfile({ premiumUntil, bucketMb }, NOW)));
       }
     }
   });
@@ -57,9 +57,31 @@ describe('applyPaymentEvent', () => {
     });
   });
 
+  it('a debit that settles after cancelling extends the period but keeps the subscription cancelled', () => {
+    const cancelled: Subscription = { status: 'cancelled', paidThrough: PAST, failedAttempts: 0, nextRetryAt: null };
+    assert.deepEqual(applyPaymentEvent(cancelled, { type: 'payment.succeeded', paidThrough: FUTURE }, NOW, delays), {
+      ...cancelled,
+      paidThrough: FUTURE,
+    });
+  });
+
   it('never moves paidThrough backwards when events arrive out of order', () => {
     const s: Subscription = { status: 'active', paidThrough: FUTURE, failedAttempts: 0, nextRetryAt: null };
     assert.equal(applyPaymentEvent(s, { type: 'payment.succeeded', paidThrough: PAST }, NOW, delays)?.paidThrough, FUTURE);
+  });
+});
+
+describe('premiumEndsAt', () => {
+  const paid: Subscription = { status: 'active', paidThrough: PAST, failedAttempts: 0, nextRetryAt: null };
+
+  it('keeps premium on through the renewal grace while the subscription is in good standing', () => {
+    assert.equal(premiumEndsAt(paid, 240), '2026-11-11T09:00:00.000Z');
+    assert.equal(premiumEndsAt(null, 240), null);
+  });
+
+  it('ends the grace as soon as a payment fails or the member cancels', () => {
+    assert.equal(premiumEndsAt({ ...paid, status: 'past_due', failedAttempts: 1 }, 240), PAST);
+    assert.equal(premiumEndsAt({ ...paid, status: 'cancelled' }, 240), PAST);
   });
 });
 

@@ -7,7 +7,7 @@ This first version covers the two parts that make BOLT different:
 1. **The never-cut-off rule.** A SIM is always on one of three speed profiles. Running out of data or missing a payment changes the speed, never the connection.
 2. **Proof that a sponsored message was watched** before any data is credited, for both direct-sold sponsors and AdMob rewarded ads.
 
-The network (MVNE) and payment provider are behind interfaces with in-memory fakes, so the whole flow runs and is tested locally. Real adapters come next (see [What's next](#whats-next)).
+Payments run through **Mollie** (iDEAL first payment, then a monthly SEPA direct debit) when `MOLLIE_API_KEY` is set, and through an in-memory fake otherwise. The network (MVNE) is still a fake behind an interface, so the whole flow runs and is tested locally (see [What's next](#whats-next)).
 
 ## Speed profiles
 
@@ -22,11 +22,20 @@ There is no "barred" profile in the code. `decideProfile` in `src/core/policy.ts
 ## Rules the code enforces
 
 **Payments** (`src/core/subscription.ts`, `Bolt.applyPaymentEvent`)
-- Premium speed depends only on `paidThrough`. A missed webhook or a failed payment can only fall back to free.
+- Premium speed depends only on when the paid period ends (`premiumEndsAt`). A missed webhook or a failed payment can only fall back to free.
+- A SEPA debit takes several business days to settle, so a subscription in good standing keeps premium for a grace period (10 days by default) past its paid month. A failed payment or a cancellation ends the grace at once.
 - A failed payment moves the subscription to `past_due`, sends one service text, and gives a one-off courtesy bucket if the member's bucket is empty.
 - Retries run after 24, 72 and 168 hours by default. After the last one the subscription lapses to free. No fees at any point.
+- When retries run out, BOLT also stops the monthly charge at the provider, so nobody is billed by surprise later.
 - Paying later brings premium straight back.
+- Cancelling keeps premium to the end of the paid month, without grace, then free.
 - Payment webhooks are deduplicated by event id.
+
+**Mollie** (`src/gateways/mollie.ts`)
+- Premium starts with a Mollie "first" payment, which also sets up a SEPA direct-debit mandate. Once it's paid, a monthly Mollie subscription starts from the next month.
+- Mollie's webhook posts only a payment id. BOLT reads the status back from Mollie's API with its own key, so a forged webhook can't fake a payment. Unknown ids get a plain 200.
+- BOLT's retries are one-off recurring payments on the mandate, sent with an idempotency key.
+- An abandoned checkout is ignored; only failed charges on the mandate count as failed payments.
 
 **Sponsored messages** (`Bolt.startView`, `Bolt.completeView`, `src/verify/admob.ts`)
 - Direct-sold: the server issues the view and a one-time token. Data is credited only if the token matches, the full duration has passed, the view hasn't been used, and it hasn't expired.
@@ -59,12 +68,19 @@ Member app (header `Authorization: Bearer <token from signup>`):
 | `POST` | `/v1/me/views` | Start a sponsored message. Returns the campaign and a view token |
 | `POST` | `/v1/me/views/:viewId/complete` | `{ viewToken }` after the message has played. Credits data |
 | `POST` | `/v1/me/premium` | Start premium. Returns a checkout URL and who pays |
+| `DELETE` | `/v1/me/premium` | Cancel premium. It runs to the end of the paid month |
 
 Ad network:
 
 | Method | Path | What it does |
 | --- | --- | --- |
 | `GET` | `/v1/rewards/admob` | AdMob server-side verification callback |
+
+Payment provider:
+
+| Method | Path | What it does |
+| --- | --- | --- |
+| `POST` | `/v1/webhooks/mollie` | Mollie payment webhook (only when `MOLLIE_API_KEY` is set) |
 
 Internal (header `Authorization: Bearer $INTERNAL_TOKEN`), for adapters and admin:
 
@@ -86,7 +102,9 @@ npm run dev            # http://127.0.0.1:3000
 npm test
 ```
 
-The server refuses to start with `NODE_ENV=production` until real network and payment adapters replace the fakes.
+To try real payments, set `MOLLIE_API_KEY` to a Mollie **test** key and `PUBLIC_BASE_URL` to an address Mollie can reach (a tunnel works for local testing).
+
+The server refuses to start with `NODE_ENV=production` until a real MVNE adapter replaces the fake network.
 
 ## Layout
 
@@ -94,7 +112,7 @@ The server refuses to start with `NODE_ENV=production` until real network and pa
 src/
   core/        pure rules: policy, subscription, age, campaigns, texts
   verify/      AdMob signature verification
-  gateways/    MVNE and payment interfaces, with fakes
+  gateways/    MVNE and payment interfaces, fakes, and the Mollie adapter
   bolt.ts      the service: members, views, rewards, payments, network sync
   http.ts      Fastify routes
   db.ts        SQLite schema
@@ -105,7 +123,7 @@ test/          unit and end-to-end tests
 ## What's next
 
 - **MVNE adapter.** Implement `NetworkGateway` for the chosen MVNE: eSIM ordering, profile switching, bucket credits and service SMS. Translate its usage notifications into `/internal/network-events`.
-- **Payment adapter.** Implement `PaymentProvider` with iDEAL for the first payment plus a SEPA direct-debit mandate. Translate the provider's webhooks into `/internal/payment-events`.
+- **Mollie chargebacks.** A SEPA debit can be reversed weeks later. Mollie reports it as a chargeback on a paid payment; BOLT doesn't act on those yet.
 - **Device attestation** (Play Integrity, App Attest) on view completion, and one free SIM per verified person.
 - **The member app**: sign-up and consent, eSIM install, data meter, sponsored messages, upgrade.
 - **Campaign manager** for sponsors, with reporting on finished views.

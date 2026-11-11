@@ -10,18 +10,18 @@ export const PROFILES = ['LIFELINE_128K', 'FREE_1M', 'PREMIUM_MAX'] as const;
 export type Profile = (typeof PROFILES)[number];
 
 export interface LineState {
-  /** End of the last paid premium period (ISO timestamp), or null if never paid. */
-  paidThrough: string | null;
+  /** When premium speed ends (ISO timestamp), or null if the member never paid. See premiumEndsAt. */
+  premiumUntil: string | null;
   /** Sponsored data left, in MB. */
   bucketMb: number;
 }
 
-export function isPremium(paidThrough: string | null, now: Date): boolean {
-  return paidThrough !== null && Date.parse(paidThrough) > now.getTime();
+export function isPremium(premiumUntil: string | null, now: Date): boolean {
+  return premiumUntil !== null && Date.parse(premiumUntil) > now.getTime();
 }
 
 export function decideProfile(line: LineState, now: Date): Profile {
-  if (isPremium(line.paidThrough, now)) return 'PREMIUM_MAX';
+  if (isPremium(line.premiumUntil, now)) return 'PREMIUM_MAX';
   if (line.bucketMb > 0) return 'FREE_1M';
   return 'LIFELINE_128K';
 }

@@ -3,9 +3,15 @@ import { Bolt, BoltError } from './bolt.js';
 import type { Config } from './config.js';
 import type { PaymentEvent } from './core/subscription.js';
 import { safeEqual } from './core/tokens.js';
+import type { MolliePayments } from './gateways/mollie.js';
 
-export function buildApp(bolt: Bolt, config: Config, opts: { logger?: boolean } = {}): FastifyInstance {
+export function buildApp(bolt: Bolt, config: Config, opts: { logger?: boolean; mollie?: MolliePayments } = {}): FastifyInstance {
   const app = Fastify({ logger: opts.logger ?? false });
+
+  // Mollie posts webhooks as form fields.
+  app.addContentTypeParser('application/x-www-form-urlencoded', { parseAs: 'string' }, (_req, body, done) => {
+    done(null, Object.fromEntries(new URLSearchParams(body as string)));
+  });
 
   app.setErrorHandler((err: Error & { statusCode?: number; validation?: unknown }, req, reply) => {
     if (err instanceof BoltError) return reply.status(err.status).send({ error: err.code, message: err.message });
@@ -85,6 +91,8 @@ export function buildApp(bolt: Bolt, config: Config, opts: { logger?: boolean } 
 
   app.post('/v1/me/premium', async (req, reply) => reply.status(201).send(await bolt.startPremium(member(req))));
 
+  app.delete('/v1/me/premium', async (req) => bolt.cancelPremium(member(req)));
+
   // ------------------------------------------------------- ad network callback
 
   // AdMob server-side verification. The signature covers the raw query string, so read it unparsed.
@@ -93,6 +101,19 @@ export function buildApp(bolt: Bolt, config: Config, opts: { logger?: boolean } 
     const q = url.indexOf('?');
     return bolt.handleAdmobCallback(q < 0 ? '' : url.slice(q + 1));
   });
+
+  // ------------------------------------------------------- payment provider
+
+  const mollie = opts.mollie;
+  if (mollie) {
+    app.post('/v1/webhooks/mollie', async (req, reply) => {
+      const id = (req.body as { id?: unknown } | undefined)?.id;
+      const found = typeof id === 'string' ? await mollie.eventForWebhook(id) : null;
+      if (found) await bolt.applyPaymentEvent(found);
+      // 200 for unknown ids too, so the endpoint reveals nothing about which payments exist.
+      return reply.status(200).send();
+    });
+  }
 
   // -------------------------------------------- internal: adapters and admin
 

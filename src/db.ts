@@ -23,6 +23,13 @@ CREATE TABLE IF NOT EXISTS subscriptions (
   updated_at      TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS payment_accounts (
+  member_id        TEXT PRIMARY KEY REFERENCES members(id),
+  customer_id      TEXT NOT NULL UNIQUE,
+  subscription_id  TEXT,
+  first_payment_id TEXT
+);
+
 CREATE TABLE IF NOT EXISTS payment_events (
   event_id    TEXT PRIMARY KEY,
   member_id   TEXT NOT NULL REFERENCES members(id),

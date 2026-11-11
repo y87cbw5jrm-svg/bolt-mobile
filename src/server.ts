@@ -1,26 +1,36 @@
 import { Bolt } from './bolt.js';
 import { loadConfig } from './config.js';
 import { openDatabase } from './db.js';
+import { MolliePayments } from './gateways/mollie.js';
 import { FakeNetwork } from './gateways/network.js';
 import { FakePayments } from './gateways/payments.js';
 import { buildApp } from './http.js';
 import { HttpAdmobKeyStore } from './verify/admob.js';
 
 if (process.env.NODE_ENV === 'production') {
-  // Nothing real is wired in yet: an MVNE adapter and a payment adapter must replace the fakes below.
-  throw new Error('No MVNE or payment adapter is configured. The fakes are for development only.');
+  // No MVNE adapter exists yet: the fake network below must be replaced before going live.
+  throw new Error('No MVNE adapter is configured. The fake network is for development only.');
 }
 
 const config = loadConfig();
 const db = openDatabase(config.databasePath);
+const mollie = config.mollieApiKey
+  ? new MolliePayments({
+      apiKey: config.mollieApiKey,
+      db,
+      webhookUrl: `${config.publicBaseUrl}/v1/webhooks/mollie`,
+      redirectUrl: config.premiumReturnUrl,
+      timezone: config.timezone,
+    })
+  : undefined;
 const bolt = new Bolt({
   db,
   config,
   network: new FakeNetwork(),
-  payments: new FakePayments(),
+  payments: mollie ?? new FakePayments(),
   admobKeys: new HttpAdmobKeyStore(config.admobKeysUrl),
 });
-const app = buildApp(bolt, config, { logger: true });
+const app = buildApp(bolt, config, { logger: true, mollie });
 
 const TICK_MS = 30_000;
 const timer = setInterval(() => {
@@ -38,4 +48,4 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
 }
 
 await app.listen({ port: config.port, host: config.host });
-app.log.info('Running with development fakes for the network and payments.');
+app.log.info(`Running with a fake network and ${mollie ? 'Mollie' : 'fake'} payments.`);

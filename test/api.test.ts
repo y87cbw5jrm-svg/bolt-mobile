@@ -175,10 +175,11 @@ describe('never cut off', () => {
     await h.balance(sim, 0);
     assert.equal(h.network.sms.length, 0, 'no data-empty text while premium');
 
-    // The paid month ends before the renewal result arrives: speed drops, the line stays up.
+    // The paid month ends while the renewal debit is still settling: premium stays on.
     h.clock.advance(30 * DAY + HOUR);
     await h.bolt.tick();
-    assert.equal(h.network.profiles.get(sim), 'LIFELINE_128K');
+    assert.equal(h.network.profiles.get(sim), 'PREMIUM_MAX');
+    assert.equal((await status()).renewalPending, true);
 
     // Renewal fails: courtesy data, one service text, retry tomorrow.
     await h.payment(m.memberId, 'pay-2', 'payment.failed');
@@ -206,6 +207,7 @@ describe('never cut off', () => {
     assert.equal(me.subscription, 'lapsed');
     assert.equal(me.plan, 'free');
     assert.equal(h.network.sms.length, 1, 'one text per failure episode, not per retry');
+    assert.deepEqual(h.payments.cancellations, [m.memberId], 'monthly charge stopped once retries ran out');
 
     // Paying later brings premium straight back.
     await h.payment(m.memberId, 'pay-6', 'payment.succeeded', in30Days());
@@ -214,6 +216,18 @@ describe('never cut off', () => {
 
     // Through all of it, the SIM only ever moved between the three speed profiles.
     assert.ok(h.network.profileHistory.every((p) => PROFILES.includes(p.profile)));
+  });
+
+  it('ends premium after the grace period if no renewal result ever arrives', async () => {
+    const h = harness();
+    const m = await h.join(25);
+    await h.payment(m.memberId, 'pay-1', 'payment.succeeded', new Date(h.clock.now().getTime() + 30 * DAY).toISOString());
+    h.clock.advance(30 * DAY + 239 * HOUR);
+    await h.bolt.tick();
+    assert.equal(h.network.profiles.get(m.esim.simId), 'PREMIUM_MAX');
+    h.clock.advance(2 * HOUR);
+    await h.bolt.tick();
+    assert.equal(h.network.profiles.get(m.esim.simId), 'FREE_1M');
   });
 
   it('keeps state during a network outage and catches up on the next tick', async () => {
@@ -248,6 +262,24 @@ describe('premium', () => {
     assert.equal(minorRes.payer, 'parent');
     assert.equal(adultRes.payer, 'member');
     assert.equal(adultRes.amountCents, 2000);
+  });
+
+  it('a cancelled premium runs to the end of the paid month, with no grace, then drops to free', async () => {
+    const h = harness();
+    const m = await h.join(30);
+    const paidThrough = new Date(h.clock.now().getTime() + 30 * DAY).toISOString();
+    await h.payment(m.memberId, 'pay-1', 'payment.succeeded', paidThrough);
+
+    const res = await h.app.inject({ method: 'DELETE', url: '/v1/me/premium', headers: m.auth });
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.json().subscription, 'cancelled');
+    assert.equal(res.json().plan, 'premium');
+    assert.deepEqual(h.payments.cancellations, [m.memberId]);
+    assert.equal((await h.app.inject({ method: 'DELETE', url: '/v1/me/premium', headers: m.auth })).statusCode, 409);
+
+    h.clock.advance(30 * DAY + HOUR);
+    await h.bolt.tick();
+    assert.equal(h.network.profiles.get(m.esim.simId), 'FREE_1M');
   });
 
   it('premium members get no sponsored messages and earn no data from ads', async () => {
