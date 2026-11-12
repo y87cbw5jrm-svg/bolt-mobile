@@ -2,7 +2,7 @@
 
 Backend for the BOLT mobile pilot in the Netherlands: free mobile data funded by sponsored messages, a €20 premium plan, and a promise that nobody gets cut off.
 
-The member app (iPhone and Android) lives in [`app/`](app/README.md).
+The member app (iPhone and Android) lives in [`app/`](app/README.md). How member data is protected, and what advertisers can see, is in [SECURITY.md](SECURITY.md).
 
 This first version covers the two parts that make BOLT different:
 

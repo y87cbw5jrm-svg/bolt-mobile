@@ -1,0 +1,71 @@
+# Security at BOLT
+
+BOLT serves teenagers and holds phone numbers, birth dates and payment records. This page says what protects them, against whom, what is still open, and what has to happen before launch.
+
+No system is perfectly secure. The aim is that no single mistake or breach exposes members, and that advertisers never learn anything about an individual.
+
+## What advertisers can see
+
+Only **age group, gender and country**, and only **as totals**.
+
+- Watching a sponsored message adds to a counter per campaign, day, age group, gender and country. No member id goes into those counters, and no per-viewer record keeps those details. The link between a member and the messages they watched exists only to check completions, and is deleted after 90 days.
+- Before a sponsor sees a report, every group with fewer than **10** finished views is folded into "other groups", so a small group can't point at one person.
+- Each sponsor has their own login and sees only their own campaigns. Someone else's campaign answers exactly like one that doesn't exist.
+- A test checks every field any sponsor response can contain against a fixed list, and checks that no member id, phone number, SIM id or activation code ever appears in what a sponsor can fetch.
+- Targeting can only use age range, country and gender. Choosing ads by gender is profiling, so gender targeting never reaches under-18s, and members who keep their gender to themselves are never matched by it.
+
+## Threats and protections
+
+| Threat | Protection | Where |
+| --- | --- | --- |
+| A copy of the database leaks (stolen backup, misconfigured disk) | Birth dates, phone numbers, recovery numbers, eSIM activation codes, gender and country are encrypted per field with AES-256-GCM. Each value is bound to its column, so ciphertexts can't be swapped around. Phone numbers are looked up through keyed blind indexes (HMAC-SHA256), so the database never holds them readable. Tokens and codes are stored only as hashes. Login codes are never stored, not even in the support history. A test fills every table through real use and checks that none of these values appears readable anywhere. | `src/vault.ts` |
+| An advertiser tries to learn about individuals | Totals only, small groups folded, own campaigns only, fixed list of fields. | `src/campaigns.ts` |
+| Someone guesses or steals a member's login | 256-bit random tokens, stored hashed. Login codes work once, for 10 minutes, with 5 tries. At most 3 codes per number per hour, plus limits per sender. A new login logs out the old phone. | `src/bolt.ts`, `src/rate-limit.ts` |
+| SIM swap: someone with the recovery number takes over the BOLT number | A new eSIM waits 24 hours. The current eSIM is texted at once, and whoever holds it can log in with a code sent to it and stop the swap. | `Bolt.requestReplacement` |
+| Someone finds out who is a BOLT member | The login page answers the same for every number and texts nothing to unknown numbers. Sponsors' campaigns answer like missing ones. | `Bolt.startLogin` |
+| SMS pumping: running up text costs | Limits per number and per sender on everything that sends a text. | `src/rate-limit.ts` |
+| A staff member misuses access, or a staff token is stolen | One login per person, made only on the server. Every search, member view, refund and campaign change is logged with who did it. Searched numbers are not logged; the members found are. Disabling a login takes effect at once. | `src/staff.ts` |
+| Forged payment or ad-network messages | Mollie webhooks are read back from Mollie's API with BOLT's key. AdMob callbacks are checked against Google's signature and BOLT's own ad units. Internal adapter calls need their own token. | `src/gateways/mollie.ts`, `src/verify/admob.ts` |
+| Browser attacks on the consoles | Strict Content Security Policy: only each page's own script, identified by hash. No framing, no third-party requests, and nothing personal cached. | `src/security-headers.ts` |
+| A lost or stolen phone | The token sits in the phone's secure keychain or keystore, this device only and readable only while unlocked. It is never in iCloud Keychain or Android backups. | `app/src/lib/storage.ts` |
+| Eavesdropping | Release builds of the app refuse plain HTTP. HSTS on every response. TLS itself is set up at the load balancer. | `app/src/lib/session.tsx` |
+| Keeping data longer than needed | Codes and unpaid sign-ups: 30 days. Who watched what: 90 days. Support history: 400 days. Staff audit: 2 years. Payment records: 7 years, as Dutch tax rules require, under an anonymous id once an account is deleted. | `src/privacy.ts` |
+| Vulnerable dependencies | CI fails on known vulnerabilities: moderate or worse for the server, high or worse for the app. | `.github/workflows/ci.yml` |
+
+## Where zero-knowledge proofs fit
+
+**Proving age without sharing a birth date.** This is the one place they would add real protection. Today members type their birth date, which BOLT encrypts and uses only to work out age group and the under-16 and under-18 rules. The EU age-verification app and the EU Digital Identity Wallet are meant to let someone prove "over 16" or "over 18" with selective disclosure or zero-knowledge proofs, without revealing who they are or when they were born. Both are still being rolled out across EU countries. When one is available in the Netherlands, BOLT should:
+
+- accept that proof at sign-up;
+- store only the facts proven (for example "over 16", "over 18" and an age group);
+- stop collecting birth dates.
+
+That also makes the age check real; today it relies on the member's own answer.
+
+**Advertisers.** Proofs aren't needed here. Advertisers never receive anything about an individual, only totals, so there's nothing to prove or hide.
+
+**Running the service.** Proofs can't help here. The network operator has to know which SIM uses which number, and payments need a payer. Those parties are bound by contracts (data processing agreements) instead.
+
+## Known limits
+
+- **A running server can read the data it works with.** Encryption protects data at rest: a stolen disk or backup. Someone who fully controls the running server and its keys can read what it reads. This is why keys belong in a secrets manager, access to production must be narrow, and the audit log exists.
+- **Phone numbers have few possible values.** If the index key leaked along with the database, phone numbers could be found by trying them all. Keep the two keys apart from the database and from each other.
+- **Texted codes are weaker than an authenticator app.** The replacement delay and the warning text cover the main risk (SIM swap). An optional authenticator app or passkey login is a later improvement.
+- **Age is self-declared** until an age proof can be accepted (see above).
+- **Rate limits live in one server's memory.** With several instances, move them to a shared store or the load balancer.
+- **Sponsors can compare reports over overlapping date ranges** and work out what kind of viewer watched on a given day. They still never learn who.
+- **The AdMob SDK collects device data of its own** once it's added. Configure it for non-personalised ads, and flag under-age members, before it ships.
+- **No device attestation yet.** Play Integrity and App Attest need native app code and Google and Apple accounts.
+
+## Before launch
+
+1. **External penetration test** of the backend, the app and the consoles, by a firm that tests telecom or fintech.
+2. **Secrets manager** for `DATA_ENCRYPTION_KEY`, `DATA_INDEX_KEY`, `INTERNAL_TOKEN` and the Mollie key, with a written key-rotation procedure. Losing the data keys makes personal data unreadable, so back them up separately from the database.
+3. **Encrypted disks and encrypted backups**, with backups stored apart from the keys.
+4. **TLS** at the load balancer with a modern configuration, and `TRUST_PROXY` set to match it.
+5. **Single sign-on with two-factor** in front of `/admin` (for example at the proxy), on top of the personal staff tokens.
+6. **Data protection impact assessment** (DPIA) with a privacy lawyer. The members are minors, so it is very likely required.
+7. **Data processing agreements** with the MVNE, Mollie, the SMS provider and the hosting provider.
+8. **Incident plan**: who does what, and how to notify the Dutch data protection authority (Autoriteit Persoonsgegevens) within 72 hours of a breach (GDPR art. 33).
+9. **Security contact**: a monitored address, published in `/.well-known/security.txt`.
+10. **Monitoring and alerts** for failed logins, rate-limit hits, refund volumes and staff activity outside working hours.
