@@ -210,7 +210,7 @@ export class Admin {
     const sinceIso = new Date(now.getTime() - days * DAY_MS).toISOString();
     const count = (sql: string, ...args: (string | number)[]) => (this.db.prepare(sql).get(...args) as { n: number }).n;
 
-    const total = count('SELECT COUNT(*) AS n FROM members');
+    const total = count('SELECT COUNT(*) AS n FROM members WHERE deleted_at IS NULL');
     const withEsim = count('SELECT COUNT(*) AS n FROM members WHERE sim_id IS NOT NULL');
     const subs = this.db.prepare('SELECT status, paid_through FROM subscriptions').all() as { status: SubscriptionStatus; paid_through: string | null }[];
     const premium = subs.filter((s) => {
@@ -263,7 +263,7 @@ export class Admin {
     const rows = this.db
       .prepare(
         `SELECT id, msisdn, recovery_phone, created_at, sim_id FROM members
-         WHERE id = ? OR (? IS NOT NULL AND (msisdn = ? OR recovery_phone = ?)) ORDER BY created_at DESC LIMIT 50`,
+         WHERE deleted_at IS NULL AND (id = ? OR (? IS NOT NULL AND (msisdn = ? OR recovery_phone = ?))) ORDER BY created_at DESC LIMIT 50`,
       )
       .all(q, phone, phone, phone) as { id: string; msisdn: string | null; recovery_phone: string | null; created_at: string; sim_id: string | null }[];
     return rows.map((r) => ({

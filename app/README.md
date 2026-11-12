@@ -12,7 +12,7 @@ The iPhone and Android app for BOLT members, built with Expo (SDK 58) and Expo R
 | Home | Sees their speed (1 Mbit/s, 128 kbit/s lifeline, or full speed), data left, messages left today, and any payment notice. |
 | Sponsored message | Watches a message full screen. When it ends, the server checks it and adds the data. |
 | Log in | Logs back in on a new or reset phone with their BOLT number and a texted code, sent to the BOLT SIM or to their recovery number. |
-| Account | Sees their BOLT number, adds or changes a recovery number (confirmed with a code). |
+| Account | Sees their BOLT number, adds or changes a recovery number (confirmed with a code), gets a copy of their data, deletes their account. |
 | Premium | Starts premium (€20 a month) through the payment page, or, under 18, sends the payment link to a parent. Cancels premium. |
 
 English and Dutch follow the phone's language. Light and dark mode follow the phone's setting.

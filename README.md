@@ -55,6 +55,11 @@ There is no "barred" profile in the code. `decideProfile` in `src/core/policy.ts
 - A new login replaces the old one: a lost or stolen phone is logged out.
 - Texts to recovery numbers go through an `SmsSender`; texts to BOLT SIMs go through the MVNE.
 
+**Privacy** (`src/privacy.ts`)
+- A member can download everything BOLT holds about them (`GET /v1/me/export`).
+- A member can delete their account (`DELETE /v1/me`). Premium is cancelled and the line is ended at the network first; if either fails, nothing is deleted. Then birth date, numbers, eSIM details and history are erased. Payment records stay under the now-anonymous id for the 7 years Dutch tax rules require. Sponsor counts stay, without the link to the member.
+- Retention runs at start-up and every six hours: login codes after 30 days, sign-ups that never paid after 30 days, the link between a member and the messages they watched after 90 days, support history after 400 days. The periods are in `RETENTION`.
+
 **Limits per sender** (`src/rate-limit.ts`)
 - Per IP address, per hour: 10 sign-ups, 10 login-code requests, 30 code guesses, 10 recovery-number codes, 20 eSIM orders. Over the limit the answer is `429 rate_limited` with `Retry-After`.
 - Forwarded addresses (`X-Forwarded-For`) are only believed when `TRUST_PROXY` says the server sits behind a proxy, so they can't be forged to get around the limits.
@@ -90,6 +95,8 @@ Member app (header `Authorization: Bearer <token from signup>`):
 | `POST` | `/v1/members` | Sign up with `{ birthDate, parentalConsentRef? }`. Returns the member token and status (and the eSIM, only if it's free) |
 | `POST` | `/v1/me/esim-order` | Start the one-time eSIM payment. Returns a checkout URL |
 | `GET` | `/v1/me` | Plan, speed profile, data left, messages left today, BOLT number, recovery number |
+| `GET` | `/v1/me/export` | Everything BOLT holds about the member, as JSON |
+| `DELETE` | `/v1/me` | `{ confirm: "DELETE" }`. Deletes the account |
 | `POST` | `/v1/login/start` | `{ boltNumber, via: bolt \| recovery, lang? }`. Texts a login code. No token needed |
 | `POST` | `/v1/login/verify` | `{ challengeId, code }`. Returns a new member token |
 | `POST` | `/v1/me/recovery-phone` | `{ phoneNumber, lang? }`. Texts a code to the new recovery number |

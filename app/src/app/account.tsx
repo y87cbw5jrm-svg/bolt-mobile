@@ -1,6 +1,6 @@
 import { Redirect, router } from 'expo-router';
 import { useState } from 'react';
-import { Platform, Pressable } from 'react-native';
+import { Platform, Pressable, Share } from 'react-native';
 import { Button, Card, Input, Notice, Row, Screen, Txt } from '../components/ui';
 import { ApiError } from '../lib/api';
 import { formatPhone } from '../lib/format';
@@ -10,7 +10,10 @@ const OTP_AUTOFILL = Platform.select({ android: 'sms-otp', default: 'one-time-co
 
 /** The member's BOLT number and their recovery number. */
 export default function Account() {
-  const { t, lang, api, session, status, setStatus } = useSession();
+  const { t, lang, api, session, status, setStatus, forget } = useSession();
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [dataError, setDataError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [phone, setPhone] = useState('');
   const [challengeId, setChallengeId] = useState<string | null>(null);
@@ -65,6 +68,29 @@ export default function Account() {
   }
 
   const showForm = editing || !status?.recoveryPhone;
+
+  async function exportData() {
+    setDataError(null);
+    try {
+      const data = await api.exportData();
+      await Share.share({ message: JSON.stringify(data, null, 2) });
+    } catch (err) {
+      setDataError(err instanceof ApiError && err.code === 'offline' ? t.common.offline : t.common.genericError);
+    }
+  }
+
+  async function deleteAccount() {
+    setDeleting(true);
+    setDataError(null);
+    try {
+      await api.deleteAccount();
+      await forget();
+      router.replace('/welcome');
+    } catch {
+      setDataError(t.account.deleteFailed);
+      setDeleting(false);
+    }
+  }
 
   return (
     <Screen>
@@ -129,6 +155,24 @@ export default function Account() {
           <Button label={t.account.change} kind="ghost" onPress={() => setEditing(true)} />
         )}
         {error ? <Notice tone="bad">{error}</Notice> : null}
+      </Card>
+
+      <Card>
+        <Txt variant="label" tone="muted">
+          {t.account.dataTitle}
+        </Txt>
+        <Txt variant="small">{t.account.exportHint}</Txt>
+        <Button label={t.account.export} kind="ghost" onPress={exportData} />
+        {confirmDelete ? (
+          <Notice tone="bad">
+            <Txt variant="small">{t.account.deleteConfirm}</Txt>
+            <Button label={t.account.deleteYes} onPress={deleteAccount} loading={deleting} />
+            <Button label={t.account.deleteNo} kind="ghost" onPress={() => setConfirmDelete(false)} />
+          </Notice>
+        ) : (
+          <Button label={t.account.delete} kind="ghost" onPress={() => setConfirmDelete(true)} />
+        )}
+        {dataError ? <Notice tone="bad">{dataError}</Notice> : null}
       </Card>
     </Screen>
   );

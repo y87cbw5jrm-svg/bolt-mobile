@@ -1,0 +1,148 @@
+import type { DatabaseSync } from 'node:sqlite';
+import { BoltError, type Bolt } from './bolt.js';
+import { newToken } from './core/tokens.js';
+import { transaction } from './db.js';
+import type { NetworkGateway } from './gateways/network.js';
+import type { PaymentProvider } from './gateways/payments.js';
+
+/**
+ * The member's GDPR rights and BOLT's retention rules.
+ *
+ * - Access: a member can download everything BOLT holds about them.
+ * - Erasure: a member can delete their account. Their line ends, premium is
+ *   cancelled and personal data is erased. Payment records stay, under an
+ *   anonymous id, for the 7 years Dutch tax rules require.
+ * - Retention: data nobody needs any more is removed on a schedule.
+ */
+export const RETENTION = {
+  /** Login and recovery codes. */
+  challengeDays: 30,
+  /** Sign-ups that never paid for an eSIM. */
+  abandonedSignupDays: 30,
+  /** Which member watched which message. The counts per day and age group stay for sponsor reports. */
+  viewLinkDays: 90,
+  /** The per-member history used for support. */
+  eventDays: 400,
+};
+
+const DAY_MS = 86_400_000;
+
+export interface PrivacyDeps {
+  db: DatabaseSync;
+  bolt: Bolt;
+  network: NetworkGateway;
+  payments: PaymentProvider;
+  now?: () => Date;
+}
+
+export class Privacy {
+  private readonly db: DatabaseSync;
+
+  constructor(private readonly deps: PrivacyDeps) {
+    this.db = deps.db;
+  }
+
+  /** Everything BOLT holds about the member, in one JSON document. */
+  exportData(memberId: string) {
+    const status = this.deps.bolt.status(memberId);
+    const all = (sql: string) => this.db.prepare(sql).all(memberId);
+    const member = this.db
+      .prepare('SELECT id, birth_date, parental_consent_ref, msisdn, recovery_phone, sim_id, created_at FROM members WHERE id = ?')
+      .get(memberId);
+    return {
+      exportedAt: this.now().toISOString(),
+      member,
+      status,
+      subscription: this.db.prepare('SELECT status, paid_through, failed_attempts, next_retry_at FROM subscriptions WHERE member_id = ?').get(memberId) ?? null,
+      esimOrders: all('SELECT id, amount_cents, status, created_at, paid_at, refunded_at FROM esim_orders WHERE member_id = ? ORDER BY created_at'),
+      payments: all('SELECT type, received_at FROM payment_events WHERE member_id = ? ORDER BY received_at'),
+      dataEarned: all('SELECT source, outcome, mb, created_at FROM credits WHERE member_id = ? ORDER BY created_at'),
+      sponsoredMessages: all(
+        `SELECT c.sponsor, v.started_at, v.completed_at FROM views v JOIN campaigns c ON c.id = v.campaign_id
+         WHERE v.member_id = ? ORDER BY v.started_at`,
+      ),
+      history: all('SELECT type, detail, at FROM events WHERE member_id = ? ORDER BY id'),
+    };
+  }
+
+  /**
+   * Delete the member's account. Stops premium and ends the line first; if
+   * either fails nothing is deleted, so the member is never left paying for,
+   * or using, a line that has no account.
+   */
+  async deleteAccount(memberId: string) {
+    const m = this.db.prepare('SELECT id, sim_id FROM members WHERE id = ? AND deleted_at IS NULL').get(memberId) as
+      | { id: string; sim_id: string | null }
+      | undefined;
+    if (!m) throw new BoltError('unknown_member', 404, 'Member not found.');
+
+    const sub = this.db.prepare('SELECT status FROM subscriptions WHERE member_id = ?').get(memberId) as { status: string } | undefined;
+    if (sub && sub.status !== 'cancelled' && sub.status !== 'lapsed') {
+      try {
+        await this.deps.payments.cancelSubscription(memberId);
+      } catch {
+        throw new BoltError('payments_unavailable', 503, "We couldn't stop your premium payments right now. Try again in a few minutes.");
+      }
+    }
+    if (m.sim_id) {
+      try {
+        await this.deps.network.terminateLine(m.sim_id);
+      } catch {
+        throw new BoltError('network_unavailable', 503, "We couldn't end your line right now. Try again in a few minutes.");
+      }
+    }
+
+    const now = this.now().toISOString();
+    transaction(this.db, () => {
+      this.db
+        .prepare(
+          `UPDATE members SET birth_date = '', parental_consent_ref = NULL, token_hash = ?, sim_id = NULL, msisdn = NULL,
+             activation_code = NULL, recovery_phone = NULL, bucket_mb = 0, applied_profile = NULL, deleted_at = ? WHERE id = ?`,
+        )
+        // An unguessable token nobody holds: every session of this account ends.
+        .run(`deleted:${newToken()}`, now, memberId);
+      if (sub) this.db.prepare("UPDATE subscriptions SET status = 'cancelled', next_retry_at = NULL, updated_at = ? WHERE member_id = ?").run(now, memberId);
+      this.db.prepare('DELETE FROM challenges WHERE member_id = ?').run(memberId);
+      this.db.prepare('UPDATE views SET member_id = NULL WHERE member_id = ?').run(memberId);
+      this.db.prepare('DELETE FROM events WHERE member_id = ?').run(memberId);
+      this.db.prepare('INSERT INTO events (member_id, type, detail, at) VALUES (?, ?, NULL, ?)').run(memberId, 'member.deleted', now);
+    });
+    return { deleted: true };
+  }
+
+  /** Remove what is past its retention period. Safe to run as often as you like. */
+  runRetention() {
+    const now = this.now().getTime();
+    const before = (days: number) => new Date(now - days * DAY_MS).toISOString();
+
+    return transaction(this.db, () => {
+      const challenges = this.db.prepare('DELETE FROM challenges WHERE created_at < ?').run(before(RETENTION.challengeDays)).changes;
+      const viewLinks = this.db
+        .prepare('UPDATE views SET member_id = NULL WHERE member_id IS NOT NULL AND started_at < ?')
+        .run(before(RETENTION.viewLinkDays)).changes;
+      const events = this.db.prepare('DELETE FROM events WHERE at < ?').run(before(RETENTION.eventDays)).changes;
+
+      // Sign-ups that never paid hold only a birth date: remove them completely.
+      const abandoned = (
+        this.db
+          .prepare(
+            `SELECT id FROM members m WHERE m.deleted_at IS NULL AND m.sim_id IS NULL AND m.created_at < ?
+             AND NOT EXISTS (SELECT 1 FROM esim_orders o WHERE o.member_id = m.id AND o.status IN ('paid', 'refund_due', 'refunded'))`,
+          )
+          .all(before(RETENTION.abandonedSignupDays)) as { id: string }[]
+      ).map((r) => r.id);
+      for (const id of abandoned) {
+        for (const table of ['challenges', 'payment_events', 'esim_orders', 'payment_accounts', 'events']) {
+          this.db.prepare(`DELETE FROM ${table} WHERE member_id = ?`).run(id);
+        }
+        this.db.prepare('UPDATE views SET member_id = NULL WHERE member_id = ?').run(id);
+        this.db.prepare('DELETE FROM members WHERE id = ?').run(id);
+      }
+      return { challenges: Number(challenges), viewLinks: Number(viewLinks), events: Number(events), abandonedSignups: abandoned.length };
+    });
+  }
+
+  private now(): Date {
+    return this.deps.now ? this.deps.now() : new Date();
+  }
+}

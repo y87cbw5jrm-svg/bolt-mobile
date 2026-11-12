@@ -265,7 +265,9 @@ export class Bolt {
 
   /** Member id for an app token, or null. */
   authenticate(token: string): string | null {
-    const row = this.db.prepare('SELECT id FROM members WHERE token_hash = ?').get(hashToken(token)) as { id: string } | undefined;
+    const row = this.db.prepare('SELECT id FROM members WHERE token_hash = ? AND deleted_at IS NULL').get(hashToken(token)) as
+      | { id: string }
+      | undefined;
     return row?.id ?? null;
   }
 
@@ -444,7 +446,7 @@ export class Bolt {
   }
 
   async reconcileAll(): Promise<{ checked: number; failed: number }> {
-    const ids = (this.db.prepare('SELECT id FROM members').all() as { id: string }[]).map((r) => r.id);
+    const ids = (this.db.prepare('SELECT id FROM members WHERE deleted_at IS NULL').all() as { id: string }[]).map((r) => r.id);
     let failed = 0;
     for (const id of ids) if (!(await this.reconcile(id))) failed++;
     return { checked: ids.length, failed };
@@ -762,7 +764,7 @@ export class Bolt {
   }
 
   private member(memberId: string): MemberRow {
-    const row = this.db.prepare('SELECT * FROM members WHERE id = ?').get(memberId) as MemberRow | undefined;
+    const row = this.db.prepare('SELECT * FROM members WHERE id = ? AND deleted_at IS NULL').get(memberId) as MemberRow | undefined;
     if (!row) throw new BoltError('unknown_member', 404, 'Member not found.');
     return row;
   }

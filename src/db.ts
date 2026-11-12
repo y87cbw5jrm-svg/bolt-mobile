@@ -13,7 +13,10 @@ CREATE TABLE IF NOT EXISTS members (
   bucket_mb            INTEGER NOT NULL DEFAULT 0 CHECK (bucket_mb >= 0),
   bucket_updated_at    TEXT NOT NULL,
   applied_profile      TEXT CHECK (applied_profile IN ('LIFELINE_128K', 'FREE_1M', 'PREMIUM_MAX')),
-  created_at           TEXT NOT NULL
+  created_at           TEXT NOT NULL,
+  -- Set when the member deleted their account. The row stays, emptied of personal data,
+  -- so the payment records the tax rules require us to keep still have something to point at.
+  deleted_at           TEXT
 );
 
 CREATE TABLE IF NOT EXISTS subscriptions (
@@ -120,7 +123,7 @@ CREATE TABLE IF NOT EXISTS events (
 `;
 
 /** Bump when SCHEMA changes in a way CREATE TABLE IF NOT EXISTS can't apply to an existing file. */
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);

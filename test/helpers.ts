@@ -1,5 +1,6 @@
 import { generateKeyPairSync, sign, type KeyObject } from 'node:crypto';
 import { Admin } from '../src/admin.js';
+import { Privacy } from '../src/privacy.js';
 import { Bolt } from '../src/bolt.js';
 import { loadConfig, type Config } from '../src/config.js';
 import { openDatabase } from '../src/db.js';
@@ -70,7 +71,8 @@ export function harness(overrides: Partial<Config> = {}, opts: { mollie?: boolea
     now: clock.now,
   });
   const admin = new Admin({ db, config, bolt, payments: mollie ?? payments, now: clock.now });
-  const app = buildApp(bolt, config, { mollie, admin });
+  const privacy = new Privacy({ db, bolt, network, payments: mollie ?? payments, now: clock.now });
+  const app = buildApp(bolt, config, { mollie, admin, privacy });
 
   bolt.addCampaign({ id: 'cmp_bikes', sponsor: 'Bike repair (example)', creativeUrl: 'https://cdn.example.invalid/a.mp4', durationSec: 15, category: 'retail' });
   bolt.addCampaign({ id: 'cmp_beer', sponsor: 'Brewery (example)', creativeUrl: 'https://cdn.example.invalid/b.mp4', durationSec: 15, category: 'alcohol', minAge: 18 });
@@ -129,5 +131,5 @@ export function harness(overrides: Partial<Config> = {}, opts: { mollie?: boolea
     });
   }
 
-  return { clock, config, db, network, payments, sms, mollieMock, bolt, app, privateKey, signup, payOrder, join, payment, balance, mollieWebhook };
+  return { clock, config, db, network, payments, sms, mollieMock, bolt, privacy, app, privateKey, signup, payOrder, join, payment, balance, mollieWebhook };
 }

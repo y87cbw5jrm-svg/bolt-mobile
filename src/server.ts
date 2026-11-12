@@ -1,5 +1,6 @@
 import { Admin } from './admin.js';
 import { Bolt } from './bolt.js';
+import { Privacy } from './privacy.js';
 import { loadConfig } from './config.js';
 import { openDatabase } from './db.js';
 import { MolliePayments } from './gateways/mollie.js';
@@ -34,25 +35,40 @@ const mollie = config.mollieApiKey
     })
   : undefined;
 const payments = mollie ?? new FakePayments();
+const network = new FakeNetwork();
 const bolt = new Bolt({
   db,
   config,
-  network: new FakeNetwork(),
+  network,
   payments,
   sms: new LoggingSms(),
   admobKeys: new HttpAdmobKeyStore(config.admobKeysUrl),
 });
 const admin = new Admin({ db, config, bolt, payments });
-const app = buildApp(bolt, config, { logger: true, mollie, admin });
+const privacy = new Privacy({ db, bolt, network, payments });
+const app = buildApp(bolt, config, { logger: true, mollie, admin, privacy });
 
 const TICK_MS = 30_000;
 const timer = setInterval(() => {
   bolt.tick().catch((err: unknown) => app.log.error({ err }, 'tick failed'));
 }, TICK_MS);
 
+// Retention: at start and every six hours.
+const RETENTION_MS = 6 * 3_600_000;
+const sweep = () => {
+  try {
+    app.log.info({ removed: privacy.runRetention() }, 'retention');
+  } catch (err) {
+    app.log.error({ err }, 'retention failed');
+  }
+};
+sweep();
+const retention = setInterval(sweep, RETENTION_MS);
+
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.on(signal, () => {
     clearInterval(timer);
+    clearInterval(retention);
     void app.close().then(() => {
       db.close();
       process.exit(0);

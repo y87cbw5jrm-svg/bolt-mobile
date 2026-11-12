@@ -17,6 +17,18 @@ export async function load(key: string): Promise<string | null> {
   return SecureStore.getItemAsync(key);
 }
 
+export async function remove(key: string): Promise<void> {
+  if (Platform.OS === 'web') {
+    try {
+      globalThis.localStorage?.removeItem(key);
+    } catch {
+      // Nothing stored.
+    }
+    return;
+  }
+  await SecureStore.deleteItemAsync(key);
+}
+
 export async function save(key: string, value: string): Promise<void> {
   if (Platform.OS === 'web') {
     try {

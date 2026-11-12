@@ -4,7 +4,7 @@ import { AppState } from 'react-native';
 import { createApi, type Api, type LoginResult, type MemberStatus, type Pricing } from './api';
 import { COPY, langFor, type Copy } from './copy';
 import type { Lang } from './format';
-import { load, save } from './storage';
+import { load, remove, save } from './storage';
 
 const STORAGE_KEY = 'bolt.session.v1';
 export const API_URL = process.env.EXPO_PUBLIC_API_URL ?? 'http://127.0.0.1:3000';
@@ -35,6 +35,8 @@ interface SessionValue {
   t: Copy;
   signup(birthDate: string): Promise<void>;
   login(result: LoginResult): Promise<void>;
+  /** Forget the account on this phone (after deleting it). */
+  forget(): Promise<void>;
   refresh(): Promise<void>;
   setStatus(status: MemberStatus): void;
   markEsimInstalled(): Promise<void>;
@@ -121,6 +123,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     [persist],
   );
 
+  const forget = useCallback(async () => {
+    auth.token = null;
+    auth.session = null;
+    setSession(null);
+    setStatus(null);
+    await remove(STORAGE_KEY);
+  }, []);
+
   const markEsimInstalled = useCallback(async () => {
     if (session) await persist({ ...session, esimInstalled: true });
   }, [session, persist]);
@@ -135,6 +145,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     t: COPY[lang],
     signup,
     login,
+    forget,
     refresh,
     setStatus,
     markEsimInstalled,

@@ -6,12 +6,13 @@ import type { Config } from './config.js';
 import type { PaymentEvent } from './core/subscription.js';
 import { safeEqual } from './core/tokens.js';
 import type { MolliePayments } from './gateways/mollie.js';
+import type { Privacy } from './privacy.js';
 import { LIMITS, registerRateLimits, type RateLimiter } from './rate-limit.js';
 
 export function buildApp(
   bolt: Bolt,
   config: Config,
-  opts: { logger?: boolean; mollie?: MolliePayments; admin?: Admin; limiter?: RateLimiter } = {},
+  opts: { logger?: boolean; mollie?: MolliePayments; admin?: Admin; privacy?: Privacy; limiter?: RateLimiter } = {},
 ): FastifyInstance {
   const proxy = config.trustProxy;
   // A number means "trust this many proxy hops", given to Fastify as a trust function.
@@ -94,6 +95,24 @@ export function buildApp(
   );
 
   app.get('/v1/me', async (req) => bolt.status(member(req)));
+
+  const privacy = opts.privacy;
+  if (privacy) {
+    app.get('/v1/me/export', async (req, reply) => {
+      const data = privacy.exportData(member(req));
+      return reply.header('content-disposition', 'attachment; filename="bolt-my-data.json"').send(data);
+    });
+
+    app.delete(
+      '/v1/me',
+      {
+        schema: {
+          body: { type: 'object', required: ['confirm'], additionalProperties: false, properties: { confirm: { type: 'string', const: 'DELETE' } } },
+        },
+      },
+      async (req) => privacy.deleteAccount(member(req)),
+    );
+  }
 
   const lang = { type: 'string', enum: ['en', 'nl'] } as const;
   const codeBody = {

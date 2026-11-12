@@ -18,6 +18,8 @@ export interface NetworkGateway {
   creditBucket(simId: string, mb: number, idempotencyKey: string): Promise<void>;
   /** Send a service text to the SIM. */
   sendServiceSms(simId: string, text: string): Promise<void>;
+  /** End the line for good: the eSIM stops working and the number is released. Must be idempotent. */
+  terminateLine(simId: string): Promise<void>;
 }
 
 /** In-memory network for development and tests. */
@@ -64,6 +66,14 @@ export class FakeNetwork implements NetworkGateway {
   async sendServiceSms(simId: string, text: string) {
     this.check();
     this.sms.push({ simId, text });
+  }
+
+  readonly terminated = new Set<string>();
+
+  async terminateLine(simId: string) {
+    this.check();
+    this.terminated.add(simId);
+    this.profiles.delete(simId);
   }
 
   private check() {

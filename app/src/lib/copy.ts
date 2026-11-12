@@ -66,6 +66,15 @@ const en = {
     saved: 'Recovery number added.',
     sameAsBolt: 'Use a different number from your BOLT number.',
     smsDown: "We couldn't send the text right now. Try again in a few minutes.",
+    dataTitle: 'Your data',
+    export: 'Get a copy of my data',
+    exportHint: 'Everything BOLT holds about you, to save or send.',
+    delete: 'Delete my account',
+    deleteConfirm:
+      'Delete your account? Your BOLT line stops working and your number is released. Premium is cancelled. Your personal data is erased; payment records are kept for 7 years because the tax rules require it.',
+    deleteYes: 'Yes, delete my account',
+    deleteNo: 'Keep my account',
+    deleteFailed: "We couldn't delete your account right now. Try again in a few minutes.",
   },
   order: {
     title: 'Order your eSIM',
@@ -230,6 +239,15 @@ const nl: Copy = {
     saved: 'Herstelnummer toegevoegd.',
     sameAsBolt: 'Kies een ander nummer dan je BOLT-nummer.',
     smsDown: 'We konden de sms nu niet versturen. Probeer het over een paar minuten opnieuw.',
+    dataTitle: 'Je gegevens',
+    export: 'Kopie van mijn gegevens',
+    exportHint: 'Alles wat BOLT over je bewaart, om op te slaan of door te sturen.',
+    delete: 'Mijn account verwijderen',
+    deleteConfirm:
+      'Account verwijderen? Je BOLT-lijn stopt en je nummer vervalt. Premium wordt opgezegd. Je persoonsgegevens worden gewist; betaalgegevens bewaren we 7 jaar omdat de belastingregels dat verplichten.',
+    deleteYes: 'Ja, verwijder mijn account',
+    deleteNo: 'Account houden',
+    deleteFailed: 'We konden je account nu niet verwijderen. Probeer het over een paar minuten opnieuw.',
   },
   order: {
     title: 'Bestel je eSIM',

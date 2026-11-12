@@ -122,6 +122,8 @@ export function createApi(baseUrl: string, getToken: () => string | null, fetchI
     recoveryPhoneVerify: (challengeId: string, code: string) =>
       call<MemberStatus>('POST', '/v1/me/recovery-phone/verify', { challengeId, code }),
     me: () => call<MemberStatus>('GET', '/v1/me'),
+    exportData: () => call<Record<string, unknown>>('GET', '/v1/me/export'),
+    deleteAccount: () => call<{ deleted: true }>('DELETE', '/v1/me', { confirm: 'DELETE' }),
     startView: () => call<ViewStart>('POST', '/v1/me/views'),
     completeView: (viewId: string, viewToken: string) =>
       call<CreditResult>('POST', `/v1/me/views/${encodeURIComponent(viewId)}/complete`, { viewToken }),
