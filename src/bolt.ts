@@ -2,7 +2,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { Config } from './config.js';
 import { ADULT_AGE, ageOn, checkAge, isValidDate, localDate } from './core/age.js';
 import { ageBand, campaignState, eligibleFor, type Campaign } from './core/campaigns.js';
-import { loginCodeSms, recoveryCodeSms, SMS, type Lang } from './core/messages.js';
+import { loginCodeSms, recoveryCodeSms, replacementRequestedSms, SMS, type Lang } from './core/messages.js';
 import { normalizePhone } from './core/phone.js';
 import { decideProfile, isPremium, type Profile } from './core/policy.js';
 import { applyPaymentEvent, premiumEndsAt, type PaymentEvent, type Subscription, type SubscriptionStatus } from './core/subscription.js';
@@ -57,6 +57,8 @@ export interface MemberStatus {
   premiumUntil: string | null;
   renewalPending: boolean;
   subscription: SubscriptionStatus | null;
+  /** A new eSIM waiting to take over after a lost phone. */
+  replacement: { state: 'waiting'; effectiveAt: string } | null;
   isMinor: boolean;
   messagesLeftToday: number;
   /** Data one finished sponsored message adds, for the app's button. */
@@ -226,12 +228,12 @@ export class Bolt {
    */
   async applyOrderEvent(input: { eventId: string; orderId: string; type: 'order.paid' | 'order.failed'; paymentRef?: string }) {
     const order = this.db.prepare('SELECT * FROM esim_orders WHERE id = ?').get(input.orderId) as
-      | { id: string; member_id: string; status: string }
+      | { id: string; member_id: string; status: string; kind: 'esim' | 'replacement' }
       | undefined;
     if (!order) throw new BoltError('unknown_order', 404, 'Order not found.');
     const now = this.now().toISOString();
 
-    const newlyPaid = transaction(this.db, () => {
+    const newlyPaid = transaction(this.db, (): boolean | 'replacement' | null => {
       if (this.db.prepare('SELECT 1 FROM payment_events WHERE event_id = ?').get(input.eventId)) return null;
       this.db
         .prepare('INSERT INTO payment_events (event_id, member_id, type, received_at) VALUES (?, ?, ?, ?)')
@@ -242,25 +244,121 @@ export class Bolt {
       }
       const current = this.db.prepare('SELECT status FROM esim_orders WHERE id = ?').get(order.id) as { status: string };
       if (current.status === 'paid' || current.status === 'refund_due') return false;
-      const member = this.member(order.member_id);
-      if (member.sim_id || this.hasPaidOrder(order.member_id)) {
+      const member = this.db.prepare('SELECT sim_id, deleted_at FROM members WHERE id = ?').get(order.member_id) as
+        | { sim_id: string | null; deleted_at: string | null }
+        | undefined;
+      const refundDue = () => {
         this.db
           .prepare("UPDATE esim_orders SET status = 'refund_due', paid_at = ?, payment_ref = ? WHERE id = ?")
           .run(now, input.paymentRef ?? null, order.id);
         this.logEvent(order.member_id, 'order.refund_due', { orderId: order.id });
         return false;
+      };
+      const markPaid = () => {
+        this.db.prepare("UPDATE esim_orders SET status = 'paid', paid_at = ?, payment_ref = ? WHERE id = ?").run(now, input.paymentRef ?? null, order.id);
+        this.logEvent(order.member_id, 'order.paid', { orderId: order.id, kind: order.kind });
+      };
+      if (!member || member.deleted_at) return refundDue();
+      if (order.kind === 'replacement') {
+        if (!member.sim_id || this.waitingReplacement(order.member_id)) return refundDue();
+        markPaid();
+        this.insertReplacement(order.member_id, order.id);
+        return 'replacement';
       }
-      this.db.prepare("UPDATE esim_orders SET status = 'paid', paid_at = ?, payment_ref = ? WHERE id = ?").run(now, input.paymentRef ?? null, order.id);
-      this.logEvent(order.member_id, 'order.paid', { orderId: order.id });
+      if (member.sim_id || this.hasPaidOrder(order.member_id)) return refundDue();
+      markPaid();
       return true;
     });
     if (newlyPaid === null) return { duplicate: true, status: this.status(order.member_id) };
-    if (newlyPaid) await this.reconcile(order.member_id);
+    if (newlyPaid === true) await this.reconcile(order.member_id);
+    if (newlyPaid === 'replacement') {
+      const waiting = this.waitingReplacement(order.member_id);
+      if (waiting) await this.sendSms(this.member(order.member_id), replacementRequestedSms(this.formatWhen(waiting.effectiveAt)));
+    }
     return { duplicate: false, status: this.status(order.member_id) };
   }
 
   pricing() {
-    return { currency: 'EUR', esimPriceCents: this.config.esimPriceCents, premiumPriceCents: this.config.premiumPriceCents };
+    return {
+      currency: 'EUR',
+      esimPriceCents: this.config.esimPriceCents,
+      premiumPriceCents: this.config.premiumPriceCents,
+      replacementPriceCents: this.config.replacementPriceCents,
+      replacementDelayHours: this.config.replacementDelayHours,
+    };
+  }
+
+  // -------------------------------------------------------- eSIM replacement
+
+  /**
+   * A new eSIM for the same number, for a member whose phone is lost. It is
+   * paid like the first eSIM, then waits (24 hours by default): the current
+   * eSIM gets a text and its holder can log in with a code sent to it and stop
+   * the swap. Only then does the network issue the new profile.
+   */
+  async requestReplacement(memberId: string) {
+    const m = this.member(memberId);
+    if (!m.sim_id) throw new BoltError('no_esim', 409, "You don't have an eSIM to replace yet.");
+    if (this.waitingReplacement(memberId)) throw new BoltError('replacement_pending', 409, 'A new eSIM is already on its way.');
+    const amountCents = this.config.replacementPriceCents;
+
+    if (amountCents === 0) {
+      const effectiveAt = transaction(this.db, () => this.insertReplacement(memberId, null));
+      await this.sendSms(m, replacementRequestedSms(this.formatWhen(effectiveAt)));
+      return { orderId: null, checkoutUrl: null, amountCents, status: this.status(memberId) };
+    }
+
+    const orderId = newId('ord');
+    this.db
+      .prepare("INSERT INTO esim_orders (id, member_id, kind, amount_cents, status, created_at) VALUES (?, ?, 'replacement', ?, 'open', ?)")
+      .run(orderId, memberId, amountCents, this.now().toISOString());
+    try {
+      const { checkoutUrl } = await this.deps.payments.createOneOffPayment({ memberId, orderId, amountCents, description: 'BOLT replacement eSIM' });
+      return { orderId, checkoutUrl, amountCents, status: this.status(memberId) };
+    } catch {
+      this.db.prepare("UPDATE esim_orders SET status = 'failed' WHERE id = ?").run(orderId);
+      throw new BoltError('payments_unavailable', 503, "We couldn't reach the payment provider. Try again in a few minutes.");
+    }
+  }
+
+  /** Stop a waiting replacement. Its payment, if any, is marked for a refund. */
+  cancelReplacement(memberId: string) {
+    this.member(memberId);
+    const r = this.db.prepare("SELECT id, order_id FROM esim_replacements WHERE member_id = ? AND status = 'waiting'").get(memberId) as
+      | { id: string; order_id: string | null }
+      | undefined;
+    if (!r) throw new BoltError('no_replacement', 409, 'There is no new eSIM waiting.');
+    transaction(this.db, () => {
+      this.db.prepare("UPDATE esim_replacements SET status = 'cancelled' WHERE id = ?").run(r.id);
+      if (r.order_id) this.db.prepare("UPDATE esim_orders SET status = 'refund_due' WHERE id = ? AND status = 'paid'").run(r.order_id);
+      this.logEvent(memberId, 'replacement.cancelled', { replacementId: r.id });
+    });
+    return this.status(memberId);
+  }
+
+  /** Carry out replacements whose waiting time is over. Failures are retried on the next tick. */
+  async processReplacements(): Promise<number> {
+    const due = this.db
+      .prepare("SELECT r.id, r.member_id, m.sim_id FROM esim_replacements r JOIN members m ON m.id = r.member_id WHERE r.status = 'waiting' AND r.effective_at <= ? AND m.deleted_at IS NULL")
+      .all(this.now().toISOString()) as { id: string; member_id: string; sim_id: string | null }[];
+    let done = 0;
+    for (const r of due) {
+      if (!r.sim_id) continue;
+      try {
+        const next = await this.deps.network.replaceEsim(r.sim_id);
+        const at = this.now().toISOString();
+        transaction(this.db, () => {
+          this.db.prepare('UPDATE members SET sim_id = ?, activation_code = ?, applied_profile = NULL WHERE id = ?').run(next.simId, next.activationCode, r.member_id);
+          this.db.prepare("UPDATE esim_replacements SET status = 'done', done_at = ? WHERE id = ?").run(at, r.id);
+          this.logEvent(r.member_id, 'replacement.done', { from: r.sim_id, to: next.simId });
+        });
+        await this.reconcile(r.member_id);
+        done++;
+      } catch (err) {
+        this.logEvent(r.member_id, 'replacement.failed', { error: String(err) });
+      }
+    }
+    return done;
   }
 
   /** Member id for an app token, or null. */
@@ -293,6 +391,7 @@ export class Bolt {
       premiumUntil: premium ? (sub?.paidThrough ?? null) : null,
       renewalPending: premium && sub?.paidThrough != null && Date.parse(sub.paidThrough) <= this.now().getTime(),
       subscription: sub?.status ?? null,
+      replacement: this.waitingReplacement(memberId),
       isMinor: ageOn(m.birth_date, this.today()) < ADULT_AGE,
       messagesLeftToday: premium || !hasSim ? 0 : Math.max(0, this.config.dailyMessageCap - this.adCreditsToday(memberId)),
       rewardMbPerMessage: this.config.mbPerMessage,
@@ -555,8 +654,9 @@ export class Bolt {
   /** Periodic work: payment retries, then bring the network in line (expired premium periods, failed pushes). */
   async tick() {
     const retries = await this.runDueRetries();
+    const replacements = await this.processReplacements();
     const sync = await this.reconcileAll();
-    return { retries, ...sync };
+    return { retries, replacements, ...sync };
   }
 
   // ------------------------------------------------------------------ login
@@ -746,8 +846,38 @@ export class Bolt {
     }
   }
 
+  /** Whether the member has paid for their first eSIM (replacements don't count). */
   private hasPaidOrder(memberId: string): boolean {
-    return Boolean(this.db.prepare("SELECT 1 FROM esim_orders WHERE member_id = ? AND status = 'paid'").get(memberId));
+    return Boolean(this.db.prepare("SELECT 1 FROM esim_orders WHERE member_id = ? AND kind = 'esim' AND status = 'paid'").get(memberId));
+  }
+
+  private waitingReplacement(memberId: string): { state: 'waiting'; effectiveAt: string } | null {
+    const r = this.db.prepare("SELECT effective_at FROM esim_replacements WHERE member_id = ? AND status = 'waiting'").get(memberId) as
+      | { effective_at: string }
+      | undefined;
+    return r ? { state: 'waiting', effectiveAt: r.effective_at } : null;
+  }
+
+  /** Record a waiting replacement. Call inside a transaction. Returns when it takes effect. */
+  private insertReplacement(memberId: string, orderId: string | null): string {
+    const now = this.now();
+    const effectiveAt = new Date(now.getTime() + this.config.replacementDelayHours * 3_600_000).toISOString();
+    this.db
+      .prepare("INSERT INTO esim_replacements (id, member_id, order_id, status, requested_at, effective_at) VALUES (?, ?, ?, 'waiting', ?, ?)")
+      .run(newId('rpl'), memberId, orderId, now.toISOString(), effectiveAt);
+    this.logEvent(memberId, 'replacement.requested', { effectiveAt });
+    return effectiveAt;
+  }
+
+  /** "13 Nov, 10:00" in Amsterdam time, for texts. */
+  private formatWhen(iso: string): string {
+    return new Intl.DateTimeFormat('en-GB', {
+      day: 'numeric',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+      timeZone: this.config.timezone,
+    }).format(new Date(iso));
   }
 
   private premiumEnds(sub: Subscription | null): string | null {

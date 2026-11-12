@@ -14,7 +14,7 @@ const auth = { token: null as string | null, session: null as StoredSession | nu
 const api = createApi(API_URL, () => auth.token);
 
 /** Shown until the server's prices arrive; the backend's defaults. */
-const DEFAULT_PRICING: Pricing = { currency: 'EUR', esimPriceCents: 500, premiumPriceCents: 2000 };
+const DEFAULT_PRICING: Pricing = { currency: 'EUR', esimPriceCents: 500, premiumPriceCents: 2000, replacementPriceCents: 500, replacementDelayHours: 24 };
 
 /** What the app keeps on the phone between launches. */
 export interface StoredSession {
@@ -64,9 +64,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     try {
       const fresh = await api.me();
       setStatus(fresh);
-      // The activation code appears once the paid eSIM exists: keep it on the phone.
+      // The activation code appears once the paid eSIM exists, and changes after a replacement:
+      // keep it on the phone, and a new code still has to be installed.
       const code = fresh.esim.activationCode;
-      if (code && auth.session && auth.session.activationCode !== code) await persist({ ...auth.session, activationCode: code });
+      if (code && auth.session && auth.session.activationCode !== code) {
+        const replaced = auth.session.activationCode !== null;
+        await persist({ ...auth.session, activationCode: code, esimInstalled: replaced ? false : auth.session.esimInstalled });
+      }
     } catch {
       // Keep the last known status; screens show their own errors on actions.
     }

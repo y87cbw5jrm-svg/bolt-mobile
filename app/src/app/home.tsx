@@ -2,7 +2,7 @@ import { Redirect, router, useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { Pressable, View } from 'react-native';
 import { Button, Card, Logo, Meter, Notice, Row, Screen, Txt } from '../components/ui';
-import { formatEuros, formatMb } from '../lib/format';
+import { formatDayTime, formatEuros, formatMb } from '../lib/format';
 import { useSession } from '../lib/session';
 import { usePalette } from '../lib/theme';
 
@@ -60,6 +60,7 @@ export default function Home() {
         </Notice>
       ) : null}
       {status?.renewalPending ? <Notice>{t.home.renewalPending}</Notice> : null}
+      {status?.replacement ? <Notice>{t.home.replacementWaiting(formatDayTime(status.replacement.effectiveAt, lang))}</Notice> : null}
       {status && status.boltNumber && !status.recoveryPhone ? (
         <Notice>
           <Txt variant="small">{t.home.addRecovery}</Txt>

@@ -30,6 +30,17 @@ export function formatDay(iso: string, lang: Lang): string {
   );
 }
 
+/** "12 November, 10:00" in Amsterdam time. */
+export function formatDayTime(iso: string, lang: Lang): string {
+  return new Intl.DateTimeFormat(lang === 'nl' ? 'nl-NL' : 'en-GB', {
+    day: 'numeric',
+    month: 'long',
+    hour: '2-digit',
+    minute: '2-digit',
+    timeZone: TIME_ZONE,
+  }).format(new Date(iso));
+}
+
 /** Turn three typed fields into YYYY-MM-DD, or null if they aren't a real date. */
 export function toIsoDate(day: string, month: string, year: string): string | null {
   const d = Number(day);

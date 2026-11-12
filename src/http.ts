@@ -188,6 +188,12 @@ export function buildApp(
     },
   );
 
+  app.post('/v1/me/esim-replacement', { config: { rateLimit: LIMITS.esimOrder } }, async (req, reply) =>
+    reply.status(201).send(await bolt.requestReplacement(member(req))),
+  );
+
+  app.post('/v1/me/esim-replacement/cancel', async (req) => bolt.cancelReplacement(member(req)));
+
   app.post('/v1/me/esim-order', { config: { rateLimit: LIMITS.esimOrder } }, async (req, reply) => reply.status(201).send(await bolt.orderEsim(member(req))));
 
   app.post('/v1/me/premium', async (req, reply) => reply.status(201).send(await bolt.startPremium(member(req))));

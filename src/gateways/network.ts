@@ -18,6 +18,11 @@ export interface NetworkGateway {
   creditBucket(simId: string, mb: number, idempotencyKey: string): Promise<void>;
   /** Send a service text to the SIM. */
   sendServiceSms(simId: string, text: string): Promise<void>;
+  /**
+   * Issue a new eSIM profile for the same line (same number, same data balance).
+   * The old profile stops working. Must be idempotent by the old SIM.
+   */
+  replaceEsim(simId: string): Promise<{ simId: string; activationCode: string }>;
   /** End the line for good: the eSIM stops working and the number is released. Must be idempotent. */
   terminateLine(simId: string): Promise<void>;
 }
@@ -69,6 +74,23 @@ export class FakeNetwork implements NetworkGateway {
   }
 
   readonly terminated = new Set<string>();
+  readonly replaced = new Map<string, { simId: string; activationCode: string }>();
+
+  async replaceEsim(oldSimId: string) {
+    this.check();
+    const done = this.replaced.get(oldSimId);
+    if (done) return done;
+    this.seq += 1;
+    const next = { simId: `8931${String(this.seq).padStart(15, '0')}`, activationCode: `LPA:1$smdp.example.invalid$NEW-${this.seq}` };
+    this.replaced.set(oldSimId, next);
+    // Same line: the data balance and speed move to the new profile; the old one stops.
+    const bucket = this.buckets.get(oldSimId);
+    if (bucket !== undefined) this.buckets.set(next.simId, bucket);
+    this.buckets.delete(oldSimId);
+    this.profiles.delete(oldSimId);
+    this.terminated.add(oldSimId);
+    return next;
+  }
 
   async terminateLine(simId: string) {
     this.check();

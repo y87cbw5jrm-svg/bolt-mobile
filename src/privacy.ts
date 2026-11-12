@@ -56,6 +56,7 @@ export class Privacy {
       subscription: this.db.prepare('SELECT status, paid_through, failed_attempts, next_retry_at FROM subscriptions WHERE member_id = ?').get(memberId) ?? null,
       esimOrders: all('SELECT id, amount_cents, status, created_at, paid_at, refunded_at FROM esim_orders WHERE member_id = ? ORDER BY created_at'),
       payments: all('SELECT type, received_at FROM payment_events WHERE member_id = ? ORDER BY received_at'),
+      esimReplacements: all('SELECT status, requested_at, effective_at, done_at FROM esim_replacements WHERE member_id = ? ORDER BY requested_at'),
       dataEarned: all('SELECT source, outcome, mb, created_at FROM credits WHERE member_id = ? ORDER BY created_at'),
       sponsoredMessages: all(
         `SELECT c.sponsor, v.started_at, v.completed_at FROM views v JOIN campaigns c ON c.id = v.campaign_id
@@ -102,6 +103,7 @@ export class Privacy {
         // An unguessable token nobody holds: every session of this account ends.
         .run(`deleted:${newToken()}`, now, memberId);
       if (sub) this.db.prepare("UPDATE subscriptions SET status = 'cancelled', next_retry_at = NULL, updated_at = ? WHERE member_id = ?").run(now, memberId);
+      this.db.prepare("UPDATE esim_replacements SET status = 'cancelled' WHERE member_id = ? AND status = 'waiting'").run(memberId);
       this.db.prepare('DELETE FROM challenges WHERE member_id = ?').run(memberId);
       this.db.prepare('UPDATE views SET member_id = NULL WHERE member_id = ?').run(memberId);
       this.db.prepare('DELETE FROM events WHERE member_id = ?').run(memberId);
@@ -132,7 +134,7 @@ export class Privacy {
           .all(before(RETENTION.abandonedSignupDays)) as { id: string }[]
       ).map((r) => r.id);
       for (const id of abandoned) {
-        for (const table of ['challenges', 'payment_events', 'esim_orders', 'payment_accounts', 'events']) {
+        for (const table of ['challenges', 'payment_events', 'esim_replacements', 'esim_orders', 'payment_accounts', 'events']) {
           this.db.prepare(`DELETE FROM ${table} WHERE member_id = ?`).run(id);
         }
         this.db.prepare('UPDATE views SET member_id = NULL WHERE member_id = ?').run(id);

@@ -75,6 +75,15 @@ const en = {
     deleteYes: 'Yes, delete my account',
     deleteNo: 'Keep my account',
     deleteFailed: "We couldn't delete your account right now. Try again in a few minutes.",
+    lostTitle: 'Lost your phone?',
+    lostBody: (hours: number) =>
+      `Get a new eSIM for your BOLT number. For your safety it takes ${hours} hours: your old eSIM gets a text and can stop it.`,
+    replace: (price: string) => `Get a new eSIM · ${price}`,
+    replaceFree: 'Get a new eSIM',
+    replaceWaiting: (when: string) => `Your new eSIM will be ready on ${when}. Until then your old eSIM keeps working.`,
+    replaceStop: 'Stop the new eSIM',
+    replaceStopped: 'Stopped. Your current eSIM keeps working.',
+    replaceWaitingPayment: 'Waiting for the payment to come through…',
   },
   order: {
     title: 'Order your eSIM',
@@ -130,6 +139,7 @@ const en = {
     account: 'Account',
     addRecovery: 'Add a recovery number, so you can get back into your account if you lose your phone.',
     addRecoveryCta: 'Add recovery number',
+    replacementWaiting: (when: string) => `New eSIM on its way. Ready on ${when}.`,
     promise: "You're never cut off. If your data runs out or a payment fails, you stay online.",
   },
   message: {
@@ -248,6 +258,15 @@ const nl: Copy = {
     deleteYes: 'Ja, verwijder mijn account',
     deleteNo: 'Account houden',
     deleteFailed: 'We konden je account nu niet verwijderen. Probeer het over een paar minuten opnieuw.',
+    lostTitle: 'Telefoon kwijt?',
+    lostBody: (hours: number) =>
+      `Vraag een nieuwe eSIM aan voor je BOLT-nummer. Voor je veiligheid duurt dat ${hours} uur: je oude eSIM krijgt een sms en kan het tegenhouden.`,
+    replace: (price: string) => `Nieuwe eSIM aanvragen · ${price}`,
+    replaceFree: 'Nieuwe eSIM aanvragen',
+    replaceWaiting: (when: string) => `Je nieuwe eSIM is klaar op ${when}. Tot die tijd blijft je oude eSIM werken.`,
+    replaceStop: 'Nieuwe eSIM tegenhouden',
+    replaceStopped: 'Tegengehouden. Je huidige eSIM blijft werken.',
+    replaceWaitingPayment: 'Wachten tot de betaling binnen is…',
   },
   order: {
     title: 'Bestel je eSIM',
@@ -303,6 +322,7 @@ const nl: Copy = {
     account: 'Account',
     addRecovery: 'Voeg een herstelnummer toe, zodat je weer in je account kunt als je je telefoon kwijtraakt.',
     addRecoveryCta: 'Herstelnummer toevoegen',
+    replacementWaiting: (when: string) => `Nieuwe eSIM onderweg. Klaar op ${when}.`,
     promise: 'Je wordt nooit afgesloten. Is je data op of mislukt een betaling, dan blijf je online.',
   },
   message: {

@@ -55,6 +55,12 @@ There is no "barred" profile in the code. `decideProfile` in `src/core/policy.ts
 - A new login replaces the old one: a lost or stolen phone is logged out.
 - Texts to recovery numbers go through an `SmsSender`; texts to BOLT SIMs go through the MVNE.
 
+**New eSIM after a lost phone** (`Bolt.requestReplacement`, `Bolt.processReplacements`)
+- A member who lost their phone logs in (with their recovery number) and asks for a new eSIM for the same number. It costs `ESIM_REPLACEMENT_PRICE_CENTS` (€5 by default; 0 makes it free).
+- It is a SIM swap, so it waits `ESIM_REPLACEMENT_DELAY_HOURS` (24 by default). The current eSIM gets a text straight away. If the real owner still has it, they log in with a code sent to that eSIM, which logs the other session out, and stop the swap; the payment is then marked for a refund.
+- When the time is up, the network issues a new profile with the same number and data balance, the old one stops, and the app asks the member to install the new code.
+- One waiting replacement at a time. If the network is down, it is retried on the next tick.
+
 **Privacy** (`src/privacy.ts`)
 - A member can download everything BOLT holds about them (`GET /v1/me/export`).
 - A member can delete their account (`DELETE /v1/me`). Premium is cancelled and the line is ended at the network first; if either fails, nothing is deleted. Then birth date, numbers, eSIM details and history are erased. Payment records stay under the now-anonymous id for the 7 years Dutch tax rules require. Sponsor counts stay, without the link to the member.
@@ -97,6 +103,8 @@ Member app (header `Authorization: Bearer <token from signup>`):
 | `GET` | `/v1/me` | Plan, speed profile, data left, messages left today, BOLT number, recovery number |
 | `GET` | `/v1/me/export` | Everything BOLT holds about the member, as JSON |
 | `DELETE` | `/v1/me` | `{ confirm: "DELETE" }`. Deletes the account |
+| `POST` | `/v1/me/esim-replacement` | Ask for a new eSIM for the same number. Returns a checkout URL unless it's free |
+| `POST` | `/v1/me/esim-replacement/cancel` | Stop a waiting replacement |
 | `POST` | `/v1/login/start` | `{ boltNumber, via: bolt \| recovery, lang? }`. Texts a login code. No token needed |
 | `POST` | `/v1/login/verify` | `{ challengeId, code }`. Returns a new member token |
 | `POST` | `/v1/me/recovery-phone` | `{ phoneNumber, lang? }`. Texts a code to the new recovery number |
@@ -179,7 +187,7 @@ app/           the member app (Expo)
 - **Refunds** for orders marked `refund_due` are manual for now.
 - **Mollie chargebacks.** A SEPA debit can be reversed weeks later. Mollie reports it as a chargeback on a paid payment; BOLT doesn't act on those yet.
 - **Device attestation** (Google Play Integrity, Apple App Attest) before crediting data for a message. It needs native code in the app (a development build) and credentials from Google and Apple.
-- **Lost phone, new eSIM.** Logging in on a new phone works, but the eSIM is still on the lost one. Next: block the old eSIM at the MVNE and issue a new profile for the same number, with a fee if replacements are to cost money.
+- **Service texts in Dutch.** Texts to BOLT SIMs (data used up, payment failed, new eSIM requested) are English only. Store each member's language and send theirs.
 - **SMS provider adapter** for `SmsSender`, so recovery numbers get real texts.
 - **Campaign manager** for sponsors, with reporting on finished views.
 - **Postgres** once the pilot outgrows a single SQLite file.

@@ -9,6 +9,11 @@ export const SMS = {
   recoveryPhoneAdded: 'BOLT: A recovery number was added to your BOLT account. Not you? Contact BOLT.',
 } as const;
 
+/** Sent to the current eSIM when a new one is requested, so the real owner can stop a SIM swap. */
+export function replacementRequestedSms(when: string): string {
+  return `BOLT: A new eSIM was requested for your number. This eSIM stops working on ${when}. Not you? Open the BOLT app, log in with a code sent to this number and stop it.`;
+}
+
 export type Lang = 'en' | 'nl';
 
 export function loginCodeSms(code: string, lang: Lang): string {

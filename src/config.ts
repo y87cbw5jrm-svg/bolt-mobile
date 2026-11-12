@@ -14,6 +14,10 @@ export interface Config {
   premiumPriceCents: number;
   /** One-time price of the eSIM, including VAT. 0 gives the eSIM away at sign-up. */
   esimPriceCents: number;
+  /** Price of a new eSIM for the same number after a lost phone. 0: free. */
+  replacementPriceCents: number;
+  /** How long a replacement waits, so the current eSIM's holder is warned and can stop it. */
+  replacementDelayHours: number;
   /** Delay before each payment retry. After the last one the subscription lapses to BOLT free. */
   retryDelaysHours: number[];
   /** How long premium stays on past the paid period while a renewal settles (SEPA takes days). */
@@ -82,6 +86,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     dailyMessageCap: int(env, 'DAILY_MESSAGE_CAP', 6),
     premiumPriceCents: int(env, 'PREMIUM_PRICE_CENTS', 2000),
     esimPriceCents: int(env, 'ESIM_PRICE_CENTS', 500),
+    replacementPriceCents: int(env, 'ESIM_REPLACEMENT_PRICE_CENTS', 500),
+    replacementDelayHours: int(env, 'ESIM_REPLACEMENT_DELAY_HOURS', 24),
     retryDelaysHours,
     renewalGraceHours: int(env, 'RENEWAL_GRACE_HOURS', 240),
     viewTokenTtlSec: int(env, 'VIEW_TOKEN_TTL_SEC', 600),

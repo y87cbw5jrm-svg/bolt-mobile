@@ -249,7 +249,7 @@ describe('never cut off', () => {
     assert.equal((await h.app.inject({ method: 'GET', url: '/v1/me', headers: late.auth })).json().esim.state, 'provisioning');
 
     h.network.down = false;
-    assert.deepEqual(await h.bolt.tick(), { retries: 0, checked: 2, failed: 0 });
+    assert.deepEqual(await h.bolt.tick(), { retries: 0, replacements: 0, checked: 2, failed: 0 });
     assert.equal(h.network.buckets.get(m.esim.simId), 100);
     assert.equal((await h.app.inject({ method: 'GET', url: '/v1/me', headers: m.auth })).json().networkSynced, true);
     const lateStatus = (await h.app.inject({ method: 'GET', url: '/v1/me', headers: late.auth })).json();

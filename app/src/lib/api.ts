@@ -21,6 +21,8 @@ export interface MemberStatus {
   premiumUntil: string | null;
   renewalPending: boolean;
   subscription: SubscriptionStatus | null;
+  /** A new eSIM waiting to take over after a lost phone. */
+  replacement: { state: 'waiting'; effectiveAt: string } | null;
   isMinor: boolean;
   messagesLeftToday: number;
   rewardMbPerMessage: number;
@@ -38,6 +40,16 @@ export interface Pricing {
   currency: 'EUR';
   esimPriceCents: number;
   premiumPriceCents: number;
+  replacementPriceCents: number;
+  replacementDelayHours: number;
+}
+
+export interface ReplacementStart {
+  orderId: string | null;
+  /** null when the replacement is free and already waiting. */
+  checkoutUrl: string | null;
+  amountCents: number;
+  status: MemberStatus;
 }
 
 export interface CodeSent {
@@ -115,6 +127,8 @@ export function createApi(baseUrl: string, getToken: () => string | null, fetchI
     pricing: () => call<Pricing>('GET', '/v1/pricing'),
     signup: (birthDate: string) => call<SignupResult>('POST', '/v1/members', { birthDate }),
     orderEsim: () => call<EsimOrder>('POST', '/v1/me/esim-order'),
+    requestReplacement: () => call<ReplacementStart>('POST', '/v1/me/esim-replacement'),
+    cancelReplacement: () => call<MemberStatus>('POST', '/v1/me/esim-replacement/cancel'),
     loginStart: (boltNumber: string, via: 'bolt' | 'recovery', lang: 'en' | 'nl') =>
       call<CodeSent>('POST', '/v1/login/start', { boltNumber, via, lang }),
     loginVerify: (challengeId: string, code: string) => call<LoginResult>('POST', '/v1/login/verify', { challengeId, code }),

@@ -14,6 +14,8 @@ describe('buying the eSIM', () => {
       currency: 'EUR',
       esimPriceCents: 500,
       premiumPriceCents: 2000,
+      replacementPriceCents: 500,
+      replacementDelayHours: 24,
     });
   });
 

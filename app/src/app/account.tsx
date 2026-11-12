@@ -1,16 +1,24 @@
-import { Redirect, router } from 'expo-router';
-import { useState } from 'react';
+import { Redirect, router, useFocusEffect } from 'expo-router';
+import * as WebBrowser from 'expo-web-browser';
+import { useCallback, useState } from 'react';
 import { Platform, Pressable, Share } from 'react-native';
 import { Button, Card, Input, Notice, Row, Screen, Txt } from '../components/ui';
 import { ApiError } from '../lib/api';
-import { formatPhone } from '../lib/format';
+import { formatDayTime, formatEuros, formatPhone } from '../lib/format';
 import { useSession } from '../lib/session';
 
 const OTP_AUTOFILL = Platform.select({ android: 'sms-otp', default: 'one-time-code' } as const);
 
 /** The member's BOLT number and their recovery number. */
 export default function Account() {
-  const { t, lang, api, session, status, setStatus, forget } = useSession();
+  const { t, lang, api, session, status, pricing, setStatus, forget, refresh } = useSession();
+  useFocusEffect(
+    useCallback(() => {
+      void refresh();
+    }, [refresh]),
+  );
+  const [replaceBusy, setReplaceBusy] = useState(false);
+  const [replaceNote, setReplaceNote] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [dataError, setDataError] = useState<string | null>(null);
@@ -68,6 +76,42 @@ export default function Account() {
   }
 
   const showForm = editing || !status?.recoveryPhone;
+
+  async function requestReplacement() {
+    setReplaceBusy(true);
+    setReplaceNote(null);
+    try {
+      const start = await api.requestReplacement();
+      setStatus(start.status);
+      if (start.checkoutUrl) {
+        await WebBrowser.openBrowserAsync(start.checkoutUrl);
+        setReplaceNote(t.account.replaceWaitingPayment);
+        for (let i = 0; i < 20; i++) {
+          const fresh = await api.me().catch(() => null);
+          if (fresh) setStatus(fresh);
+          if (fresh?.replacement) break;
+          await new Promise((r) => setTimeout(r, 3000));
+        }
+        setReplaceNote(null);
+      }
+    } catch (err) {
+      setReplaceNote(err instanceof ApiError && err.code === 'offline' ? t.common.offline : t.common.genericError);
+    } finally {
+      setReplaceBusy(false);
+    }
+  }
+
+  async function stopReplacement() {
+    setReplaceBusy(true);
+    try {
+      setStatus(await api.cancelReplacement());
+      setReplaceNote(t.account.replaceStopped);
+    } catch {
+      setReplaceNote(t.common.genericError);
+    } finally {
+      setReplaceBusy(false);
+    }
+  }
 
   async function exportData() {
     setDataError(null);
@@ -156,6 +200,31 @@ export default function Account() {
         )}
         {error ? <Notice tone="bad">{error}</Notice> : null}
       </Card>
+
+      {status?.boltNumber ? (
+        <Card>
+          <Txt variant="label" tone="muted">
+            {t.account.lostTitle}
+          </Txt>
+          {status.replacement ? (
+            <>
+              <Txt variant="small">{t.account.replaceWaiting(formatDayTime(status.replacement.effectiveAt, lang))}</Txt>
+              <Button label={t.account.replaceStop} kind="ghost" onPress={stopReplacement} loading={replaceBusy} />
+            </>
+          ) : (
+            <>
+              <Txt variant="small">{t.account.lostBody(pricing.replacementDelayHours)}</Txt>
+              <Button
+                label={pricing.replacementPriceCents > 0 ? t.account.replace(formatEuros(pricing.replacementPriceCents, lang)) : t.account.replaceFree}
+                kind="ghost"
+                onPress={requestReplacement}
+                loading={replaceBusy}
+              />
+            </>
+          )}
+          {replaceNote ? <Notice>{replaceNote}</Notice> : null}
+        </Card>
+      ) : null}
 
       <Card>
         <Txt variant="label" tone="muted">

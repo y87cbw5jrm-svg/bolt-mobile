@@ -45,6 +45,7 @@ CREATE TABLE IF NOT EXISTS esim_orders (
   id           TEXT PRIMARY KEY,
   member_id    TEXT NOT NULL REFERENCES members(id),
   amount_cents INTEGER NOT NULL,
+  kind         TEXT NOT NULL DEFAULT 'esim' CHECK (kind IN ('esim', 'replacement')),
   status       TEXT NOT NULL CHECK (status IN ('open', 'paid', 'failed', 'refund_due', 'refunded')),
   created_at   TEXT NOT NULL,
   paid_at      TEXT,
@@ -53,6 +54,19 @@ CREATE TABLE IF NOT EXISTS esim_orders (
   refunded_at  TEXT
 );
 CREATE INDEX IF NOT EXISTS esim_orders_member ON esim_orders(member_id);
+
+-- A new eSIM for the same number after a lost phone. It waits before taking effect,
+-- so the holder of the current eSIM is warned and can stop a SIM swap.
+CREATE TABLE IF NOT EXISTS esim_replacements (
+  id           TEXT PRIMARY KEY,
+  member_id    TEXT NOT NULL REFERENCES members(id),
+  order_id     TEXT REFERENCES esim_orders(id),
+  status       TEXT NOT NULL CHECK (status IN ('waiting', 'done', 'cancelled')),
+  requested_at TEXT NOT NULL,
+  effective_at TEXT NOT NULL,
+  done_at      TEXT
+);
+CREATE INDEX IF NOT EXISTS esim_replacements_due ON esim_replacements(status, effective_at);
 
 CREATE TABLE IF NOT EXISTS payment_accounts (
   member_id        TEXT PRIMARY KEY REFERENCES members(id),
@@ -123,7 +137,7 @@ CREATE TABLE IF NOT EXISTS events (
 `;
 
 /** Bump when SCHEMA changes in a way CREATE TABLE IF NOT EXISTS can't apply to an existing file. */
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 6;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);
