@@ -46,6 +46,15 @@ There is no "barred" profile in the code. `decideProfile` in `src/core/policy.ts
 - BOLT's retries are one-off recurring payments on the mandate, sent with an idempotency key.
 - An abandoned checkout is ignored; only failed charges on the mandate count as failed payments.
 
+**Logging back in** (`Bolt.startLogin`, `Bolt.verifyLogin`, `src/core/phone.ts`)
+- Every eSIM comes with a BOLT number. Members log in with it and a six-digit code sent by text.
+- The code goes to the BOLT SIM itself (reinstalled app, reset phone) or to the member's recovery number (phone lost). The member always types their BOLT number, so siblings can share a parent's number as their recovery number.
+- Recovery numbers are confirmed with a code first, and the BOLT SIM gets a text when one is added.
+- Codes work once, for 10 minutes, with 5 tries. At most 3 codes per number per hour.
+- The answer is the same whether or not a number belongs to a member, and nothing is sent for unknown numbers, so the login page can't be used to find out who is a member.
+- A new login replaces the old one: a lost or stolen phone is logged out.
+- Texts to recovery numbers go through an `SmsSender`; texts to BOLT SIMs go through the MVNE.
+
 **Sponsored messages** (`Bolt.startView`, `Bolt.completeView`, `src/verify/admob.ts`)
 - Direct-sold: the server issues the view and a one-time token. Data is credited only if the token matches, the full duration has passed, the view hasn't been used, and it hasn't expired.
 - AdMob: the server-side verification callback is checked against Google's ECDSA keys. The `ad_unit` must be one of BOLT's own: Google signs every publisher's callbacks with the same keys, so a valid signature alone isn't enough.
@@ -75,7 +84,11 @@ Member app (header `Authorization: Bearer <token from signup>`):
 | `GET` | `/v1/pricing` | eSIM and premium prices, no login needed |
 | `POST` | `/v1/members` | Sign up with `{ birthDate, parentalConsentRef? }`. Returns the member token and status (and the eSIM, only if it's free) |
 | `POST` | `/v1/me/esim-order` | Start the one-time eSIM payment. Returns a checkout URL |
-| `GET` | `/v1/me` | Plan, speed profile, data left, messages left today |
+| `GET` | `/v1/me` | Plan, speed profile, data left, messages left today, BOLT number, recovery number |
+| `POST` | `/v1/login/start` | `{ boltNumber, via: bolt \| recovery, lang? }`. Texts a login code. No token needed |
+| `POST` | `/v1/login/verify` | `{ challengeId, code }`. Returns a new member token |
+| `POST` | `/v1/me/recovery-phone` | `{ phoneNumber, lang? }`. Texts a code to the new recovery number |
+| `POST` | `/v1/me/recovery-phone/verify` | `{ challengeId, code }`. Saves the recovery number |
 | `POST` | `/v1/me/views` | Start a sponsored message. Returns the campaign and a view token |
 | `POST` | `/v1/me/views/:viewId/complete` | `{ viewToken }` after the message has played. Credits data |
 | `POST` | `/v1/me/premium` | Start premium. Returns a checkout URL and who pays |
@@ -141,6 +154,8 @@ app/           the member app (Expo)
 - **Refunds** for orders marked `refund_due` are manual for now.
 - **Mollie chargebacks.** A SEPA debit can be reversed weeks later. Mollie reports it as a chargeback on a paid payment; BOLT doesn't act on those yet.
 - **Device attestation** (Play Integrity, App Attest) on view completion, and one free SIM per verified person.
-- **Account recovery**: a one-time code by SMS to the member's BOLT number, so a new phone can log back in.
+- **Lost phone, new eSIM.** Logging in on a new phone works, but the eSIM is still on the lost one. Next: block the old eSIM at the MVNE and issue a new profile for the same number, with a fee if replacements are to cost money.
+- **SMS provider adapter** for `SmsSender`, so recovery numbers get real texts.
+- **Rate limits per sender** (per IP address) on `/v1/login/start`. Codes are limited per number, but someone could still trigger texts to many different numbers, and each text costs money.
 - **Campaign manager** for sponsors, with reporting on finished views.
 - **Postgres** once the pilot outgrows a single SQLite file.

@@ -11,6 +11,9 @@ export interface MemberStatus {
     priceCents: number;
     activationCode: string | null;
   };
+  /** The member's BOLT number (E.164). They log in with it. */
+  boltNumber: string | null;
+  recoveryPhone: string | null;
   plan: 'premium' | 'free';
   profile: Profile;
   networkSynced: boolean;
@@ -35,6 +38,17 @@ export interface Pricing {
   currency: 'EUR';
   esimPriceCents: number;
   premiumPriceCents: number;
+}
+
+export interface CodeSent {
+  challengeId: string;
+  expiresInSec: number;
+}
+
+export interface LoginResult {
+  memberId: string;
+  token: string;
+  status: MemberStatus;
 }
 
 export interface EsimOrder {
@@ -101,6 +115,12 @@ export function createApi(baseUrl: string, getToken: () => string | null, fetchI
     pricing: () => call<Pricing>('GET', '/v1/pricing'),
     signup: (birthDate: string) => call<SignupResult>('POST', '/v1/members', { birthDate }),
     orderEsim: () => call<EsimOrder>('POST', '/v1/me/esim-order'),
+    loginStart: (boltNumber: string, via: 'bolt' | 'recovery', lang: 'en' | 'nl') =>
+      call<CodeSent>('POST', '/v1/login/start', { boltNumber, via, lang }),
+    loginVerify: (challengeId: string, code: string) => call<LoginResult>('POST', '/v1/login/verify', { challengeId, code }),
+    recoveryPhoneStart: (phoneNumber: string, lang: 'en' | 'nl') => call<CodeSent>('POST', '/v1/me/recovery-phone', { phoneNumber, lang }),
+    recoveryPhoneVerify: (challengeId: string, code: string) =>
+      call<MemberStatus>('POST', '/v1/me/recovery-phone/verify', { challengeId, code }),
     me: () => call<MemberStatus>('GET', '/v1/me'),
     startView: () => call<ViewStart>('POST', '/v1/me/views'),
     completeView: (viewId: string, viewToken: string) =>

@@ -6,8 +6,12 @@ import type { Profile } from '../core/policy.js';
  * API; an adapter per MVNE implements this interface.
  */
 export interface NetworkGateway {
-  /** Order a consumer eSIM profile (GSMA SGP.22). Returns the ICCID and the LPA activation code for the QR. Must be idempotent by member. */
-  provisionEsim(memberId: string): Promise<{ simId: string; activationCode: string }>;
+  /**
+   * Order a consumer eSIM profile (GSMA SGP.22) with a phone number. Returns the
+   * ICCID, the number (E.164) and the LPA activation code for the QR. Must be
+   * idempotent by member.
+   */
+  provisionEsim(memberId: string): Promise<{ simId: string; msisdn: string; activationCode: string }>;
   /** Switch the SIM's speed profile. Must be idempotent. */
   setProfile(simId: string, profile: Profile): Promise<void>;
   /** Add data to the SIM's bucket. Must be idempotent by key: the same key never credits twice. */
@@ -25,7 +29,7 @@ export class FakeNetwork implements NetworkGateway {
   readonly profileHistory: { simId: string; profile: Profile }[] = [];
   /** Set to true to simulate an MVNE outage. */
   down = false;
-  readonly provisioned = new Map<string, { simId: string; activationCode: string }>();
+  readonly provisioned = new Map<string, { simId: string; msisdn: string; activationCode: string }>();
   private readonly appliedKeys = new Set<string>();
   private seq = 0;
 
@@ -35,7 +39,11 @@ export class FakeNetwork implements NetworkGateway {
     if (existing) return existing;
     this.seq += 1;
     // 89 = telecom, 31 = Netherlands
-    const esim = { simId: `8931${String(this.seq).padStart(15, '0')}`, activationCode: `LPA:1$smdp.example.invalid$${memberId.toUpperCase()}` };
+    const esim = {
+      simId: `8931${String(this.seq).padStart(15, '0')}`,
+      msisdn: `+3161${String(this.seq).padStart(7, '0')}`,
+      activationCode: `LPA:1$smdp.example.invalid$${memberId.toUpperCase()}`,
+    };
     this.provisioned.set(memberId, esim);
     return esim;
   }

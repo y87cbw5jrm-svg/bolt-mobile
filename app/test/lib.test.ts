@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { ApiError, createApi } from '../src/lib/api';
 import { COPY, langFor, type Copy } from '../src/lib/copy';
-import { formatEuros, formatMb, toIsoDate } from '../src/lib/format';
+import { formatEuros, formatMb, formatPhone, toIsoDate } from '../src/lib/format';
 import { appleEsimInstallUrl, parseLpa } from '../src/lib/lpa';
 
 describe('eSIM activation codes', () => {
@@ -47,6 +47,14 @@ describe('prices', () => {
     assert.equal(formatEuros(750, 'en'), '€7.50');
     assert.equal(formatEuros(750, 'nl'), '€7,50');
     assert.equal(formatEuros(2000, 'nl'), '€20');
+  });
+});
+
+describe('phone numbers', () => {
+  it('shows Dutch mobile numbers the Dutch way', () => {
+    assert.equal(formatPhone('+31612345678'), '06 1234 5678');
+    assert.equal(formatPhone('+31201234567'), '0201234567');
+    assert.equal(formatPhone('+447700900123'), '+447700900123');
   });
 });
 

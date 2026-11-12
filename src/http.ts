@@ -83,6 +83,56 @@ export function buildApp(bolt: Bolt, config: Config, opts: { logger?: boolean; m
 
   app.get('/v1/me', async (req) => bolt.status(member(req)));
 
+  const lang = { type: 'string', enum: ['en', 'nl'] } as const;
+  const codeBody = {
+    type: 'object',
+    required: ['challengeId', 'code'],
+    additionalProperties: false,
+    properties: { challengeId: { type: 'string', minLength: 1 }, code: { type: 'string', minLength: 1, maxLength: 12 } },
+  } as const;
+
+  app.post(
+    '/v1/login/start',
+    {
+      schema: {
+        body: {
+          type: 'object',
+          required: ['boltNumber', 'via'],
+          additionalProperties: false,
+          properties: { boltNumber: { type: 'string', maxLength: 40 }, via: { type: 'string', enum: ['bolt', 'recovery'] }, lang },
+        },
+      },
+    },
+    async (req, reply) => {
+      const body = req.body as { boltNumber: string; via: 'bolt' | 'recovery'; lang?: 'en' | 'nl' };
+      return reply.status(202).send(await bolt.startLogin({ ...body, lang: body.lang ?? 'en' }));
+    },
+  );
+
+  app.post('/v1/login/verify', { schema: { body: codeBody } }, async (req) => bolt.verifyLogin(req.body as { challengeId: string; code: string }));
+
+  app.post(
+    '/v1/me/recovery-phone',
+    {
+      schema: {
+        body: {
+          type: 'object',
+          required: ['phoneNumber'],
+          additionalProperties: false,
+          properties: { phoneNumber: { type: 'string', maxLength: 40 }, lang },
+        },
+      },
+    },
+    async (req, reply) => {
+      const body = req.body as { phoneNumber: string; lang?: 'en' | 'nl' };
+      return reply.status(202).send(await bolt.startRecoveryPhone(member(req), { phoneNumber: body.phoneNumber, lang: body.lang ?? 'en' }));
+    },
+  );
+
+  app.post('/v1/me/recovery-phone/verify', { schema: { body: codeBody } }, async (req) =>
+    bolt.verifyRecoveryPhone(member(req), req.body as { challengeId: string; code: string }),
+  );
+
   app.post('/v1/me/views', async (req, reply) => reply.status(201).send(bolt.startView(member(req))));
 
   app.post(

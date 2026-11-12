@@ -1,6 +1,6 @@
 import { Redirect, router, useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { View } from 'react-native';
+import { Pressable, View } from 'react-native';
 import { Button, Card, Logo, Meter, Notice, Row, Screen, Txt } from '../components/ui';
 import { formatEuros, formatMb } from '../lib/format';
 import { useSession } from '../lib/session';
@@ -34,11 +34,16 @@ export default function Home() {
     <Screen onRefresh={pull} refreshing={refreshing}>
       <Row style={{ justifyContent: 'space-between', paddingTop: 4 }}>
         <Logo width={84} />
-        <View style={{ backgroundColor: premium ? colors.volt : colors.surface, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 5 }}>
-          <Txt variant="label" tone={premium ? 'onVolt' : 'ink'}>
-            {premium ? 'BOLT premium' : 'BOLT free'}
-          </Txt>
-        </View>
+        <Row>
+          <View style={{ backgroundColor: premium ? colors.volt : colors.surface, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 5 }}>
+            <Txt variant="label" tone={premium ? 'onVolt' : 'ink'}>
+              {premium ? 'BOLT premium' : 'BOLT free'}
+            </Txt>
+          </View>
+          <Pressable accessibilityRole="button" onPress={() => router.push('/account')} hitSlop={10}>
+            <Txt variant="label">{t.home.account}</Txt>
+          </Pressable>
+        </Row>
       </Row>
 
       {!session.esimInstalled ? (
@@ -55,6 +60,12 @@ export default function Home() {
         </Notice>
       ) : null}
       {status?.renewalPending ? <Notice>{t.home.renewalPending}</Notice> : null}
+      {status && status.boltNumber && !status.recoveryPhone ? (
+        <Notice>
+          <Txt variant="small">{t.home.addRecovery}</Txt>
+          <Button label={t.home.addRecoveryCta} kind="ghost" onPress={() => router.push('/account')} />
+        </Notice>
+      ) : null}
 
       <Card>
         <Txt variant="label" tone="muted">

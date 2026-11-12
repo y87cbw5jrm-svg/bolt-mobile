@@ -4,12 +4,21 @@ import { openDatabase } from './db.js';
 import { MolliePayments } from './gateways/mollie.js';
 import { FakeNetwork } from './gateways/network.js';
 import { FakePayments } from './gateways/payments.js';
+import { FakeSms } from './gateways/sms.js';
 import { buildApp } from './http.js';
 import { HttpAdmobKeyStore } from './verify/admob.js';
 
 if (process.env.NODE_ENV === 'production') {
   // No MVNE adapter exists yet: the fake network below must be replaced before going live.
   throw new Error('No MVNE adapter is configured. The fake network is for development only.');
+}
+
+/** Development: texts to recovery numbers go to the log instead of a phone. */
+class LoggingSms extends FakeSms {
+  override async send(to: string, text: string) {
+    await super.send(to, text);
+    console.log(`[sms to ${to}] ${text}`);
+  }
 }
 
 const config = loadConfig();
@@ -28,6 +37,7 @@ const bolt = new Bolt({
   config,
   network: new FakeNetwork(),
   payments: mollie ?? new FakePayments(),
+  sms: new LoggingSms(),
   admobKeys: new HttpAdmobKeyStore(config.admobKeysUrl),
 });
 const app = buildApp(bolt, config, { logger: true, mollie });

@@ -121,6 +121,7 @@ export default function Welcome() {
       <Txt variant="small" tone="muted">
         {t.welcome.terms}
       </Txt>
+      <Button label={t.welcome.login} kind="ghost" onPress={() => router.push('/login')} />
     </Screen>
   );
 }

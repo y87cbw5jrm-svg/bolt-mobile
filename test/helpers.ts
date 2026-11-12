@@ -5,6 +5,7 @@ import { openDatabase } from '../src/db.js';
 import { MolliePayments } from '../src/gateways/mollie.js';
 import { FakeNetwork } from '../src/gateways/network.js';
 import { FakePayments } from '../src/gateways/payments.js';
+import { FakeSms } from '../src/gateways/sms.js';
 import { buildApp } from '../src/http.js';
 import { StaticAdmobKeyStore } from '../src/verify/admob.js';
 import { MollieMock } from './mollie-mock.js';
@@ -43,6 +44,7 @@ export function harness(overrides: Partial<Config> = {}, opts: { mollie?: boolea
   const db = openDatabase(':memory:');
   const network = new FakeNetwork();
   const payments = new FakePayments();
+  const sms = new FakeSms();
   const mollieMock = new MollieMock(clock.now);
   const mollie = opts.mollie
     ? new MolliePayments({
@@ -60,6 +62,7 @@ export function harness(overrides: Partial<Config> = {}, opts: { mollie?: boolea
     config,
     network,
     payments: mollie ?? payments,
+    sms,
     admobKeys: new StaticAdmobKeyStore({ '42': publicKey }),
     now: clock.now,
   });
@@ -122,5 +125,5 @@ export function harness(overrides: Partial<Config> = {}, opts: { mollie?: boolea
     });
   }
 
-  return { clock, config, db, network, payments, mollieMock, bolt, app, privateKey, signup, payOrder, join, payment, balance, mollieWebhook };
+  return { clock, config, db, network, payments, sms, mollieMock, bolt, app, privateKey, signup, payOrder, join, payment, balance, mollieWebhook };
 }

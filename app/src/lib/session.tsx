@@ -1,7 +1,7 @@
 import { useLocales } from 'expo-localization';
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import { AppState } from 'react-native';
-import { createApi, type Api, type MemberStatus, type Pricing } from './api';
+import { createApi, type Api, type LoginResult, type MemberStatus, type Pricing } from './api';
 import { COPY, langFor, type Copy } from './copy';
 import type { Lang } from './format';
 import { load, save } from './storage';
@@ -34,6 +34,7 @@ interface SessionValue {
   lang: Lang;
   t: Copy;
   signup(birthDate: string): Promise<void>;
+  login(result: LoginResult): Promise<void>;
   refresh(): Promise<void>;
   setStatus(status: MemberStatus): void;
   markEsimInstalled(): Promise<void>;
@@ -110,6 +111,16 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     [persist],
   );
 
+  const login = useCallback(
+    async (result: LoginResult) => {
+      const { esim } = result.status;
+      // Logging back in: an eSIM that exists is already on a phone.
+      await persist({ token: result.token, memberId: result.memberId, activationCode: esim.activationCode, esimInstalled: esim.state === 'ready' });
+      setStatus(result.status);
+    },
+    [persist],
+  );
+
   const markEsimInstalled = useCallback(async () => {
     if (session) await persist({ ...session, esimInstalled: true });
   }, [session, persist]);
@@ -123,6 +134,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     lang,
     t: COPY[lang],
     signup,
+    login,
     refresh,
     setStatus,
     markEsimInstalled,

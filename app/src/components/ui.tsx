@@ -7,7 +7,9 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
+  type TextInputProps,
   type StyleProp,
   type TextStyle,
   type ViewStyle,
@@ -146,6 +148,47 @@ export function Logo({ width = 112 }: { width?: number }) {
   return <Image source={source} accessibilityLabel="BOLT mobile" style={{ width, height: width * (255 / 480) }} resizeMode="contain" />;
 }
 
+/** A labelled text field in the app's style. */
+export function Input({ label, style, ...props }: TextInputProps & { label: string }) {
+  const { colors } = usePalette();
+  return (
+    <View style={{ gap: 6 }}>
+      <Txt variant="label" tone="muted">
+        {label}
+      </Txt>
+      <TextInput
+        accessibilityLabel={label}
+        placeholderTextColor={colors.muted}
+        style={[styles.input, { borderColor: colors.line, color: colors.ink, backgroundColor: colors.surface }, style]}
+        {...props}
+      />
+    </View>
+  );
+}
+
+/** One choice in a short list of options. */
+export function Choice({ title, hint, selected, onPress }: { title: string; hint?: string; selected: boolean; onPress: () => void }) {
+  const { colors } = usePalette();
+  return (
+    <Pressable
+      accessibilityRole="radio"
+      accessibilityState={{ selected }}
+      onPress={onPress}
+      style={[styles.choice, { borderColor: selected ? colors.ink : colors.line, backgroundColor: colors.surface }]}
+    >
+      <View style={[styles.radio, { borderColor: colors.ink }]}>{selected ? <View style={[styles.radioDot, { backgroundColor: colors.ink }]} /> : null}</View>
+      <View style={{ flex: 1, gap: 2 }}>
+        <Txt variant="bodyStrong">{title}</Txt>
+        {hint ? (
+          <Txt variant="small" tone="muted">
+            {hint}
+          </Txt>
+        ) : null}
+      </View>
+    </Pressable>
+  );
+}
+
 export function Row({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
   return <View style={[{ flexDirection: 'row', alignItems: 'center', gap: 10 }, style]}>{children}</View>;
 }
@@ -157,4 +200,8 @@ const styles = StyleSheet.create({
   card: { borderRadius: 18, padding: 18, gap: 8 },
   notice: { borderLeftWidth: 5, borderRadius: 8, paddingVertical: 12, paddingHorizontal: 14, gap: 8 },
   track: { height: 12, borderRadius: 999, borderWidth: 1, overflow: 'hidden' },
+  input: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, fontFamily: fonts.mono, fontSize: 18, minWidth: 0 },
+  choice: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, borderWidth: 2, borderRadius: 14, padding: 14 },
+  radio: { width: 22, height: 22, borderRadius: 11, borderWidth: 2, alignItems: 'center', justifyContent: 'center', marginTop: 1 },
+  radioDot: { width: 10, height: 10, borderRadius: 5 },
 });

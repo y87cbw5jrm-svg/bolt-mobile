@@ -7,7 +7,9 @@ CREATE TABLE IF NOT EXISTS members (
   parental_consent_ref TEXT,
   token_hash           TEXT NOT NULL UNIQUE,
   sim_id               TEXT UNIQUE,
+  msisdn               TEXT UNIQUE,
   activation_code      TEXT,
+  recovery_phone       TEXT,
   bucket_mb            INTEGER NOT NULL DEFAULT 0 CHECK (bucket_mb >= 0),
   bucket_updated_at    TEXT NOT NULL,
   applied_profile      TEXT CHECK (applied_profile IN ('LIFELINE_128K', 'FREE_1M', 'PREMIUM_MAX')),
@@ -22,6 +24,19 @@ CREATE TABLE IF NOT EXISTS subscriptions (
   next_retry_at   TEXT,
   updated_at      TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS challenges (
+  id         TEXT PRIMARY KEY,
+  purpose    TEXT NOT NULL CHECK (purpose IN ('login', 'recovery_phone')),
+  member_id  TEXT REFERENCES members(id),
+  target     TEXT NOT NULL,
+  code_hash  TEXT NOT NULL,
+  attempts   INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  used_at    TEXT
+);
+CREATE INDEX IF NOT EXISTS challenges_target ON challenges(purpose, target, created_at);
 
 CREATE TABLE IF NOT EXISTS esim_orders (
   id           TEXT PRIMARY KEY,
@@ -91,7 +106,7 @@ CREATE TABLE IF NOT EXISTS events (
 `;
 
 /** Bump when SCHEMA changes in a way CREATE TABLE IF NOT EXISTS can't apply to an existing file. */
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);

@@ -2,13 +2,16 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { Config } from './config.js';
 import { ADULT_AGE, ageOn, checkAge, isValidDate, localDate } from './core/age.js';
 import { eligibleFor, type Campaign } from './core/campaigns.js';
-import { SMS } from './core/messages.js';
+import { loginCodeSms, recoveryCodeSms, SMS, type Lang } from './core/messages.js';
+import { normalizePhone } from './core/phone.js';
 import { decideProfile, isPremium, type Profile } from './core/policy.js';
 import { applyPaymentEvent, premiumEndsAt, type PaymentEvent, type Subscription, type SubscriptionStatus } from './core/subscription.js';
+import { randomInt } from 'node:crypto';
 import { hashToken, newId, newToken, safeEqual } from './core/tokens.js';
 import { transaction } from './db.js';
 import type { NetworkGateway } from './gateways/network.js';
 import type { Payer, PaymentProvider } from './gateways/payments.js';
+import type { SmsSender } from './gateways/sms.js';
 import { AdmobVerificationError, verifyAdmobCallback, type AdmobKeyStore } from './verify/admob.js';
 
 export class BoltError extends Error {
@@ -26,6 +29,7 @@ export interface BoltDeps {
   config: Config;
   network: NetworkGateway;
   payments: PaymentProvider;
+  sms: SmsSender;
   admobKeys: AdmobKeyStore;
   now?: () => Date;
 }
@@ -40,6 +44,10 @@ export interface MemberStatus {
     priceCents: number;
     activationCode: string | null;
   };
+  /** The member's BOLT phone number (E.164), once the eSIM exists. They log in with it. */
+  boltNumber: string | null;
+  /** A second number login codes can go to, for when the phone with the eSIM is lost. */
+  recoveryPhone: string | null;
   plan: 'premium' | 'free';
   profile: Profile;
   /** False while the network hasn't confirmed the latest profile or data credits. The next tick retries. */
@@ -64,7 +72,9 @@ interface MemberRow {
   parental_consent_ref: string | null;
   token_hash: string;
   sim_id: string | null;
+  msisdn: string | null;
   activation_code: string | null;
+  recovery_phone: string | null;
   bucket_mb: number;
   bucket_updated_at: string;
   applied_profile: Profile | null;
@@ -101,6 +111,10 @@ interface ViewRow {
   duration_sec: number;
   completed_at: string | null;
 }
+
+const CODE_TTL_SEC = 600;
+const CODE_ATTEMPTS = 5;
+const CODES_PER_HOUR = 3;
 
 const toCampaign = (r: CampaignRow): Campaign => ({
   id: r.id,
@@ -243,6 +257,8 @@ export class Bolt {
         priceCents: this.config.esimPriceCents,
         activationCode: m.activation_code,
       },
+      boltNumber: m.msisdn,
+      recoveryPhone: m.recovery_phone,
       plan: premium ? 'premium' : 'free',
       profile,
       networkSynced: !hasSim || (m.applied_profile === profile && this.unpushedCredits(memberId).length === 0),
@@ -513,6 +529,65 @@ export class Bolt {
     return { retries, ...sync };
   }
 
+  // ------------------------------------------------------------------ login
+
+  /**
+   * Text a login code. The member always names their BOLT number; the code
+   * goes to that SIM, or to their recovery number when the phone is lost. The
+   * answer is the same whether or not the number belongs to a member, so it
+   * can't be used to find out who is a BOLT member.
+   */
+  async startLogin(input: { boltNumber: string; via: 'bolt' | 'recovery'; lang: Lang }) {
+    const phone = normalizePhone(input.boltNumber);
+    if (!phone) throw new BoltError('invalid_phone', 400, 'Enter your BOLT number, like 06 12345678.');
+    this.checkCodeRate('login', phone);
+    const m = this.db.prepare('SELECT * FROM members WHERE msisdn = ?').get(phone) as MemberRow | undefined;
+    const { challengeId, code } = this.newChallenge('login', phone, m?.id ?? null);
+
+    if (m) {
+      const text = loginCodeSms(code, input.lang);
+      // Not awaited: an answer that takes longer for real members would give them away.
+      if (input.via === 'bolt') void this.sendSms(m, text);
+      else if (m.recovery_phone) void this.sendExternalSms(m.id, m.recovery_phone, text);
+    }
+    return { challengeId, expiresInSec: CODE_TTL_SEC };
+  }
+
+  /** Check the code and log in. The new login replaces the old one, so a lost phone is logged out. */
+  verifyLogin(input: { challengeId: string; code: string }) {
+    const challenge = this.useCode(input.challengeId, input.code, 'login');
+    const memberId = challenge.member_id as string;
+    const token = newToken();
+    this.db.prepare('UPDATE members SET token_hash = ? WHERE id = ?').run(hashToken(token), memberId);
+    this.logEvent(memberId, 'member.logged_in', {});
+    return { memberId, token, status: this.status(memberId) };
+  }
+
+  /** Text a code to a number the member wants as their recovery number. */
+  async startRecoveryPhone(memberId: string, input: { phoneNumber: string; lang: Lang }) {
+    const m = this.member(memberId);
+    const phone = normalizePhone(input.phoneNumber);
+    if (!phone) throw new BoltError('invalid_phone', 400, 'Enter a phone number, like 06 12345678.');
+    if (phone === m.msisdn) throw new BoltError('same_as_bolt_number', 400, 'Use a different number from your BOLT number.');
+    this.checkCodeRate('recovery_phone', phone);
+    const { challengeId, code } = this.newChallenge('recovery_phone', phone, memberId);
+    try {
+      await this.deps.sms.send(phone, recoveryCodeSms(code, input.lang));
+    } catch {
+      throw new BoltError('sms_unavailable', 503, "We couldn't send the text right now. Try again in a few minutes.");
+    }
+    return { challengeId, expiresInSec: CODE_TTL_SEC };
+  }
+
+  async verifyRecoveryPhone(memberId: string, input: { challengeId: string; code: string }) {
+    const challenge = this.useCode(input.challengeId, input.code, 'recovery_phone', memberId);
+    this.db.prepare('UPDATE members SET recovery_phone = ? WHERE id = ?').run(challenge.target, memberId);
+    this.logEvent(memberId, 'recovery_phone.set', {});
+    // Tell the BOLT SIM too, so a member notices if someone else did this.
+    await this.sendSms(this.member(memberId), SMS.recoveryPhoneAdded);
+    return this.status(memberId);
+  }
+
   // -------------------------------------------------------------- campaigns
 
   addCampaign(input: { id?: string; sponsor: string; creativeUrl: string; durationSec: number; category: string; minAge?: number }) {
@@ -559,7 +634,7 @@ export class Bolt {
   /** Create the member's eSIM and give the welcome data. Safe to repeat. Returns false if the network failed. */
   private async provisionEsim(memberId: string): Promise<boolean> {
     if (this.member(memberId).sim_id) return true;
-    let esim: { simId: string; activationCode: string };
+    let esim: { simId: string; msisdn: string; activationCode: string };
     try {
       esim = await this.deps.network.provisionEsim(memberId);
     } catch (err) {
@@ -569,8 +644,10 @@ export class Bolt {
     const now = this.now();
     transaction(this.db, () => {
       this.db
-        .prepare('UPDATE members SET sim_id = ?, activation_code = ?, bucket_mb = bucket_mb + ?, bucket_updated_at = ? WHERE id = ? AND sim_id IS NULL')
-        .run(esim.simId, esim.activationCode, this.config.welcomeBucketMb, now.toISOString(), memberId);
+        .prepare(
+          'UPDATE members SET sim_id = ?, msisdn = ?, activation_code = ?, bucket_mb = bucket_mb + ?, bucket_updated_at = ? WHERE id = ? AND sim_id IS NULL',
+        )
+        .run(esim.simId, esim.msisdn, esim.activationCode, this.config.welcomeBucketMb, now.toISOString(), memberId);
       if (this.config.welcomeBucketMb > 0) {
         this.insertCredit(memberId, `welcome:${memberId}`, 'welcome', 'credited', this.config.welcomeBucketMb, now);
       }
@@ -578,6 +655,51 @@ export class Bolt {
     });
     await this.reconcile(memberId);
     return true;
+  }
+
+  private newChallenge(purpose: 'login' | 'recovery_phone', target: string, memberId: string | null) {
+    const challengeId = newId('chl');
+    const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
+    const now = this.now();
+    this.db
+      .prepare('INSERT INTO challenges (id, purpose, member_id, target, code_hash, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(challengeId, purpose, memberId, target, hashToken(`${challengeId}:${code}`), now.toISOString(), new Date(now.getTime() + CODE_TTL_SEC * 1000).toISOString());
+    return { challengeId, code };
+  }
+
+  /** At most a few codes per number per hour: texts cost money and codes can be guessed. */
+  private checkCodeRate(purpose: 'login' | 'recovery_phone', target: string) {
+    const since = new Date(this.now().getTime() - 3_600_000).toISOString();
+    const { n } = this.db
+      .prepare('SELECT COUNT(*) AS n FROM challenges WHERE purpose = ? AND target = ? AND created_at > ?')
+      .get(purpose, target, since) as { n: number };
+    if (n >= CODES_PER_HOUR) throw new BoltError('too_many_codes', 429, 'Too many codes asked for. Try again in an hour.');
+  }
+
+  /** Check a code once. Every try counts, right or wrong, and a challenge allows only a few. */
+  private useCode(challengeId: string, code: string, purpose: 'login' | 'recovery_phone', memberId?: string) {
+    const c = this.db.prepare('SELECT * FROM challenges WHERE id = ? AND purpose = ?').get(challengeId, purpose) as
+      | { id: string; member_id: string | null; target: string; code_hash: string; attempts: number; expires_at: string; used_at: string | null }
+      | undefined;
+    if (!c || c.used_at || (memberId !== undefined && c.member_id !== memberId)) {
+      throw new BoltError('bad_code', 400, "That code isn't right.");
+    }
+    if (Date.parse(c.expires_at) < this.now().getTime()) throw new BoltError('code_expired', 410, 'That code has expired. Ask for a new one.');
+    if (c.attempts >= CODE_ATTEMPTS) throw new BoltError('too_many_attempts', 429, 'Too many tries. Ask for a new code.');
+    this.db.prepare('UPDATE challenges SET attempts = attempts + 1 WHERE id = ?').run(c.id);
+    if (!c.member_id || !safeEqual(c.code_hash, hashToken(`${c.id}:${code.trim()}`))) {
+      throw new BoltError('bad_code', 400, "That code isn't right.");
+    }
+    this.db.prepare('UPDATE challenges SET used_at = ? WHERE id = ?').run(this.now().toISOString(), c.id);
+    return c;
+  }
+
+  private async sendExternalSms(memberId: string, to: string, text: string) {
+    try {
+      await this.deps.sms.send(to, text);
+    } catch (err) {
+      this.logEvent(memberId, 'sms.failed', { error: String(err) });
+    }
   }
 
   private hasPaidOrder(memberId: string): boolean {
