@@ -1,4 +1,4 @@
-import { generateKeyPairSync, sign, type KeyObject } from 'node:crypto';
+import { generateKeyPairSync, randomBytes, sign, type KeyObject } from 'node:crypto';
 import { Admin } from '../src/admin.js';
 import { Privacy } from '../src/privacy.js';
 import { Bolt } from '../src/bolt.js';
@@ -9,6 +9,7 @@ import { FakeNetwork } from '../src/gateways/network.js';
 import { FakePayments } from '../src/gateways/payments.js';
 import { FakeSms } from '../src/gateways/sms.js';
 import { buildApp } from '../src/http.js';
+import { Vault } from '../src/vault.js';
 import { StaticAdmobKeyStore } from '../src/verify/admob.js';
 import { MollieMock } from './mollie-mock.js';
 
@@ -61,7 +62,10 @@ export function harness(overrides: Partial<Config> = {}, opts: { mollie?: boolea
       })
     : undefined;
   const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  // Fresh random keys per test: nothing may depend on fixed keys.
+  const vault = new Vault({ encryption: randomBytes(32), index: randomBytes(32) });
   const bolt = new Bolt({
+    vault,
     db,
     config,
     network,
@@ -70,8 +74,8 @@ export function harness(overrides: Partial<Config> = {}, opts: { mollie?: boolea
     admobKeys: new StaticAdmobKeyStore({ '42': publicKey }),
     now: clock.now,
   });
-  const admin = new Admin({ db, config, bolt, payments: mollie ?? payments, now: clock.now });
-  const privacy = new Privacy({ db, bolt, network, payments: mollie ?? payments, now: clock.now });
+  const admin = new Admin({ db, config, bolt, payments: mollie ?? payments, vault, now: clock.now });
+  const privacy = new Privacy({ db, bolt, network, payments: mollie ?? payments, vault, now: clock.now });
   const app = buildApp(bolt, config, { mollie, admin, privacy });
 
   bolt.addCampaign({ id: 'cmp_bikes', sponsor: 'Bike repair (example)', creativeUrl: 'https://cdn.example.invalid/a.mp4', durationSec: 15, category: 'retail' });
@@ -131,5 +135,5 @@ export function harness(overrides: Partial<Config> = {}, opts: { mollie?: boolea
     });
   }
 
-  return { clock, config, db, network, payments, sms, mollieMock, bolt, privacy, app, privateKey, signup, payOrder, join, payment, balance, mollieWebhook };
+  return { clock, config, db, vault, network, payments, sms, mollieMock, bolt, privacy, app, privateKey, signup, payOrder, join, payment, balance, mollieWebhook };
 }

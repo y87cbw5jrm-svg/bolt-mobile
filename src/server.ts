@@ -8,6 +8,7 @@ import { FakeNetwork } from './gateways/network.js';
 import { FakePayments } from './gateways/payments.js';
 import { FakeSms } from './gateways/sms.js';
 import { buildApp } from './http.js';
+import { developmentVault, Vault } from './vault.js';
 import { HttpAdmobKeyStore } from './verify/admob.js';
 
 if (process.env.NODE_ENV === 'production') {
@@ -24,6 +25,14 @@ class LoggingSms extends FakeSms {
 }
 
 const config = loadConfig();
+if (process.env.NODE_ENV === 'production' && (!config.dataEncryptionKey || !config.dataIndexKey)) {
+  throw new Error('DATA_ENCRYPTION_KEY and DATA_INDEX_KEY are required in production.');
+}
+const vault =
+  config.dataEncryptionKey && config.dataIndexKey ? Vault.fromBase64(config.dataEncryptionKey, config.dataIndexKey) : developmentVault();
+if (!config.dataEncryptionKey || !config.dataIndexKey) {
+  console.warn('DATA_ENCRYPTION_KEY / DATA_INDEX_KEY not set: using fixed development keys. Never use these with real data.');
+}
 const db = openDatabase(config.databasePath);
 const mollie = config.mollieApiKey
   ? new MolliePayments({
@@ -43,9 +52,10 @@ const bolt = new Bolt({
   payments,
   sms: new LoggingSms(),
   admobKeys: new HttpAdmobKeyStore(config.admobKeysUrl),
+  vault,
 });
-const admin = new Admin({ db, config, bolt, payments });
-const privacy = new Privacy({ db, bolt, network, payments });
+const admin = new Admin({ db, config, bolt, payments, vault });
+const privacy = new Privacy({ db, bolt, network, payments, vault });
 const app = buildApp(bolt, config, { logger: true, mollie, admin, privacy });
 
 const TICK_MS = 30_000;

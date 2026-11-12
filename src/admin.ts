@@ -5,6 +5,7 @@ import { campaignState, revenueCents, type CampaignState } from './core/campaign
 import { normalizePhone } from './core/phone.js';
 import { premiumEndsAt, type SubscriptionStatus } from './core/subscription.js';
 import type { PaymentProvider } from './gateways/payments.js';
+import type { Vault } from './vault.js';
 
 /**
  * Tools for BOLT staff: campaigns and sponsor reports, the pilot dashboard,
@@ -16,6 +17,7 @@ export interface AdminDeps {
   config: Config;
   bolt: Bolt;
   payments: PaymentProvider;
+  vault: Vault;
   now?: () => Date;
 }
 
@@ -260,16 +262,24 @@ export class Admin {
     const q = query.trim();
     if (!q) return [];
     const phone = normalizePhone(q);
+    const v = this.deps.vault;
+    // Phone numbers are matched by blind index: the database never holds them in clear.
     const rows = this.db
       .prepare(
-        `SELECT id, msisdn, recovery_phone, created_at, sim_id FROM members
-         WHERE deleted_at IS NULL AND (id = ? OR (? IS NOT NULL AND (msisdn = ? OR recovery_phone = ?))) ORDER BY created_at DESC LIMIT 50`,
+        `SELECT id, msisdn_enc, recovery_enc, created_at, sim_id FROM members
+         WHERE deleted_at IS NULL AND (id = ? OR (? IS NOT NULL AND (msisdn_idx = ? OR recovery_idx = ?))) ORDER BY created_at DESC LIMIT 50`,
       )
-      .all(q, phone, phone, phone) as { id: string; msisdn: string | null; recovery_phone: string | null; created_at: string; sim_id: string | null }[];
+      .all(q, phone, v.index('msisdn', phone), v.index('recovery_phone', phone)) as {
+      id: string;
+      msisdn_enc: string | null;
+      recovery_enc: string | null;
+      created_at: string;
+      sim_id: string | null;
+    }[];
     return rows.map((r) => ({
       memberId: r.id,
-      boltNumber: r.msisdn,
-      recoveryPhone: r.recovery_phone,
+      boltNumber: v.open('msisdn', r.msisdn_enc),
+      recoveryPhone: v.open('recovery_phone', r.recovery_enc),
       hasEsim: r.sim_id !== null,
       createdAt: r.created_at,
     }));

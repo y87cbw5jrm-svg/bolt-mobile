@@ -21,8 +21,8 @@ describe('download my data', () => {
     assert.match(String(res.headers['content-disposition']), /bolt-my-data\.json/);
     const data = res.json();
     assert.equal(data.member.id, m.memberId);
-    assert.equal(data.member.msisdn, m.esim.msisdn);
-    assert.match(data.member.birth_date, /^\d{4}-\d{2}-\d{2}$/);
+    assert.equal(data.member.boltNumber, m.esim.msisdn);
+    assert.match(data.member.birthDate, /^\d{4}-\d{2}-\d{2}$/);
     assert.equal(data.esimOrders[0].status, 'paid');
     assert.equal(data.sponsoredMessages.length, 1);
     assert.ok(data.dataEarned.some((c: { source: string }) => c.source === 'welcome'));
@@ -45,9 +45,12 @@ describe('delete my account', () => {
     assert.ok(h.network.terminated.has(m.esim.simId));
     assert.equal((await h.app.inject({ method: 'GET', url: '/v1/me', headers: m.auth })).statusCode, 401);
 
-    const row = h.db.prepare('SELECT birth_date, msisdn, sim_id, recovery_phone, deleted_at FROM members WHERE id = ?').get(m.memberId) as Record<string, unknown>;
-    assert.equal(row.birth_date, '');
-    assert.equal(row.msisdn, null);
+    const row = h.db
+      .prepare('SELECT birth_date_enc, msisdn_enc, msisdn_idx, sim_id, recovery_enc, deleted_at FROM members WHERE id = ?')
+      .get(m.memberId) as Record<string, unknown>;
+    assert.equal(row.birth_date_enc, null);
+    assert.equal(row.msisdn_enc, null);
+    assert.equal(row.msisdn_idx, null);
     assert.equal(row.sim_id, null);
     assert.ok(row.deleted_at);
 

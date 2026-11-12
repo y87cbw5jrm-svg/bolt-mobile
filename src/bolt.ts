@@ -12,6 +12,7 @@ import { transaction } from './db.js';
 import type { NetworkGateway } from './gateways/network.js';
 import type { Payer, PaymentProvider } from './gateways/payments.js';
 import type { SmsSender } from './gateways/sms.js';
+import type { Vault } from './vault.js';
 import { AdmobVerificationError, verifyAdmobCallback, type AdmobKeyStore } from './verify/admob.js';
 
 export class BoltError extends Error {
@@ -31,6 +32,7 @@ export interface BoltDeps {
   payments: PaymentProvider;
   sms: SmsSender;
   admobKeys: AdmobKeyStore;
+  vault: Vault;
   now?: () => Date;
 }
 
@@ -68,10 +70,31 @@ export interface MemberStatus {
 type CreditSource = 'welcome' | 'courtesy' | 'admob' | 'direct';
 type CreditOutcome = 'credited' | 'daily_cap' | 'not_eligible';
 
+/** A member as stored: personal fields sealed. */
+interface StoredMember {
+  id: string;
+  birth_date_enc: string | null;
+  consent_ref_enc: string | null;
+  gender_enc: string | null;
+  country_enc: string | null;
+  token_hash: string;
+  sim_id: string | null;
+  msisdn_enc: string | null;
+  activation_code_enc: string | null;
+  recovery_enc: string | null;
+  bucket_mb: number;
+  bucket_updated_at: string;
+  applied_profile: Profile | null;
+  created_at: string;
+}
+
+/** A member with personal fields opened, for use in memory only. */
 interface MemberRow {
   id: string;
   birth_date: string;
   parental_consent_ref: string | null;
+  gender: string | null;
+  country: string | null;
   token_hash: string;
   sim_id: string | null;
   msisdn: string | null;
@@ -132,6 +155,9 @@ interface ViewRow {
   completed_at: string | null;
 }
 
+/** Texts go into the support history without their digits: login codes must never be stored. */
+const redactDigits = (text: string) => text.replace(/\d/g, '•');
+
 const CODE_TTL_SEC = 600;
 const CODE_ATTEMPTS = 5;
 const CODES_PER_HOUR = 3;
@@ -159,6 +185,10 @@ export class Bolt {
     this.config = deps.config;
   }
 
+  private get vault(): Vault {
+    return this.deps.vault;
+  }
+
   // ---------------------------------------------------------------- members
 
   async signup(input: { birthDate: string; parentalConsentRef?: string }) {
@@ -177,13 +207,13 @@ export class Bolt {
     const now = this.now();
     this.db
       .prepare(
-        `INSERT INTO members (id, birth_date, parental_consent_ref, token_hash, bucket_mb, bucket_updated_at, created_at)
+        `INSERT INTO members (id, birth_date_enc, consent_ref_enc, token_hash, bucket_mb, bucket_updated_at, created_at)
          VALUES (?, ?, ?, ?, 0, ?, ?)`,
       )
       .run(
         memberId,
-        input.birthDate,
-        decision.age < 16 ? (input.parentalConsentRef ?? null) : null,
+        this.vault.seal('birth_date', input.birthDate),
+        this.vault.seal('consent_ref', decision.age < 16 ? (input.parentalConsentRef ?? null) : null),
         hashToken(token),
         now.toISOString(),
         now.toISOString(),
@@ -348,7 +378,9 @@ export class Bolt {
         const next = await this.deps.network.replaceEsim(r.sim_id);
         const at = this.now().toISOString();
         transaction(this.db, () => {
-          this.db.prepare('UPDATE members SET sim_id = ?, activation_code = ?, applied_profile = NULL WHERE id = ?').run(next.simId, next.activationCode, r.member_id);
+          this.db
+            .prepare('UPDATE members SET sim_id = ?, activation_code_enc = ?, applied_profile = NULL WHERE id = ?')
+            .run(next.simId, this.vault.seal('activation_code', next.activationCode), r.member_id);
           this.db.prepare("UPDATE esim_replacements SET status = 'done', done_at = ? WHERE id = ?").run(at, r.id);
           this.logEvent(r.member_id, 'replacement.done', { from: r.sim_id, to: next.simId });
         });
@@ -489,7 +521,8 @@ export class Bolt {
    * LIFELINE_128K and gets a service text; they are never disconnected.
    */
   async applyNetworkBalance(input: { simId: string; remainingMb: number; observedAt: string }) {
-    const m = this.db.prepare('SELECT * FROM members WHERE sim_id = ?').get(input.simId) as MemberRow | undefined;
+    const stored = this.db.prepare('SELECT * FROM members WHERE sim_id = ? AND deleted_at IS NULL').get(input.simId) as StoredMember | undefined;
+    const m = stored ? this.open(stored) : undefined;
     if (!m) throw new BoltError('unknown_sim', 404, 'No member has that SIM.');
     const observed = Date.parse(input.observedAt);
     if (Number.isNaN(observed)) throw new BoltError('invalid_observed_at', 400, 'observedAt must be an ISO timestamp.');
@@ -671,7 +704,10 @@ export class Bolt {
     const phone = normalizePhone(input.boltNumber);
     if (!phone) throw new BoltError('invalid_phone', 400, 'Enter your BOLT number, like 06 12345678.');
     this.checkCodeRate('login', phone);
-    const m = this.db.prepare('SELECT * FROM members WHERE msisdn = ?').get(phone) as MemberRow | undefined;
+    const stored = this.db
+      .prepare('SELECT * FROM members WHERE msisdn_idx = ? AND deleted_at IS NULL')
+      .get(this.vault.index('msisdn', phone)) as StoredMember | undefined;
+    const m = stored ? this.open(stored) : undefined;
     const { challengeId, code } = this.newChallenge('login', phone, m?.id ?? null);
 
     if (m) {
@@ -711,7 +747,10 @@ export class Bolt {
 
   async verifyRecoveryPhone(memberId: string, input: { challengeId: string; code: string }) {
     const challenge = this.useCode(input.challengeId, input.code, 'recovery_phone', memberId);
-    this.db.prepare('UPDATE members SET recovery_phone = ? WHERE id = ?').run(challenge.target, memberId);
+    const phone = this.vault.open('challenge_target', challenge.target_enc);
+    this.db
+      .prepare('UPDATE members SET recovery_enc = ?, recovery_idx = ? WHERE id = ?')
+      .run(this.vault.seal('recovery_phone', phone), this.vault.index('recovery_phone', phone), memberId);
     this.logEvent(memberId, 'recovery_phone.set', {});
     // Tell the BOLT SIM too, so a member notices if someone else did this.
     await this.sendSms(this.member(memberId), SMS.recoveryPhoneAdded);
@@ -789,9 +828,18 @@ export class Bolt {
     transaction(this.db, () => {
       this.db
         .prepare(
-          'UPDATE members SET sim_id = ?, msisdn = ?, activation_code = ?, bucket_mb = bucket_mb + ?, bucket_updated_at = ? WHERE id = ? AND sim_id IS NULL',
+          `UPDATE members SET sim_id = ?, msisdn_enc = ?, msisdn_idx = ?, activation_code_enc = ?, bucket_mb = bucket_mb + ?, bucket_updated_at = ?
+           WHERE id = ? AND sim_id IS NULL`,
         )
-        .run(esim.simId, esim.msisdn, esim.activationCode, this.config.welcomeBucketMb, now.toISOString(), memberId);
+        .run(
+          esim.simId,
+          this.vault.seal('msisdn', esim.msisdn),
+          this.vault.index('msisdn', esim.msisdn),
+          this.vault.seal('activation_code', esim.activationCode),
+          this.config.welcomeBucketMb,
+          now.toISOString(),
+          memberId,
+        );
       if (this.config.welcomeBucketMb > 0) {
         this.insertCredit(memberId, `welcome:${memberId}`, 'welcome', 'credited', this.config.welcomeBucketMb, now);
       }
@@ -806,8 +854,19 @@ export class Bolt {
     const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
     const now = this.now();
     this.db
-      .prepare('INSERT INTO challenges (id, purpose, member_id, target, code_hash, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .run(challengeId, purpose, memberId, target, hashToken(`${challengeId}:${code}`), now.toISOString(), new Date(now.getTime() + CODE_TTL_SEC * 1000).toISOString());
+      .prepare(
+        'INSERT INTO challenges (id, purpose, member_id, target_idx, target_enc, code_hash, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      )
+      .run(
+        challengeId,
+        purpose,
+        memberId,
+        this.vault.index('challenge_target', target),
+        this.vault.seal('challenge_target', target),
+        hashToken(`${challengeId}:${code}`),
+        now.toISOString(),
+        new Date(now.getTime() + CODE_TTL_SEC * 1000).toISOString(),
+      );
     return { challengeId, code };
   }
 
@@ -815,15 +874,15 @@ export class Bolt {
   private checkCodeRate(purpose: 'login' | 'recovery_phone', target: string) {
     const since = new Date(this.now().getTime() - 3_600_000).toISOString();
     const { n } = this.db
-      .prepare('SELECT COUNT(*) AS n FROM challenges WHERE purpose = ? AND target = ? AND created_at > ?')
-      .get(purpose, target, since) as { n: number };
+      .prepare('SELECT COUNT(*) AS n FROM challenges WHERE purpose = ? AND target_idx = ? AND created_at > ?')
+      .get(purpose, this.vault.index('challenge_target', target), since) as { n: number };
     if (n >= CODES_PER_HOUR) throw new BoltError('too_many_codes', 429, 'Too many codes asked for. Try again in an hour.');
   }
 
   /** Check a code once. Every try counts, right or wrong, and a challenge allows only a few. */
   private useCode(challengeId: string, code: string, purpose: 'login' | 'recovery_phone', memberId?: string) {
     const c = this.db.prepare('SELECT * FROM challenges WHERE id = ? AND purpose = ?').get(challengeId, purpose) as
-      | { id: string; member_id: string | null; target: string; code_hash: string; attempts: number; expires_at: string; used_at: string | null }
+      | { id: string; member_id: string | null; target_enc: string; code_hash: string; attempts: number; expires_at: string; used_at: string | null }
       | undefined;
     if (!c || c.used_at || (memberId !== undefined && c.member_id !== memberId)) {
       throw new BoltError('bad_code', 400, "That code isn't right.");
@@ -894,9 +953,30 @@ export class Bolt {
   }
 
   private member(memberId: string): MemberRow {
-    const row = this.db.prepare('SELECT * FROM members WHERE id = ? AND deleted_at IS NULL').get(memberId) as MemberRow | undefined;
+    const row = this.db.prepare('SELECT * FROM members WHERE id = ? AND deleted_at IS NULL').get(memberId) as StoredMember | undefined;
     if (!row) throw new BoltError('unknown_member', 404, 'Member not found.');
-    return row;
+    return this.open(row);
+  }
+
+  /** Open a stored member's sealed fields. Opened values stay in memory; they are never written back in clear. */
+  private open(row: StoredMember): MemberRow {
+    const v = this.vault;
+    return {
+      id: row.id,
+      birth_date: v.open('birth_date', row.birth_date_enc) ?? '',
+      parental_consent_ref: v.open('consent_ref', row.consent_ref_enc),
+      gender: v.open('gender', row.gender_enc),
+      country: v.open('country', row.country_enc),
+      token_hash: row.token_hash,
+      sim_id: row.sim_id,
+      msisdn: v.open('msisdn', row.msisdn_enc),
+      activation_code: v.open('activation_code', row.activation_code_enc),
+      recovery_phone: v.open('recovery_phone', row.recovery_enc),
+      bucket_mb: row.bucket_mb,
+      bucket_updated_at: row.bucket_updated_at,
+      applied_profile: row.applied_profile,
+      created_at: row.created_at,
+    };
   }
 
   private subscription(memberId: string): Subscription | null {
@@ -963,9 +1043,9 @@ export class Bolt {
     if (!m.sim_id) return;
     try {
       await this.deps.network.sendServiceSms(m.sim_id, text);
-      this.logEvent(m.id, 'sms.sent', { text });
+      this.logEvent(m.id, 'sms.sent', { text: redactDigits(text) });
     } catch (err) {
-      this.logEvent(m.id, 'sms.failed', { text, error: String(err) });
+      this.logEvent(m.id, 'sms.failed', { text: redactDigits(text), error: String(err) });
     }
   }
 

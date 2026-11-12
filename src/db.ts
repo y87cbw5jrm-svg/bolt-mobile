@@ -3,13 +3,19 @@ import { DatabaseSync } from 'node:sqlite';
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS members (
   id                   TEXT PRIMARY KEY,
-  birth_date           TEXT NOT NULL,
-  parental_consent_ref TEXT,
+  -- Personal fields are sealed by the Vault (src/vault.ts): *_enc is AES-256-GCM ciphertext,
+  -- *_idx is a keyed blind index used to look a member up by phone number.
+  birth_date_enc       TEXT,
+  consent_ref_enc      TEXT,
+  gender_enc           TEXT,
+  country_enc          TEXT,
   token_hash           TEXT NOT NULL UNIQUE,
   sim_id               TEXT UNIQUE,
-  msisdn               TEXT UNIQUE,
-  activation_code      TEXT,
-  recovery_phone       TEXT,
+  msisdn_enc           TEXT,
+  msisdn_idx           TEXT UNIQUE,
+  activation_code_enc  TEXT,
+  recovery_enc         TEXT,
+  recovery_idx         TEXT,
   bucket_mb            INTEGER NOT NULL DEFAULT 0 CHECK (bucket_mb >= 0),
   bucket_updated_at    TEXT NOT NULL,
   applied_profile      TEXT CHECK (applied_profile IN ('LIFELINE_128K', 'FREE_1M', 'PREMIUM_MAX')),
@@ -32,14 +38,16 @@ CREATE TABLE IF NOT EXISTS challenges (
   id         TEXT PRIMARY KEY,
   purpose    TEXT NOT NULL CHECK (purpose IN ('login', 'recovery_phone')),
   member_id  TEXT REFERENCES members(id),
-  target     TEXT NOT NULL,
+  -- The phone number the code is for: a blind index for counting, and the sealed number itself.
+  target_idx TEXT NOT NULL,
+  target_enc TEXT NOT NULL,
   code_hash  TEXT NOT NULL,
   attempts   INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
   expires_at TEXT NOT NULL,
   used_at    TEXT
 );
-CREATE INDEX IF NOT EXISTS challenges_target ON challenges(purpose, target, created_at);
+CREATE INDEX IF NOT EXISTS challenges_target ON challenges(purpose, target_idx, created_at);
 
 CREATE TABLE IF NOT EXISTS esim_orders (
   id           TEXT PRIMARY KEY,
@@ -137,7 +145,7 @@ CREATE TABLE IF NOT EXISTS events (
 `;
 
 /** Bump when SCHEMA changes in a way CREATE TABLE IF NOT EXISTS can't apply to an existing file. */
-const SCHEMA_VERSION = 6;
+const SCHEMA_VERSION = 7;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);

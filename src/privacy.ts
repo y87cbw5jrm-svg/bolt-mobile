@@ -4,6 +4,7 @@ import { newToken } from './core/tokens.js';
 import { transaction } from './db.js';
 import type { NetworkGateway } from './gateways/network.js';
 import type { PaymentProvider } from './gateways/payments.js';
+import type { Vault } from './vault.js';
 
 /**
  * The member's GDPR rights and BOLT's retention rules.
@@ -32,6 +33,7 @@ export interface PrivacyDeps {
   bolt: Bolt;
   network: NetworkGateway;
   payments: PaymentProvider;
+  vault: Vault;
   now?: () => Date;
 }
 
@@ -46,9 +48,21 @@ export class Privacy {
   exportData(memberId: string) {
     const status = this.deps.bolt.status(memberId);
     const all = (sql: string) => this.db.prepare(sql).all(memberId);
-    const member = this.db
-      .prepare('SELECT id, birth_date, parental_consent_ref, msisdn, recovery_phone, sim_id, created_at FROM members WHERE id = ?')
-      .get(memberId);
+    const row = this.db
+      .prepare('SELECT id, birth_date_enc, consent_ref_enc, gender_enc, country_enc, msisdn_enc, recovery_enc, sim_id, created_at FROM members WHERE id = ?')
+      .get(memberId) as Record<string, string | null>;
+    const v = this.deps.vault;
+    const member = {
+      id: row.id,
+      birthDate: v.open('birth_date', row.birth_date_enc ?? null),
+      parentalConsentRef: v.open('consent_ref', row.consent_ref_enc ?? null),
+      gender: v.open('gender', row.gender_enc ?? null),
+      country: v.open('country', row.country_enc ?? null),
+      boltNumber: v.open('msisdn', row.msisdn_enc ?? null),
+      recoveryPhone: v.open('recovery_phone', row.recovery_enc ?? null),
+      simId: row.sim_id,
+      createdAt: row.created_at,
+    };
     return {
       exportedAt: this.now().toISOString(),
       member,
@@ -97,8 +111,9 @@ export class Privacy {
     transaction(this.db, () => {
       this.db
         .prepare(
-          `UPDATE members SET birth_date = '', parental_consent_ref = NULL, token_hash = ?, sim_id = NULL, msisdn = NULL,
-             activation_code = NULL, recovery_phone = NULL, bucket_mb = 0, applied_profile = NULL, deleted_at = ? WHERE id = ?`,
+          `UPDATE members SET birth_date_enc = NULL, consent_ref_enc = NULL, gender_enc = NULL, country_enc = NULL, token_hash = ?,
+             sim_id = NULL, msisdn_enc = NULL, msisdn_idx = NULL, activation_code_enc = NULL, recovery_enc = NULL, recovery_idx = NULL,
+             bucket_mb = 0, applied_profile = NULL, deleted_at = ? WHERE id = ?`,
         )
         // An unguessable token nobody holds: every session of this account ends.
         .run(`deleted:${newToken()}`, now, memberId);
