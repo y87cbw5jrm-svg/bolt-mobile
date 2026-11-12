@@ -50,7 +50,7 @@ interface AccountRow {
 /** What a Mollie webhook means for BOLT: a premium payment result, or an eSIM order result. */
 export type MollieWebhookResult =
   | { kind: 'subscription'; eventId: string; memberId: string; event: PaymentEvent }
-  | { kind: 'order'; eventId: string; orderId: string; type: 'order.paid' | 'order.failed' };
+  | { kind: 'order'; eventId: string; orderId: string; type: 'order.paid' | 'order.failed'; paymentRef: string };
 
 export class MollieError extends Error {
   constructor(
@@ -132,6 +132,16 @@ export class MolliePayments implements PaymentProvider {
     return { checkoutUrl };
   }
 
+  async refund(input: { orderId: string; paymentRef: string | null; amountCents: number }) {
+    if (!input.paymentRef) throw new Error(`Order ${input.orderId} has no Mollie payment to refund`);
+    await this.request(
+      'POST',
+      `/payments/${input.paymentRef}/refunds`,
+      { amount: euros(input.amountCents), description: 'BOLT eSIM, paid twice' },
+      `refund:${input.orderId}`,
+    );
+  }
+
   async cancelSubscription(memberId: string) {
     const account = this.account(memberId);
     if (!account?.subscription_id) return;
@@ -161,9 +171,9 @@ export class MolliePayments implements PaymentProvider {
     }
     if (payment.metadata?.kind === 'esim_order' && payment.metadata.orderId) {
       const orderId = payment.metadata.orderId;
-      if (payment.status === 'paid') return { kind: 'order', eventId: `mollie:${payment.id}:paid`, orderId, type: 'order.paid' };
+      if (payment.status === 'paid') return { kind: 'order', eventId: `mollie:${payment.id}:paid`, orderId, type: 'order.paid', paymentRef: payment.id };
       if (['failed', 'expired', 'canceled'].includes(payment.status)) {
-        return { kind: 'order', eventId: `mollie:${payment.id}:${payment.status}`, orderId, type: 'order.failed' };
+        return { kind: 'order', eventId: `mollie:${payment.id}:${payment.status}`, orderId, type: 'order.failed', paymentRef: payment.id };
       }
       return null;
     }

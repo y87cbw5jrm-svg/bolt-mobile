@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { Config } from './config.js';
 import { ADULT_AGE, ageOn, checkAge, isValidDate, localDate } from './core/age.js';
-import { eligibleFor, type Campaign } from './core/campaigns.js';
+import { ageBand, campaignState, eligibleFor, type Campaign } from './core/campaigns.js';
 import { loginCodeSms, recoveryCodeSms, SMS, type Lang } from './core/messages.js';
 import { normalizePhone } from './core/phone.js';
 import { decideProfile, isPremium, type Profile } from './core/policy.js';
@@ -94,13 +94,31 @@ interface CreditRow {
   mb: number;
 }
 
-interface CampaignRow {
+export interface CampaignRow {
   id: string;
   sponsor: string;
   creative_url: string;
   duration_sec: number;
   category: string;
   min_age: number;
+  active: number;
+  cpm_cents: number;
+  starts_at: string | null;
+  ends_at: string | null;
+  max_views: number | null;
+}
+
+export interface CampaignInput {
+  id?: string;
+  sponsor: string;
+  creativeUrl: string;
+  durationSec: number;
+  category: string;
+  minAge?: number;
+  cpmCents?: number;
+  startsAt?: string | null;
+  endsAt?: string | null;
+  maxViews?: number | null;
 }
 
 interface ViewRow {
@@ -116,13 +134,18 @@ const CODE_TTL_SEC = 600;
 const CODE_ATTEMPTS = 5;
 const CODES_PER_HOUR = 3;
 
-const toCampaign = (r: CampaignRow): Campaign => ({
+export const toCampaign = (r: CampaignRow): Campaign => ({
   id: r.id,
   sponsor: r.sponsor,
   creativeUrl: r.creative_url,
   durationSec: r.duration_sec,
   category: r.category,
   minAge: r.min_age,
+  active: r.active === 1,
+  cpmCents: r.cpm_cents,
+  startsAt: r.starts_at,
+  endsAt: r.ends_at,
+  maxViews: r.max_views,
 });
 
 export class Bolt {
@@ -201,7 +224,7 @@ export class Bolt {
    * next tick if the network is down). A second paid order for the same member
    * is marked for a refund instead of creating another eSIM.
    */
-  async applyOrderEvent(input: { eventId: string; orderId: string; type: 'order.paid' | 'order.failed' }) {
+  async applyOrderEvent(input: { eventId: string; orderId: string; type: 'order.paid' | 'order.failed'; paymentRef?: string }) {
     const order = this.db.prepare('SELECT * FROM esim_orders WHERE id = ?').get(input.orderId) as
       | { id: string; member_id: string; status: string }
       | undefined;
@@ -221,11 +244,13 @@ export class Bolt {
       if (current.status === 'paid' || current.status === 'refund_due') return false;
       const member = this.member(order.member_id);
       if (member.sim_id || this.hasPaidOrder(order.member_id)) {
-        this.db.prepare("UPDATE esim_orders SET status = 'refund_due', paid_at = ? WHERE id = ?").run(now, order.id);
+        this.db
+          .prepare("UPDATE esim_orders SET status = 'refund_due', paid_at = ?, payment_ref = ? WHERE id = ?")
+          .run(now, input.paymentRef ?? null, order.id);
         this.logEvent(order.member_id, 'order.refund_due', { orderId: order.id });
         return false;
       }
-      this.db.prepare("UPDATE esim_orders SET status = 'paid', paid_at = ? WHERE id = ?").run(now, order.id);
+      this.db.prepare("UPDATE esim_orders SET status = 'paid', paid_at = ?, payment_ref = ? WHERE id = ?").run(now, input.paymentRef ?? null, order.id);
       this.logEvent(order.member_id, 'order.paid', { orderId: order.id });
       return true;
     });
@@ -285,9 +310,11 @@ export class Bolt {
     }
 
     const age = ageOn(m.birth_date, this.today());
+    const finished = this.finishedViewsByCampaign();
+    const now = this.now();
     const campaigns = (this.db.prepare('SELECT * FROM campaigns WHERE active = 1 ORDER BY id').all() as unknown as CampaignRow[])
       .map(toCampaign)
-      .filter((c) => eligibleFor(c, age));
+      .filter((c) => eligibleFor(c, age) && campaignState(c, finished.get(c.id) ?? 0, now) === 'running');
     if (campaigns.length === 0) throw new BoltError('no_campaign', 404, 'No sponsored messages are available right now.');
 
     // Rotate: the campaign this member has seen least today goes first.
@@ -297,10 +324,11 @@ export class Bolt {
 
     const viewId = newId('view');
     const viewToken = newToken();
-    const now = this.now();
     this.db
-      .prepare('INSERT INTO views (id, member_id, campaign_id, token_hash, started_at, duration_sec) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(viewId, memberId, campaign.id, hashToken(viewToken), now.toISOString(), campaign.durationSec);
+      .prepare(
+        'INSERT INTO views (id, member_id, campaign_id, token_hash, started_at, duration_sec, age_band, started_day) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      )
+      .run(viewId, memberId, campaign.id, hashToken(viewToken), now.toISOString(), campaign.durationSec, ageBand(age), this.today());
 
     return {
       viewId,
@@ -326,8 +354,8 @@ export class Bolt {
     if (elapsedMs > this.config.viewTokenTtlSec * 1000) throw new BoltError('view_expired', 410, 'This message expired. Start a new one.');
 
     const marked = this.db
-      .prepare('UPDATE views SET completed_at = ? WHERE id = ? AND completed_at IS NULL')
-      .run(this.now().toISOString(), viewId);
+      .prepare('UPDATE views SET completed_at = ?, completed_day = ? WHERE id = ? AND completed_at IS NULL')
+      .run(this.now().toISOString(), this.today(), viewId);
     if (Number(marked.changes) !== 1) throw new BoltError('already_completed', 409, 'This message has already been rewarded.');
 
     return this.creditAd(memberId, 'direct', `view:${viewId}`);
@@ -590,11 +618,25 @@ export class Bolt {
 
   // -------------------------------------------------------------- campaigns
 
-  addCampaign(input: { id?: string; sponsor: string; creativeUrl: string; durationSec: number; category: string; minAge?: number }) {
+  addCampaign(input: CampaignInput) {
     const id = input.id ?? newId('cmp');
     this.db
-      .prepare('INSERT INTO campaigns (id, sponsor, creative_url, duration_sec, category, min_age) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(id, input.sponsor, input.creativeUrl, input.durationSec, input.category.toLowerCase(), input.minAge ?? 0);
+      .prepare(
+        `INSERT INTO campaigns (id, sponsor, creative_url, duration_sec, category, min_age, cpm_cents, starts_at, ends_at, max_views)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        id,
+        input.sponsor,
+        input.creativeUrl,
+        input.durationSec,
+        input.category.toLowerCase(),
+        input.minAge ?? 0,
+        input.cpmCents ?? 0,
+        input.startsAt ?? null,
+        input.endsAt ?? null,
+        input.maxViews ?? null,
+      );
     return { id };
   }
 
@@ -762,6 +804,13 @@ export class Bolt {
       )
       .get(memberId, this.today()) as { n: number };
     return row.n;
+  }
+
+  private finishedViewsByCampaign(): Map<string, number> {
+    const rows = this.db
+      .prepare('SELECT campaign_id, COUNT(*) AS n FROM views WHERE completed_at IS NOT NULL GROUP BY campaign_id')
+      .all() as { campaign_id: string; n: number }[];
+    return new Map(rows.map((r) => [r.campaign_id, r.n]));
   }
 
   private viewsToday(memberId: string): Map<string, number> {

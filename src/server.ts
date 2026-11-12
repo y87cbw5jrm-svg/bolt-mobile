@@ -1,3 +1,4 @@
+import { Admin } from './admin.js';
 import { Bolt } from './bolt.js';
 import { loadConfig } from './config.js';
 import { openDatabase } from './db.js';
@@ -32,15 +33,17 @@ const mollie = config.mollieApiKey
       timezone: config.timezone,
     })
   : undefined;
+const payments = mollie ?? new FakePayments();
 const bolt = new Bolt({
   db,
   config,
   network: new FakeNetwork(),
-  payments: mollie ?? new FakePayments(),
+  payments,
   sms: new LoggingSms(),
   admobKeys: new HttpAdmobKeyStore(config.admobKeysUrl),
 });
-const app = buildApp(bolt, config, { logger: true, mollie });
+const admin = new Admin({ db, config, bolt, payments });
+const app = buildApp(bolt, config, { logger: true, mollie, admin });
 
 const TICK_MS = 30_000;
 const timer = setInterval(() => {

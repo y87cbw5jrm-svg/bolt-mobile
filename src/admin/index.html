@@ -1,0 +1,344 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>BOLT staff</title>
+<style>
+  /* Staff console. System fonts only: no requests to third parties. */
+  :root {
+    --bg: #ffffff; --ink: #0b0b0c; --muted: #5b5c64; --line: #e2e2e6; --surface: #f3f3f5;
+    --volt: #ffe14d; --on-volt: #0b0b0c; --good: #1d7f47; --bad: #b8322a;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0b0b0c; --ink: #f2f2ef; --muted: #a3a4ab; --line: #2a2a2f; --surface: #161618; --good: #4cc38a; --bad: #f07163; color-scheme: dark; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 var(--sans); }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; padding: 14px 20px; border-bottom: 4px solid var(--ink); }
+  header b { font-size: 20px; letter-spacing: .02em; }
+  nav { display: flex; gap: 6px; flex-wrap: wrap; }
+  nav button { background: none; border: 1px solid var(--line); color: var(--ink); border-radius: 999px; padding: 5px 12px; font: inherit; cursor: pointer; }
+  nav button[aria-current="page"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+  main { padding: 20px; max-width: 1200px; margin: 0 auto; display: grid; gap: 20px; }
+  h2 { margin: 0; font-size: 22px; }
+  h3 { margin: 0; font-size: 16px; }
+  .muted { color: var(--muted); }
+  .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+  .tile { background: var(--surface); border-radius: 12px; padding: 14px 16px; display: grid; gap: 2px; }
+  .tile .v { font-size: 28px; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .tile .k { color: var(--muted); font-size: 13px; }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  th, td { text-align: left; padding: 8px 10px 8px 0; border-bottom: 1px solid var(--line); vertical-align: top; white-space: nowrap; }
+  th { font: 12px var(--mono); text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 500; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .chip { font: 12px var(--mono); padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); }
+  .chip.running { background: var(--volt); color: var(--on-volt); border-color: var(--volt); }
+  .chip.paused, .chip.ended, .chip.budget_used { color: var(--muted); }
+  form.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; align-items: end; background: var(--surface); padding: 16px; border-radius: 12px; }
+  label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+  input, select { font: 15px var(--sans); padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); min-width: 0; }
+  button.btn { font: 600 14px var(--sans); padding: 8px 14px; border-radius: 8px; border: 2px solid var(--ink); background: var(--ink); color: var(--bg); cursor: pointer; }
+  button.btn.ghost { background: transparent; color: var(--ink); }
+  button.btn.volt { background: var(--volt); border-color: var(--volt); color: var(--on-volt); }
+  button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid var(--volt); outline-offset: 2px; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  .notice { border-left: 5px solid var(--volt); background: var(--surface); padding: 10px 14px; border-radius: 8px; }
+  .notice.bad { border-left-color: var(--bad); }
+  .card { border: 1px solid var(--line); border-radius: 12px; padding: 16px; display: grid; gap: 12px; }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; }
+  dt { color: var(--muted); }
+  dd { margin: 0; font-family: var(--mono); overflow-wrap: anywhere; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <b>BOLT staff</b>
+  <nav id="nav" hidden>
+    <button data-tab="dashboard">Pilot</button>
+    <button data-tab="campaigns">Campaigns</button>
+    <button data-tab="members">Members</button>
+    <button data-tab="refunds">Refunds</button>
+  </nav>
+  <span class="muted" id="who"></span>
+</header>
+<main id="main"></main>
+
+<script>
+(function () {
+  'use strict';
+  var KEY = 'bolt.staff.token';
+  var token = '';
+  try { token = sessionStorage.getItem(KEY) || ''; } catch (e) {}
+  var main = document.getElementById('main');
+  var nav = document.getElementById('nav');
+
+  function esc(v) {
+    return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function euros(cents) { return cents == null ? '–' : '€' + (cents / 100).toFixed(2); }
+  function num(n) { return n == null ? '–' : Number(n).toLocaleString('en-GB'); }
+  function pct(x) { return x == null ? '–' : (x * 100).toFixed(1) + '%'; }
+  function day(iso) { return iso ? String(iso).slice(0, 10) : '–'; }
+
+  function api(path, opts) {
+    opts = opts || {};
+    var headers = { authorization: 'Bearer ' + token };
+    if (opts.body) headers['content-type'] = 'application/json';
+    return fetch(path, { method: opts.method || 'GET', headers: headers, body: opts.body ? JSON.stringify(opts.body) : undefined })
+      .then(function (res) {
+        if (res.status === 401) { signIn('That staff token was refused.'); throw new Error('unauthorized'); }
+        var isJson = (res.headers.get('content-type') || '').indexOf('json') >= 0;
+        return (opts.raw ? res.blob() : isJson ? res.json() : res.text()).then(function (data) {
+          if (!res.ok) throw new Error((data && data.message) || ('HTTP ' + res.status));
+          return data;
+        });
+      });
+  }
+
+  function fail(err) {
+    if (err.message === 'unauthorized') return;
+    var n = document.createElement('div');
+    n.className = 'notice bad';
+    n.textContent = err.message;
+    main.prepend(n);
+  }
+
+  // ---------------------------------------------------------------- sign in
+  function signIn(message) {
+    nav.hidden = true;
+    main.innerHTML =
+      '<form class="card" id="signin" style="max-width:420px">' +
+      '<h2>Sign in</h2>' +
+      (message ? '<div class="notice bad">' + esc(message) + '</div>' : '') +
+      '<label>Staff token<input type="password" id="token" autocomplete="current-password" required></label>' +
+      '<button class="btn" type="submit">Sign in</button>' +
+      '<p class="muted">The token is the server\'s ADMIN_TOKEN. It stays in this tab only.</p></form>';
+    document.getElementById('signin').addEventListener('submit', function (e) {
+      e.preventDefault();
+      token = document.getElementById('token').value.trim();
+      try { sessionStorage.setItem(KEY, token); } catch (err) {}
+      show('dashboard');
+    });
+  }
+
+  // -------------------------------------------------------------- dashboard
+  function dashboard(days) {
+    days = days || 30;
+    api('/admin/api/dashboard?days=' + days).then(function (d) {
+      var tile = function (v, k) { return '<div class="tile"><span class="v">' + v + '</span><span class="k">' + esc(k) + '</span></div>'; };
+      main.innerHTML =
+        '<div class="row"><h2>Pilot numbers</h2><span class="muted">last</span>' +
+        '<select id="days">' + [7, 30, 90].map(function (n) { return '<option' + (n === days ? ' selected' : '') + '>' + n + '</option>'; }).join('') + '</select>' +
+        '<span class="muted">days</span></div>' +
+        '<h3>The three numbers that decide the pilot</h3><div class="tiles">' +
+        tile(euros(d.sponsors.revenuePerFreeMemberPerMonthCents), 'Sponsor revenue per free member per month') +
+        tile(d.data.mbPerFreeMemberPerMonth == null ? '–' : num(d.data.mbPerFreeMemberPerMonth) + ' MB', 'Data given per free member per month') +
+        tile(pct(d.premium.share), 'Members with an eSIM who are on premium') +
+        '</div><h3>Members</h3><div class="tiles">' +
+        tile(num(d.members.total), 'Signed up') +
+        tile(num(d.members.withEsim), 'With an eSIM') +
+        tile(num(d.members.unpaid), 'Signed up, eSIM not paid') +
+        tile(num(d.members.free) + ' / ' + num(d.members.premium), 'Free / premium') +
+        '</div><h3>Money and messages in this period</h3><div class="tiles">' +
+        tile(euros(d.sponsors.directRevenueCents), 'Owed by direct sponsors') +
+        tile(num(d.sponsors.directViews), 'Finished direct-sponsor messages') +
+        tile(num(d.sponsors.adNetworkViews), 'Finished ad-network messages (revenue in AdMob)') +
+        tile(euros(d.esim.revenueCents), 'eSIM fees (' + num(d.esim.ordersPaid) + ' paid)') +
+        tile(num(d.premium.paymentsReceived), 'Premium payments received') +
+        tile(num(d.esim.refundsDue), 'Duplicate eSIM payments to refund') +
+        '</div><p class="muted">Data given is what free members earned (welcome, courtesy and messages), not measured use.</p>';
+      document.getElementById('days').addEventListener('change', function (e) { dashboard(Number(e.target.value)); });
+    }).catch(fail);
+  }
+
+  // -------------------------------------------------------------- campaigns
+  var CATEGORIES = ['retail', 'education', 'food', 'entertainment', 'sport', 'travel', 'finance', 'public', 'alcohol', 'gambling', 'tobacco', 'vaping'];
+
+  function campaigns() {
+    api('/admin/api/campaigns').then(function (list) {
+      main.innerHTML =
+        '<h2>Campaigns</h2><div class="scroll"><table><thead><tr>' +
+        '<th>Sponsor</th><th>Category</th><th class="num">Min age</th><th>State</th><th class="num">€ per 1,000</th>' +
+        '<th class="num">Finished</th><th class="num">Budget</th><th class="num">Owed</th><th>Dates</th><th></th></tr></thead><tbody>' +
+        (list.length ? list.map(function (c) {
+          return '<tr><td>' + esc(c.sponsor) + '<br><span class="muted mono">' + esc(c.id) + '</span></td><td>' + esc(c.category) + '</td>' +
+            '<td class="num">' + c.minAge + '</td><td><span class="chip ' + esc(c.state) + '">' + esc(c.state.replace('_', ' ')) + '</span></td>' +
+            '<td class="num">' + euros(c.cpmCents) + '</td><td class="num">' + num(c.finished) + '</td>' +
+            '<td class="num">' + (c.maxViews == null ? 'no cap' : num(c.maxViews)) + '</td><td class="num">' + euros(c.revenueCents) + '</td>' +
+            '<td>' + day(c.startsAt) + ' → ' + day(c.endsAt) + '</td>' +
+            '<td class="row"><button class="btn ghost" data-toggle="' + esc(c.id) + '" data-active="' + c.active + '">' + (c.active ? 'Pause' : 'Resume') + '</button>' +
+            '<button class="btn ghost" data-report="' + esc(c.id) + '">Report</button></td></tr>';
+        }).join('') : '<tr><td colspan="10" class="muted">No campaigns yet. Add the first one below.</td></tr>') +
+        '</tbody></table></div>' +
+        '<h3>New campaign</h3><form class="grid" id="new">' +
+        '<label>Sponsor<input name="sponsor" required maxlength="120"></label>' +
+        '<label>Video URL<input name="creativeUrl" required type="url"></label>' +
+        '<label>Length (seconds)<input name="durationSec" type="number" min="1" max="120" value="15" required></label>' +
+        '<label>Category<input name="category" list="cats" required></label><datalist id="cats">' + CATEGORIES.map(function (c) { return '<option value="' + c + '">'; }).join('') + '</datalist>' +
+        '<label>Minimum age<input name="minAge" type="number" min="0" max="99" value="0"></label>' +
+        '<label>€ per 1,000 finished views<input name="cpm" type="number" min="0" step="0.01" value="15.00" required></label>' +
+        '<label>Starts (optional)<input name="startsAt" type="date"></label>' +
+        '<label>Ends (optional)<input name="endsAt" type="date"></label>' +
+        '<label>Budget in finished views (optional)<input name="maxViews" type="number" min="1"></label>' +
+        '<button class="btn volt" type="submit">Add campaign</button></form>' +
+        '<p class="muted">Alcohol, gambling, tobacco and vaping are never shown to under-18s, whatever the minimum age.</p>';
+
+      main.querySelectorAll('[data-toggle]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          api('/admin/api/campaigns/' + encodeURIComponent(b.dataset.toggle), { method: 'PATCH', body: { active: b.dataset.active !== 'true' } })
+            .then(campaigns).catch(fail);
+        });
+      });
+      main.querySelectorAll('[data-report]').forEach(function (b) {
+        b.addEventListener('click', function () { report(b.dataset.report); });
+      });
+      document.getElementById('new').addEventListener('submit', function (e) {
+        e.preventDefault();
+        var f = new FormData(e.target);
+        var dateOrNull = function (v, endOfDay) { return v ? new Date(v + (endOfDay ? 'T23:59:59' : 'T00:00:00')).toISOString() : null; };
+        api('/admin/api/campaigns', { method: 'POST', body: {
+          sponsor: f.get('sponsor'), creativeUrl: f.get('creativeUrl'), durationSec: Number(f.get('durationSec')),
+          category: String(f.get('category')).toLowerCase(), minAge: Number(f.get('minAge') || 0),
+          cpmCents: Math.round(Number(f.get('cpm')) * 100),
+          startsAt: dateOrNull(f.get('startsAt'), false), endsAt: dateOrNull(f.get('endsAt'), true),
+          maxViews: f.get('maxViews') ? Number(f.get('maxViews')) : null,
+        } }).then(campaigns).catch(fail);
+      });
+    }).catch(fail);
+  }
+
+  function report(id, from, to) {
+    var q = (from ? 'from=' + from + '&' : '') + (to ? 'to=' + to : '');
+    api('/admin/api/campaigns/' + encodeURIComponent(id) + '/report?' + q).then(function (r) {
+      main.innerHTML =
+        '<div class="row"><button class="btn ghost" id="back">← Campaigns</button><h2>' + esc(r.campaign.sponsor) + '</h2></div>' +
+        '<form class="row" id="range"><label>From<input type="date" name="from" value="' + esc(from || '') + '"></label>' +
+        '<label>To<input type="date" name="to" value="' + esc(to || '') + '"></label>' +
+        '<button class="btn ghost" type="submit">Show</button><button class="btn volt" type="button" id="csv">Download CSV for the sponsor</button></form>' +
+        '<div class="tiles">' +
+        '<div class="tile"><span class="v">' + num(r.totals.finished) + '</span><span class="k">Finished views</span></div>' +
+        '<div class="tile"><span class="v">' + num(r.totals.started) + '</span><span class="k">Started views</span></div>' +
+        '<div class="tile"><span class="v">' + euros(r.totals.revenueCents) + '</span><span class="k">Owed at ' + euros(r.campaign.cpmCents) + ' per 1,000</span></div>' +
+        '<div class="tile"><span class="v">' + num(r.totals.mbGiven) + ' MB</span><span class="k">Data given to viewers</span></div></div>' +
+        '<div class="scroll"><table><thead><tr><th>Day</th><th>Age</th><th class="num">Started</th><th class="num">Finished</th><th class="num">MB given</th><th class="num">Owed</th></tr></thead><tbody>' +
+        (r.rows.length ? r.rows.map(function (x) {
+          return '<tr><td class="mono">' + esc(x.day) + '</td><td>' + esc(x.ageBand) + '</td><td class="num">' + num(x.started) + '</td><td class="num">' + num(x.finished) + '</td><td class="num">' + num(x.mbGiven) + '</td><td class="num">' + euros(x.revenueCents) + '</td></tr>';
+        }).join('') : '<tr><td colspan="6" class="muted">No views in this period.</td></tr>') +
+        '</tbody></table></div><p class="muted">Days are Amsterdam days. Reports count views per day and age group only; they never show who watched.</p>';
+      document.getElementById('back').addEventListener('click', campaigns);
+      document.getElementById('range').addEventListener('submit', function (e) {
+        e.preventDefault();
+        var f = new FormData(e.target);
+        report(id, f.get('from') || '', f.get('to') || '');
+      });
+      document.getElementById('csv').addEventListener('click', function () {
+        api('/admin/api/campaigns/' + encodeURIComponent(id) + '/report.csv?' + q, { raw: true }).then(function (blob) {
+          var a = document.createElement('a');
+          a.href = URL.createObjectURL(blob);
+          a.download = 'bolt-' + id + '-' + (from || 'start') + '-' + (to || 'now') + '.csv';
+          a.click();
+          URL.revokeObjectURL(a.href);
+        }).catch(fail);
+      });
+    }).catch(fail);
+  }
+
+  // ---------------------------------------------------------------- members
+  function members(q) {
+    main.innerHTML =
+      '<h2>Members</h2><form class="row" id="search"><input name="q" placeholder="BOLT number, recovery number or member id" style="flex:1;min-width:240px" value="' + esc(q || '') + '">' +
+      '<button class="btn" type="submit">Find</button></form><div id="results"></div>';
+    document.getElementById('search').addEventListener('submit', function (e) {
+      e.preventDefault();
+      members(new FormData(e.target).get('q'));
+    });
+    if (!q) return;
+    api('/admin/api/members?q=' + encodeURIComponent(q)).then(function (list) {
+      document.getElementById('results').innerHTML = list.length
+        ? '<table><thead><tr><th>Member</th><th>BOLT number</th><th>Recovery number</th><th>eSIM</th><th>Joined</th></tr></thead><tbody>' +
+          list.map(function (m) {
+            return '<tr><td><button class="btn ghost" data-member="' + esc(m.memberId) + '">' + esc(m.memberId) + '</button></td><td class="mono">' + esc(m.boltNumber || '–') +
+              '</td><td class="mono">' + esc(m.recoveryPhone || '–') + '</td><td>' + (m.hasEsim ? 'yes' : 'not paid') + '</td><td>' + day(m.createdAt) + '</td></tr>';
+          }).join('') + '</tbody></table>'
+        : '<p class="muted">No member found.</p>';
+      main.querySelectorAll('[data-member]').forEach(function (b) { b.addEventListener('click', function () { member(b.dataset.member); }); });
+    }).catch(fail);
+  }
+
+  function member(id) {
+    api('/admin/api/members/' + encodeURIComponent(id)).then(function (d) {
+      var s = d.status;
+      main.innerHTML =
+        '<div class="row"><button class="btn ghost" id="back">← Members</button><h2 class="mono">' + esc(id) + '</h2></div>' +
+        '<div class="card"><dl>' +
+        '<dt>Plan</dt><dd>' + esc(s.plan) + ' (' + esc(s.profile) + ')</dd>' +
+        '<dt>eSIM</dt><dd>' + esc(s.esim.state) + '</dd>' +
+        '<dt>BOLT number</dt><dd>' + esc(s.boltNumber || '–') + '</dd>' +
+        '<dt>Recovery number</dt><dd>' + esc(s.recoveryPhone || '–') + '</dd>' +
+        '<dt>Data left</dt><dd>' + num(s.bucketMb) + ' MB</dd>' +
+        '<dt>Subscription</dt><dd>' + esc(s.subscription || 'none') + (s.premiumUntil ? ', paid until ' + day(s.premiumUntil) : '') + '</dd>' +
+        '<dt>Under 18</dt><dd>' + (s.isMinor ? 'yes' : 'no') + '</dd>' +
+        '<dt>Network in sync</dt><dd>' + (s.networkSynced ? 'yes' : 'no, retrying') + '</dd></dl></div>' +
+        '<h3>eSIM orders</h3><table><thead><tr><th>Order</th><th>Status</th><th class="num">Amount</th><th>Created</th><th>Paid</th></tr></thead><tbody>' +
+        (d.orders.length ? d.orders.map(function (o) {
+          return '<tr><td class="mono">' + esc(o.id) + '</td><td>' + esc(o.status) + '</td><td class="num">' + euros(o.amount_cents) + '</td><td>' + day(o.created_at) + '</td><td>' + day(o.paid_at) + '</td></tr>';
+        }).join('') : '<tr><td colspan="5" class="muted">None</td></tr>') + '</tbody></table>' +
+        '<h3>Data earned</h3><table><thead><tr><th>Source</th><th class="num">Times</th><th class="num">MB</th></tr></thead><tbody>' +
+        (d.credits.length ? d.credits.map(function (c) { return '<tr><td>' + esc(c.source) + '</td><td class="num">' + num(c.n) + '</td><td class="num">' + num(c.mb) + '</td></tr>'; }).join('') : '<tr><td colspan="3" class="muted">None</td></tr>') +
+        '</tbody></table><h3>History (latest first)</h3><div class="scroll"><table><thead><tr><th>When</th><th>What</th><th>Details</th></tr></thead><tbody>' +
+        d.events.map(function (e) { return '<tr><td class="mono">' + esc(String(e.at).replace('T', ' ').slice(0, 19)) + '</td><td>' + esc(e.type) + '</td><td class="mono">' + esc(e.detail ? JSON.stringify(e.detail) : '') + '</td></tr>'; }).join('') +
+        '</tbody></table></div>';
+      document.getElementById('back').addEventListener('click', function () { members(id); });
+    }).catch(fail);
+  }
+
+  // ---------------------------------------------------------------- refunds
+  function refunds() {
+    api('/admin/api/refunds').then(function (list) {
+      main.innerHTML =
+        '<h2>Refunds due</h2><p class="muted">Members who paid for their eSIM twice. Each refund goes back through the payment provider.</p>' +
+        (list.length ? '<table><thead><tr><th>Order</th><th>Member</th><th class="num">Amount</th><th>Paid</th><th></th></tr></thead><tbody>' +
+          list.map(function (o) {
+            return '<tr><td class="mono">' + esc(o.id) + '</td><td class="mono">' + esc(o.memberId) + '</td><td class="num">' + euros(o.amountCents) + '</td><td>' + day(o.paidAt) +
+              '</td><td><button class="btn ghost" data-refund="' + esc(o.id) + '" data-amount="' + o.amountCents + '">Refund</button></td></tr>';
+          }).join('') + '</tbody></table>'
+          : '<p>Nothing to refund.</p>');
+      main.querySelectorAll('[data-refund]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          if (b.dataset.confirm !== 'yes') {
+            b.dataset.confirm = 'yes';
+            b.textContent = 'Confirm refund of ' + euros(Number(b.dataset.amount));
+            b.className = 'btn volt';
+            return;
+          }
+          api('/admin/api/orders/' + encodeURIComponent(b.dataset.refund) + '/refund', { method: 'POST' }).then(refunds).catch(fail);
+        });
+      });
+    }).catch(fail);
+  }
+
+  // ------------------------------------------------------------------- tabs
+  var views = { dashboard: dashboard, campaigns: campaigns, members: members, refunds: refunds };
+  function show(tab) {
+    nav.hidden = false;
+    nav.querySelectorAll('button').forEach(function (b) {
+      if (b.dataset.tab === tab) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+    });
+    views[tab]();
+  }
+  nav.querySelectorAll('button').forEach(function (b) { b.addEventListener('click', function () { show(b.dataset.tab); }); });
+
+  if (token) show('dashboard'); else signIn();
+})();
+</script>
+</body>
+</html>

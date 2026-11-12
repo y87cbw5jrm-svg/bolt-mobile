@@ -1,4 +1,5 @@
 import { generateKeyPairSync, sign, type KeyObject } from 'node:crypto';
+import { Admin } from '../src/admin.js';
 import { Bolt } from '../src/bolt.js';
 import { loadConfig, type Config } from '../src/config.js';
 import { openDatabase } from '../src/db.js';
@@ -11,6 +12,7 @@ import { StaticAdmobKeyStore } from '../src/verify/admob.js';
 import { MollieMock } from './mollie-mock.js';
 
 export const INTERNAL = { authorization: 'Bearer internal-test-token' };
+export const STAFF = { authorization: 'Bearer admin-test-token' };
 export const ADMOB_UNIT = '1111111111';
 export const HOUR = 3_600_000;
 
@@ -38,6 +40,7 @@ export function harness(overrides: Partial<Config> = {}, opts: { mollie?: boolea
     ...loadConfig({}),
     databasePath: ':memory:',
     internalToken: 'internal-test-token',
+    adminToken: 'admin-test-token',
     admobAdUnits: [ADMOB_UNIT],
     ...overrides,
   };
@@ -66,7 +69,8 @@ export function harness(overrides: Partial<Config> = {}, opts: { mollie?: boolea
     admobKeys: new StaticAdmobKeyStore({ '42': publicKey }),
     now: clock.now,
   });
-  const app = buildApp(bolt, config, { mollie });
+  const admin = new Admin({ db, config, bolt, payments: mollie ?? payments, now: clock.now });
+  const app = buildApp(bolt, config, { mollie, admin });
 
   bolt.addCampaign({ id: 'cmp_bikes', sponsor: 'Bike repair (example)', creativeUrl: 'https://cdn.example.invalid/a.mp4', durationSec: 15, category: 'retail' });
   bolt.addCampaign({ id: 'cmp_beer', sponsor: 'Brewery (example)', creativeUrl: 'https://cdn.example.invalid/b.mp4', durationSec: 15, category: 'alcohol', minAge: 18 });

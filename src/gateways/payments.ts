@@ -13,6 +13,8 @@ export interface PaymentProvider {
   chargeRecurring(input: { memberId: string; amountCents: number; idempotencyKey: string }): Promise<void>;
   /** Stop future monthly charges. Succeeds if there is nothing to stop. */
   cancelSubscription(memberId: string): Promise<void>;
+  /** Refund a single payment in full. Must be idempotent by order. */
+  refund(input: { orderId: string; paymentRef: string | null; amountCents: number }): Promise<void>;
   /** A single payment, such as the eSIM. The result arrives as an order event (POST /internal/order-events). */
   createOneOffPayment(input: { memberId: string; orderId: string; amountCents: number; description: string }): Promise<{ checkoutUrl: string }>;
 }
@@ -23,6 +25,7 @@ export class FakePayments implements PaymentProvider {
   readonly charges: { memberId: string; amountCents: number; idempotencyKey: string }[] = [];
   readonly cancellations: string[] = [];
   readonly oneOffs: { memberId: string; orderId: string; amountCents: number; description: string }[] = [];
+  readonly refunds: { orderId: string; paymentRef: string | null; amountCents: number }[] = [];
 
   async createFirstPayment(input: { memberId: string; amountCents: number; payer: Payer }) {
     this.checkouts.push(input);
@@ -36,6 +39,10 @@ export class FakePayments implements PaymentProvider {
 
   async cancelSubscription(memberId: string) {
     this.cancellations.push(memberId);
+  }
+
+  async refund(input: { orderId: string; paymentRef: string | null; amountCents: number }) {
+    if (!this.refunds.some((r) => r.orderId === input.orderId)) this.refunds.push(input);
   }
 
   async createOneOffPayment(input: { memberId: string; orderId: string; amountCents: number; description: string }) {

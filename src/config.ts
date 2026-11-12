@@ -21,6 +21,8 @@ export interface Config {
   viewTokenTtlSec: number;
   /** Shared secret for /internal/* endpoints. Empty refuses every internal call. */
   internalToken: string;
+  /** Secret for the staff console and /admin/api/*. Kept apart from internalToken, which adapters hold. Empty refuses all. */
+  adminToken: string;
   admobKeysUrl: string;
   /** ad_unit values AdMob sends for BOLT's own rewarded ad units. Callbacks for any other unit are refused. */
   admobAdUnits: string[];
@@ -73,6 +75,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     renewalGraceHours: int(env, 'RENEWAL_GRACE_HOURS', 240),
     viewTokenTtlSec: int(env, 'VIEW_TOKEN_TTL_SEC', 600),
     internalToken: env.INTERNAL_TOKEN ?? '',
+    adminToken: env.ADMIN_TOKEN ?? '',
     admobKeysUrl: env.ADMOB_KEYS_URL || 'https://www.gstatic.com/admob/reward/verifier-keys.json',
     admobAdUnits: list(env, 'ADMOB_AD_UNITS', []),
     publicBaseUrl: (env.PUBLIC_BASE_URL || 'http://127.0.0.1:3000').replace(/\/+$/, ''),

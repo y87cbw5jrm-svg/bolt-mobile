@@ -112,7 +112,7 @@ describe('age rules', () => {
 });
 
 describe('campaign eligibility', () => {
-  const beer = { id: 'b', sponsor: 'x', creativeUrl: 'x', durationSec: 15, category: 'alcohol', minAge: 0 };
+  const beer = { id: 'b', sponsor: 'x', creativeUrl: 'x', durationSec: 15, category: 'alcohol', minAge: 0, active: true, cpmCents: 0, startsAt: null, endsAt: null, maxViews: null };
   it('keeps blocked categories away from minors even if the campaign forgot its age limit', () => {
     assert.equal(eligibleFor(beer, 17), false);
     assert.equal(eligibleFor(beer, 18), true);

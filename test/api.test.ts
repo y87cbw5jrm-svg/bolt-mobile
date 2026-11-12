@@ -325,13 +325,9 @@ describe('access', () => {
 
   it('refuses every internal call when no internal token is configured', async () => {
     const h = harness({ internalToken: '' });
-    const res = await h.app.inject({
-      method: 'POST',
-      url: '/internal/campaigns',
-      headers: { authorization: 'Bearer ' },
-      payload: { sponsor: 'x', creativeUrl: 'x', durationSec: 10, category: 'retail' },
-    });
+    const payload = { simId: 'x', remainingMb: 0, observedAt: '2026-11-11T09:00:00Z' };
+    const res = await h.app.inject({ method: 'POST', url: '/internal/network-events', headers: { authorization: 'Bearer ' }, payload });
     assert.equal(res.statusCode, 401);
-    assert.equal((await h.app.inject({ method: 'POST', url: '/internal/campaigns', headers: INTERNAL, payload: { sponsor: 'x', creativeUrl: 'x', durationSec: 10, category: 'retail' } })).statusCode, 401);
+    assert.equal((await h.app.inject({ method: 'POST', url: '/internal/network-events', headers: INTERNAL, payload })).statusCode, 401);
   });
 });

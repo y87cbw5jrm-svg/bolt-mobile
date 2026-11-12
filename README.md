@@ -106,14 +106,25 @@ Payment provider:
 | --- | --- | --- |
 | `POST` | `/v1/webhooks/mollie` | Mollie payment webhook (only when `MOLLIE_API_KEY` is set) |
 
-Internal (header `Authorization: Bearer $INTERNAL_TOKEN`), for adapters and admin:
+Internal (header `Authorization: Bearer $INTERNAL_TOKEN`), for the payment and network adapters:
 
 | Method | Path | Body |
 | --- | --- | --- |
 | `POST` | `/internal/order-events` | `{ eventId, orderId, type: order.paid \| order.failed }` |
 | `POST` | `/internal/payment-events` | `{ eventId, memberId, type: payment.succeeded \| payment.failed \| subscription.cancelled, paidThrough? }` |
 | `POST` | `/internal/network-events` | `{ simId, remainingMb, observedAt }` |
-| `POST` | `/internal/campaigns` | `{ sponsor, creativeUrl, durationSec, category, minAge? }` |
+
+## Staff console
+
+Open `/admin` on the server and sign in with `ADMIN_TOKEN` (kept apart from `INTERNAL_TOKEN`, which the adapters hold).
+
+- **Pilot**: the three numbers that decide the pilot (sponsor revenue and data given per free member per month, premium share), plus members, eSIM fees and premium payments for the last 7, 30 or 90 days.
+- **Campaigns**: add a sponsor's campaign with its price per 1,000 finished views, dates and a budget in finished views; pause and resume. A campaign stops by itself when it ends or its budget is used.
+- **Report**: per campaign, started and finished views, data given and the amount owed, by day and age group, with a CSV for the sponsor's invoice. Reports never show who watched.
+- **Members**: find a member by BOLT number, recovery number or id; see their plan, orders, data earned and history.
+- **Refunds**: refund duplicate eSIM payments through the payment provider.
+
+The console calls `/admin/api/*` with the same token: `dashboard`, `campaigns` (GET, POST, PATCH), `campaigns/:id/report` and `report.csv`, `members?q=`, `members/:id`, `refunds`, `orders/:id/refund`.
 
 ## Run it
 
@@ -121,7 +132,7 @@ Requires Node 22.13 or later (uses the built-in `node:sqlite`).
 
 ```sh
 npm install
-cp .env.example .env   # then set INTERNAL_TOKEN
+cp .env.example .env   # then set INTERNAL_TOKEN and ADMIN_TOKEN
 npm run seed           # three example campaigns
 npm run dev            # http://127.0.0.1:3000
 npm test
@@ -141,6 +152,8 @@ src/
   verify/      AdMob signature verification
   gateways/    MVNE and payment interfaces, fakes, and the Mollie adapter
   bolt.ts      the service: members, views, rewards, payments, network sync
+  admin.ts     staff console: campaigns, sponsor reports, pilot numbers, support
+  admin/       the staff console page
   http.ts      Fastify routes
   db.ts        SQLite schema
   server.ts    entry point and 30-second tick

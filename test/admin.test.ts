@@ -1,0 +1,197 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import { ageBand, campaignState, revenueCents } from '../src/core/campaigns.js';
+import { harness, INTERNAL, STAFF } from './helpers.js';
+
+type H = ReturnType<typeof harness>;
+
+/** Watch one sponsored message to the end and return the campaign it showed. */
+async function watch(h: H, auth: Record<string, string>) {
+  const start = await h.app.inject({ method: 'POST', url: '/v1/me/views', headers: auth });
+  if (start.statusCode !== 201) return { campaign: null, error: start.json().error as string };
+  const v = start.json();
+  h.clock.advance(v.campaign.durationSec * 1000);
+  const done = await h.app.inject({ method: 'POST', url: `/v1/me/views/${v.viewId}/complete`, headers: auth, payload: { viewToken: v.viewToken } });
+  assert.equal(done.json().outcome, 'credited');
+  return { campaign: v.campaign.id as string, error: null };
+}
+
+/** A harness with one sponsor campaign set up through the staff console instead of the two test defaults. */
+async function withCampaign(body: Record<string, unknown>) {
+  const h = harness();
+  h.db.exec('DELETE FROM campaigns');
+  const res = await h.app.inject({ method: 'POST', url: '/admin/api/campaigns', headers: STAFF, payload: body });
+  assert.equal(res.statusCode, 201, res.body);
+  return { h, id: res.json().id as string };
+}
+
+describe('campaign rules', () => {
+  const base = { id: 'c', sponsor: 's', creativeUrl: 'u', durationSec: 15, category: 'retail', minAge: 0, active: true, cpmCents: 1500, startsAt: null, endsAt: null, maxViews: null };
+  const now = new Date('2026-11-11T09:00:00Z');
+
+  it('runs only between its dates, while active and within budget', () => {
+    assert.equal(campaignState(base, 0, now), 'running');
+    assert.equal(campaignState({ ...base, active: false }, 0, now), 'paused');
+    assert.equal(campaignState({ ...base, startsAt: '2026-12-01T00:00:00Z' }, 0, now), 'scheduled');
+    assert.equal(campaignState({ ...base, endsAt: '2026-11-01T00:00:00Z' }, 0, now), 'ended');
+    assert.equal(campaignState({ ...base, maxViews: 10 }, 10, now), 'budget_used');
+  });
+
+  it('groups ages and prices views per thousand', () => {
+    assert.deepEqual([13, 16, 17, 18, 24, 25].map(ageBand), ['13-15', '16-17', '16-17', '18-24', '18-24', '25+']);
+    assert.equal(revenueCents(1000, 1500), 1500);
+    assert.equal(revenueCents(3, 1500), 5); // 4.5 cents rounds up
+  });
+});
+
+describe('staff console: campaigns', () => {
+  it('stops showing a campaign once its budget of finished views is used', async () => {
+    const { h, id } = await withCampaign({ sponsor: 'Bike shop', creativeUrl: 'https://cdn.example.invalid/a.mp4', durationSec: 15, category: 'retail', cpmCents: 1500, maxViews: 2 });
+    const a = await h.join(17);
+    const b = await h.join(30);
+    assert.equal((await watch(h, a.auth)).campaign, id);
+    assert.equal((await watch(h, b.auth)).campaign, id);
+    assert.equal((await watch(h, a.auth)).error, 'no_campaign');
+
+    const [c] = (await h.app.inject({ method: 'GET', url: '/admin/api/campaigns', headers: STAFF })).json();
+    assert.equal(c.state, 'budget_used');
+    assert.equal(c.finished, 2);
+    assert.equal(c.revenueCents, 3);
+  });
+
+  it('pauses and resumes, and respects start dates', async () => {
+    const { h, id } = await withCampaign({ sponsor: 'Study app', creativeUrl: 'https://cdn.example.invalid/b.mp4', durationSec: 10, category: 'education', cpmCents: 2000 });
+    const m = await h.join(20);
+    await h.app.inject({ method: 'PATCH', url: `/admin/api/campaigns/${id}`, headers: STAFF, payload: { active: false } });
+    assert.equal((await watch(h, m.auth)).error, 'no_campaign');
+    await h.app.inject({ method: 'PATCH', url: `/admin/api/campaigns/${id}`, headers: STAFF, payload: { active: true, startsAt: '2026-12-01T00:00:00.000Z' } });
+    assert.equal((await watch(h, m.auth)).error, 'no_campaign');
+    await h.app.inject({ method: 'PATCH', url: `/admin/api/campaigns/${id}`, headers: STAFF, payload: { startsAt: null } });
+    assert.equal((await watch(h, m.auth)).campaign, id);
+  });
+
+  it('refuses an end date before the start date', async () => {
+    const h = harness();
+    const res = await h.app.inject({
+      method: 'POST',
+      url: '/admin/api/campaigns',
+      headers: STAFF,
+      payload: { sponsor: 'x', creativeUrl: 'u', durationSec: 10, category: 'retail', startsAt: '2026-12-10T00:00:00Z', endsAt: '2026-12-01T00:00:00Z' },
+    });
+    assert.equal(res.json().error, 'invalid_dates');
+  });
+});
+
+describe('staff console: sponsor report', () => {
+  it('counts views per day and age group, and the CSV totals match the invoice', async () => {
+    const { h, id } = await withCampaign({ sponsor: 'Bike shop', creativeUrl: 'https://cdn.example.invalid/a.mp4', durationSec: 15, category: 'retail', cpmCents: 1500 });
+    const teen = await h.join(17);
+    const adult = await h.join(30);
+    await watch(h, teen.auth);
+    await watch(h, teen.auth);
+    await watch(h, adult.auth);
+    await h.app.inject({ method: 'POST', url: '/v1/me/views', headers: adult.auth }); // started, never finished
+
+    const report = (await h.app.inject({ method: 'GET', url: `/admin/api/campaigns/${id}/report`, headers: STAFF })).json();
+    assert.deepEqual(report.rows, [
+      { day: '2026-11-11', ageBand: '16-17', started: 2, finished: 2, mbGiven: 100, revenueCents: 3 },
+      { day: '2026-11-11', ageBand: '25+', started: 2, finished: 1, mbGiven: 50, revenueCents: 2 },
+    ]);
+    assert.deepEqual(report.totals, { started: 4, finished: 3, mbGiven: 150, revenueCents: 5 });
+
+    const csv = await h.app.inject({ method: 'GET', url: `/admin/api/campaigns/${id}/report.csv`, headers: STAFF });
+    assert.match(String(csv.headers['content-type']), /text\/csv/);
+    assert.equal(
+      csv.body,
+      'day,age_band,started_views,finished_views,mb_given,amount_eur\n2026-11-11,16-17,2,2,100,0.03\n2026-11-11,25+,2,1,50,0.02\ntotal,,4,3,150,0.05\n',
+    );
+
+    const empty = (await h.app.inject({ method: 'GET', url: `/admin/api/campaigns/${id}/report?from=2026-12-01&to=2026-12-31`, headers: STAFF })).json();
+    assert.equal(empty.rows.length, 0);
+  });
+});
+
+describe('staff console: pilot dashboard', () => {
+  it('shows revenue and data per free member, and the premium share', async () => {
+    const { h } = await withCampaign({ sponsor: 'Bike shop', creativeUrl: 'https://cdn.example.invalid/a.mp4', durationSec: 15, category: 'retail', cpmCents: 30000 });
+    const a = await h.join(17);
+    const b = await h.join(20);
+    await h.signup(25); // never paid
+    await watch(h, a.auth);
+    await watch(h, a.auth);
+    await h.payment(b.memberId, 'pay-1', 'payment.succeeded', '2026-12-11T09:00:00Z');
+
+    const d = (await h.app.inject({ method: 'GET', url: '/admin/api/dashboard?days=30', headers: STAFF })).json();
+    assert.deepEqual(d.members, { total: 3, withEsim: 2, unpaid: 1, premium: 1, free: 1 });
+    assert.equal(d.sponsors.directViews, 2);
+    assert.equal(d.sponsors.directRevenueCents, 60);
+    assert.equal(d.sponsors.revenuePerFreeMemberPerMonthCents, 60);
+    assert.equal(d.data.mbGiven, 200); // two welcome buckets and two messages
+    assert.equal(d.premium.share, 0.5);
+    assert.deepEqual(d.esim, { ordersPaid: 2, revenueCents: 1000, refundsDue: 0 });
+  });
+});
+
+describe('staff console: support and refunds', () => {
+  it('finds a member by BOLT number and shows their history', async () => {
+    const h = harness();
+    const m = await h.join(17);
+    const found = (await h.app.inject({ method: 'GET', url: `/admin/api/members?q=${encodeURIComponent('0' + m.esim.msisdn.slice(3))}`, headers: STAFF })).json();
+    assert.equal(found[0].memberId, m.memberId);
+    const detail = (await h.app.inject({ method: 'GET', url: `/admin/api/members/${m.memberId}`, headers: STAFF })).json();
+    assert.equal(detail.status.boltNumber, m.esim.msisdn);
+    assert.equal(detail.orders[0].status, 'paid');
+    assert.ok(detail.events.some((e: { type: string }) => e.type === 'esim.provisioned'));
+  });
+
+  it('refunds a duplicate eSIM payment once', async () => {
+    const h = harness();
+    const m = await h.signup(20);
+    const a = (await h.app.inject({ method: 'POST', url: '/v1/me/esim-order', headers: m.auth })).json();
+    const b = (await h.app.inject({ method: 'POST', url: '/v1/me/esim-order', headers: m.auth })).json();
+    for (const [orderId, ref] of [[a.orderId, 'tr_a'], [b.orderId, 'tr_b']]) {
+      await h.app.inject({ method: 'POST', url: '/internal/order-events', headers: INTERNAL, payload: { eventId: `e-${orderId}`, orderId, type: 'order.paid', paymentRef: ref } });
+    }
+    const due = (await h.app.inject({ method: 'GET', url: '/admin/api/refunds', headers: STAFF })).json();
+    assert.deepEqual(due.map((o: { id: string }) => o.id), [b.orderId]);
+
+    const res = await h.app.inject({ method: 'POST', url: `/admin/api/orders/${b.orderId}/refund`, headers: STAFF });
+    assert.deepEqual(res.json(), { orderId: b.orderId, status: 'refunded' });
+    assert.deepEqual(h.payments.refunds, [{ orderId: b.orderId, paymentRef: 'tr_b', amountCents: 500 }]);
+    assert.equal((await h.app.inject({ method: 'POST', url: `/admin/api/orders/${b.orderId}/refund`, headers: STAFF })).json().error, 'not_refundable');
+    assert.equal((await h.app.inject({ method: 'POST', url: `/admin/api/orders/${a.orderId}/refund`, headers: STAFF })).json().error, 'not_refundable');
+  });
+
+  it('refunds through Mollie with the stored payment id', async () => {
+    const h = harness({}, { mollie: true });
+    const m = await h.signup(20);
+    await h.app.inject({ method: 'POST', url: '/v1/me/esim-order', headers: m.auth });
+    const first = h.mollieMock.lastPayment();
+    await h.app.inject({ method: 'POST', url: '/v1/me/esim-order', headers: m.auth });
+    const second = h.mollieMock.lastPayment();
+    for (const p of [first, second]) {
+      h.mollieMock.setStatus(p.id, 'paid');
+      await h.mollieWebhook(p.id);
+    }
+    const [due] = (await h.app.inject({ method: 'GET', url: '/admin/api/refunds', headers: STAFF })).json();
+    await h.app.inject({ method: 'POST', url: `/admin/api/orders/${due.id}/refund`, headers: STAFF });
+    assert.deepEqual(h.mollieMock.refunds.map((r) => [r.paymentId, r.amount]), [[second.id, { currency: 'EUR', value: '5.00' }]]);
+  });
+});
+
+describe('staff console: access', () => {
+  it('needs the staff token; the adapters token does not open it', async () => {
+    const h = harness();
+    assert.equal((await h.app.inject({ method: 'GET', url: '/admin/api/dashboard' })).statusCode, 401);
+    assert.equal((await h.app.inject({ method: 'GET', url: '/admin/api/dashboard', headers: INTERNAL })).statusCode, 401);
+    assert.equal((await h.app.inject({ method: 'GET', url: '/admin/api/dashboard', headers: STAFF })).statusCode, 200);
+    const page = await h.app.inject({ method: 'GET', url: '/admin' });
+    assert.equal(page.statusCode, 200);
+    assert.match(page.body, /<title>BOLT staff<\/title>/);
+  });
+
+  it('refuses everything when no staff token is configured', async () => {
+    const h = harness({ adminToken: '' });
+    assert.equal((await h.app.inject({ method: 'GET', url: '/admin/api/campaigns', headers: { authorization: 'Bearer ' } })).statusCode, 401);
+  });
+});

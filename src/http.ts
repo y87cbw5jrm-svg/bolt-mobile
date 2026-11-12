@@ -1,11 +1,17 @@
+import { readFileSync } from 'node:fs';
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
-import { Bolt, BoltError } from './bolt.js';
+import type { Admin, CampaignPatch } from './admin.js';
+import { Bolt, BoltError, type CampaignInput } from './bolt.js';
 import type { Config } from './config.js';
 import type { PaymentEvent } from './core/subscription.js';
 import { safeEqual } from './core/tokens.js';
 import type { MolliePayments } from './gateways/mollie.js';
 
-export function buildApp(bolt: Bolt, config: Config, opts: { logger?: boolean; mollie?: MolliePayments } = {}): FastifyInstance {
+export function buildApp(
+  bolt: Bolt,
+  config: Config,
+  opts: { logger?: boolean; mollie?: MolliePayments; admin?: Admin } = {},
+): FastifyInstance {
   const app = Fastify({ logger: opts.logger ?? false });
 
   if (config.corsOrigins.length > 0) {
@@ -229,13 +235,14 @@ export function buildApp(bolt: Bolt, config: Config, opts: { logger?: boolean; m
             eventId: { type: 'string', minLength: 1 },
             orderId: { type: 'string', minLength: 1 },
             type: { type: 'string', enum: ['order.paid', 'order.failed'] },
+            paymentRef: { type: 'string', minLength: 1 },
           },
         },
       },
     },
     async (req) => {
       internal(req);
-      return bolt.applyOrderEvent(req.body as { eventId: string; orderId: string; type: 'order.paid' | 'order.failed' });
+      return bolt.applyOrderEvent(req.body as { eventId: string; orderId: string; type: 'order.paid' | 'order.failed'; paymentRef?: string });
     },
   );
 
@@ -261,30 +268,100 @@ export function buildApp(bolt: Bolt, config: Config, opts: { logger?: boolean; m
     },
   );
 
-  app.post(
-    '/internal/campaigns',
-    {
-      schema: {
-        body: {
-          type: 'object',
-          required: ['sponsor', 'creativeUrl', 'durationSec', 'category'],
-          additionalProperties: false,
-          properties: {
-            id: { type: 'string', minLength: 1 },
-            sponsor: { type: 'string', minLength: 1 },
-            creativeUrl: { type: 'string', minLength: 1 },
-            durationSec: { type: 'integer', minimum: 1, maximum: 120 },
-            category: { type: 'string', minLength: 1 },
-            minAge: { type: 'integer', minimum: 0, maximum: 99 },
-          },
-        },
+  // ------------------------------------------------------ staff console
+
+  const admin = opts.admin;
+  if (admin) {
+    const staff = (req: FastifyRequest): void => {
+      const token = bearer(req);
+      if (!config.adminToken || !token || !safeEqual(token, config.adminToken)) {
+        throw new BoltError('unauthorized', 401, 'Staff only.');
+      }
+    };
+    const page = readFileSync(new URL('./admin/index.html', import.meta.url), 'utf8');
+    const date = { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' } as const;
+    const nullableDate = { type: ['string', 'null'] } as const;
+    const campaignProps = {
+      sponsor: { type: 'string', minLength: 1, maxLength: 120 },
+      creativeUrl: { type: 'string', minLength: 1, maxLength: 2000 },
+      durationSec: { type: 'integer', minimum: 1, maximum: 120 },
+      category: { type: 'string', minLength: 1, maxLength: 40 },
+      minAge: { type: 'integer', minimum: 0, maximum: 99 },
+      cpmCents: { type: 'integer', minimum: 0, maximum: 1_000_000 },
+      startsAt: nullableDate,
+      endsAt: nullableDate,
+      maxViews: { type: ['integer', 'null'], minimum: 1 },
+    } as const;
+
+    // The page is public; everything it shows comes from /admin/api with the staff token.
+    app.get('/admin', async (_req, reply) => reply.header('cache-control', 'no-store').type('text/html; charset=utf-8').send(page));
+
+    app.get('/admin/api/dashboard', { schema: { querystring: { type: 'object', properties: { days: { type: 'integer', minimum: 1, maximum: 365 } } } } }, async (req) => {
+      staff(req);
+      return admin.dashboard((req.query as { days?: number }).days ?? 30);
+    });
+
+    app.get('/admin/api/campaigns', async (req) => {
+      staff(req);
+      return admin.listCampaigns();
+    });
+
+    app.post(
+      '/admin/api/campaigns',
+      { schema: { body: { type: 'object', required: ['sponsor', 'creativeUrl', 'durationSec', 'category'], additionalProperties: false, properties: campaignProps } } },
+      async (req, reply) => {
+        staff(req);
+        return reply.status(201).send(admin.createCampaign(req.body as CampaignInput));
       },
-    },
-    async (req, reply) => {
-      internal(req);
-      return reply.status(201).send(bolt.addCampaign(req.body as Parameters<Bolt['addCampaign']>[0]));
-    },
-  );
+    );
+
+    app.patch(
+      '/admin/api/campaigns/:id',
+      { schema: { body: { type: 'object', additionalProperties: false, properties: { ...campaignProps, active: { type: 'boolean' } } } } },
+      async (req) => {
+        staff(req);
+        return admin.updateCampaign((req.params as { id: string }).id, req.body as CampaignPatch);
+      },
+    );
+
+    const range = { querystring: { type: 'object', properties: { from: date, to: date } } };
+    app.get('/admin/api/campaigns/:id/report', { schema: range }, async (req) => {
+      staff(req);
+      const { from, to } = req.query as { from?: string; to?: string };
+      return admin.campaignReport((req.params as { id: string }).id, from, to);
+    });
+
+    app.get('/admin/api/campaigns/:id/report.csv', { schema: range }, async (req, reply) => {
+      staff(req);
+      const { id } = req.params as { id: string };
+      const { from, to } = req.query as { from?: string; to?: string };
+      const csv = admin.campaignReportCsv(id, from, to);
+      return reply
+        .type('text/csv; charset=utf-8')
+        .header('content-disposition', `attachment; filename="bolt-${id}-${from ?? 'start'}-${to ?? 'now'}.csv"`)
+        .send(csv);
+    });
+
+    app.get('/admin/api/members', { schema: { querystring: { type: 'object', required: ['q'], properties: { q: { type: 'string', maxLength: 60 } } } } }, async (req) => {
+      staff(req);
+      return admin.searchMembers((req.query as { q: string }).q);
+    });
+
+    app.get('/admin/api/members/:id', async (req) => {
+      staff(req);
+      return admin.memberDetail((req.params as { id: string }).id);
+    });
+
+    app.get('/admin/api/refunds', async (req) => {
+      staff(req);
+      return admin.refundsDue();
+    });
+
+    app.post('/admin/api/orders/:id/refund', async (req) => {
+      staff(req);
+      return admin.refundOrder((req.params as { id: string }).id);
+    });
+  }
 
   return app;
 }

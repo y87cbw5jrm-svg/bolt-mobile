@@ -35,6 +35,7 @@ export class MollieMock {
   readonly payments = new Map<string, Payment>();
   readonly subscriptions = new Map<string, Subscription>();
   readonly requests: RecordedRequest[] = [];
+  readonly refunds: { id: string; paymentId: string; amount: unknown; status: string }[] = [];
   private readonly idempotent = new Map<string, { status: number; body: unknown }>();
   private seq = 0;
 
@@ -120,6 +121,13 @@ export class MollieMock {
     if (method === 'GET' && (m = path.match(/^\/payments\/([^/]+)$/))) {
       const p = this.payments.get(m[1]!);
       return p ? { status: 200, body: p } : { status: 404, body: { title: 'Not Found' } };
+    }
+    if (method === 'POST' && (m = path.match(/^\/payments\/([^/]+)\/refunds$/))) {
+      const p = this.payments.get(m[1]!);
+      if (!p || p.status !== 'paid') return { status: 422, body: { title: 'Unprocessable Entity', detail: 'Payment cannot be refunded' } };
+      const refund = { id: this.id('re'), paymentId: p.id, amount: body.amount, status: 'pending' };
+      this.refunds.push(refund);
+      return { status: 201, body: refund };
     }
     if (method === 'POST' && (m = path.match(/^\/customers\/([^/]+)\/subscriptions$/))) {
       const customerId = m[1]!;

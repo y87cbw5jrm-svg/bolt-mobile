@@ -42,9 +42,12 @@ CREATE TABLE IF NOT EXISTS esim_orders (
   id           TEXT PRIMARY KEY,
   member_id    TEXT NOT NULL REFERENCES members(id),
   amount_cents INTEGER NOT NULL,
-  status       TEXT NOT NULL CHECK (status IN ('open', 'paid', 'failed', 'refund_due')),
+  status       TEXT NOT NULL CHECK (status IN ('open', 'paid', 'failed', 'refund_due', 'refunded')),
   created_at   TEXT NOT NULL,
-  paid_at      TEXT
+  paid_at      TEXT,
+  -- The payment provider's id for the payment, needed for refunds.
+  payment_ref  TEXT,
+  refunded_at  TEXT
 );
 CREATE INDEX IF NOT EXISTS esim_orders_member ON esim_orders(member_id);
 
@@ -82,18 +85,29 @@ CREATE TABLE IF NOT EXISTS campaigns (
   duration_sec INTEGER NOT NULL CHECK (duration_sec > 0),
   category     TEXT NOT NULL,
   min_age      INTEGER NOT NULL DEFAULT 0,
-  active       INTEGER NOT NULL DEFAULT 1
+  active       INTEGER NOT NULL DEFAULT 1,
+  -- What the sponsor pays per 1,000 finished views, in cents.
+  cpm_cents    INTEGER NOT NULL DEFAULT 0,
+  starts_at    TEXT,
+  ends_at      TEXT,
+  -- Stop after this many finished views (the sponsor's budget). NULL: no cap.
+  max_views    INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS views (
-  id           TEXT PRIMARY KEY,
-  member_id    TEXT NOT NULL REFERENCES members(id),
-  campaign_id  TEXT NOT NULL REFERENCES campaigns(id),
-  token_hash   TEXT NOT NULL,
-  started_at   TEXT NOT NULL,
-  duration_sec INTEGER NOT NULL,
-  completed_at TEXT
+  id            TEXT PRIMARY KEY,
+  member_id     TEXT REFERENCES members(id),
+  campaign_id   TEXT NOT NULL REFERENCES campaigns(id),
+  token_hash    TEXT NOT NULL,
+  started_at    TEXT NOT NULL,
+  duration_sec  INTEGER NOT NULL,
+  completed_at  TEXT,
+  -- For sponsor reports, which never need the member's birth date: '16-17', '18-24', ...
+  age_band      TEXT NOT NULL,
+  started_day   TEXT NOT NULL,
+  completed_day TEXT
 );
+CREATE INDEX IF NOT EXISTS views_campaign ON views(campaign_id, completed_day);
 CREATE INDEX IF NOT EXISTS views_member_started ON views(member_id, started_at);
 
 CREATE TABLE IF NOT EXISTS events (
@@ -106,7 +120,7 @@ CREATE TABLE IF NOT EXISTS events (
 `;
 
 /** Bump when SCHEMA changes in a way CREATE TABLE IF NOT EXISTS can't apply to an existing file. */
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);
