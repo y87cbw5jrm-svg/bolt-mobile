@@ -199,8 +199,36 @@ describe('staff console: access', () => {
     assert.match(page.body, /<title>BOLT staff<\/title>/);
   });
 
-  it('refuses everything when no staff token is configured', async () => {
-    const h = harness({ adminToken: '' });
+  it('gives each staff member their own login, and a disabled login stops working', async () => {
+    const h = harness();
+    const alice = h.staffAccounts.create('Alice');
+    const auth = { authorization: `Bearer ${alice.token}` };
+    assert.match(alice.token, /^stk_/);
+    assert.deepEqual((await h.app.inject({ method: 'GET', url: '/admin/api/me', headers: auth })).json(), { name: 'Alice' });
+    assert.ok(!JSON.stringify(h.staffAccounts.list()).includes(alice.token), 'tokens are never listed');
+    h.staffAccounts.disable(alice.id);
+    assert.equal((await h.app.inject({ method: 'GET', url: '/admin/api/me', headers: auth })).statusCode, 401);
     assert.equal((await h.app.inject({ method: 'GET', url: '/admin/api/campaigns', headers: { authorization: 'Bearer ' } })).statusCode, 401);
+  });
+
+  it('records who looked at which member, and who refunded or changed what, without phone numbers', async () => {
+    const h = harness();
+    const m = await h.join(20);
+    const alice = h.staffAccounts.create('Alice');
+    const auth = { authorization: `Bearer ${alice.token}` };
+    await h.app.inject({ method: 'GET', url: `/admin/api/members?q=${encodeURIComponent(m.esim.msisdn)}`, headers: auth });
+    await h.app.inject({ method: 'GET', url: `/admin/api/members/${m.memberId}`, headers: auth });
+    await h.app.inject({ method: 'PATCH', url: '/admin/api/campaigns/cmp_bikes', headers: STAFF, payload: { active: false } });
+
+    const log = (await h.app.inject({ method: 'GET', url: '/admin/api/audit', headers: auth })).json();
+    assert.deepEqual(
+      log.map((e: { staff: string; action: string; target: string }) => [e.staff, e.action, e.target]),
+      [
+        ['Test Staff', 'campaign.updated', 'cmp_bikes'],
+        ['Alice', 'member.viewed', m.memberId],
+        ['Alice', 'members.searched', m.memberId],
+      ],
+    );
+    assert.ok(!JSON.stringify(log).includes(m.esim.msisdn.slice(3)), 'the number searched for is not in the log');
   });
 });

@@ -13,7 +13,8 @@
     "start": "node --disable-warning=ExperimentalWarning dist/server.js",
     "seed": "node --disable-warning=ExperimentalWarning --import tsx src/seed.ts",
     "typecheck": "tsc --noEmit",
-    "test": "node --disable-warning=ExperimentalWarning --import tsx --test \"test/**/*.test.ts\""
+    "test": "node --disable-warning=ExperimentalWarning --import tsx --test \"test/**/*.test.ts\"",
+    "staff": "node --disable-warning=ExperimentalWarning --import tsx src/staff-cli.ts"
   },
   "dependencies": {
     "fastify": "^5.12.8"

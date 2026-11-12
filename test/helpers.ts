@@ -2,6 +2,8 @@ import { generateKeyPairSync, randomBytes, sign, type KeyObject } from 'node:cry
 import { Admin } from '../src/admin.js';
 import { Privacy } from '../src/privacy.js';
 import { Campaigns } from '../src/campaigns.js';
+import { hashToken } from '../src/core/tokens.js';
+import { StaffAccounts } from '../src/staff.js';
 import { Bolt } from '../src/bolt.js';
 import { loadConfig, type Config } from '../src/config.js';
 import { openDatabase } from '../src/db.js';
@@ -43,7 +45,6 @@ export function harness(overrides: Partial<Config> = {}, opts: { mollie?: boolea
     ...loadConfig({}),
     databasePath: ':memory:',
     internalToken: 'internal-test-token',
-    adminToken: 'admin-test-token',
     admobAdUnits: [ADMOB_UNIT],
     ...overrides,
   };
@@ -78,7 +79,15 @@ export function harness(overrides: Partial<Config> = {}, opts: { mollie?: boolea
   const admin = new Admin({ db, config, bolt, payments: mollie ?? payments, vault, now: clock.now });
   const privacy = new Privacy({ db, bolt, network, payments: mollie ?? payments, vault, now: clock.now });
   const campaigns = new Campaigns({ db, bolt, now: clock.now });
-  const app = buildApp(bolt, config, { mollie, admin, campaigns, privacy });
+  const staffAccounts = new StaffAccounts({ db, now: clock.now });
+  // A staff member whose token every test knows (STAFF).
+  db.prepare('INSERT INTO staff_accounts (id, name, token_hash, created_at) VALUES (?, ?, ?, ?)').run(
+    'stf_test',
+    'Test Staff',
+    hashToken('admin-test-token'),
+    clock.now().toISOString(),
+  );
+  const app = buildApp(bolt, config, { mollie, admin, campaigns, staffAccounts, privacy });
 
   bolt.addCampaign({ id: 'cmp_bikes', sponsor: 'Bike repair (example)', creativeUrl: 'https://cdn.example.invalid/a.mp4', durationSec: 15, category: 'retail' });
   bolt.addCampaign({ id: 'cmp_beer', sponsor: 'Brewery (example)', creativeUrl: 'https://cdn.example.invalid/b.mp4', durationSec: 15, category: 'alcohol', minAge: 18 });
@@ -144,5 +153,5 @@ export function harness(overrides: Partial<Config> = {}, opts: { mollie?: boolea
     });
   }
 
-  return { clock, config, db, vault, network, payments, sms, mollieMock, bolt, privacy, campaigns, app, privateKey, signup, payOrder, join, payment, balance, mollieWebhook };
+  return { clock, config, db, vault, network, payments, sms, mollieMock, bolt, privacy, campaigns, staffAccounts, app, privateKey, signup, payOrder, join, payment, balance, mollieWebhook };
 }

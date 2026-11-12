@@ -161,6 +161,25 @@ CREATE TABLE IF NOT EXISTS views (
 CREATE INDEX IF NOT EXISTS views_started ON views(started_at);
 CREATE INDEX IF NOT EXISTS views_member_started ON views(member_id, started_at);
 
+-- One login per staff member, created on the server (npm run staff -- add "Name").
+CREATE TABLE IF NOT EXISTS staff_accounts (
+  id          TEXT PRIMARY KEY,
+  name        TEXT NOT NULL,
+  token_hash  TEXT NOT NULL UNIQUE,
+  created_at  TEXT NOT NULL,
+  disabled_at TEXT
+);
+
+-- Who on the staff did what with member data or money. Targets are ids, never personal details.
+CREATE TABLE IF NOT EXISTS staff_audit (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  staff_id   TEXT NOT NULL,
+  staff_name TEXT NOT NULL,
+  action     TEXT NOT NULL,
+  target     TEXT,
+  at         TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS events (
   id        INTEGER PRIMARY KEY AUTOINCREMENT,
   member_id TEXT,
@@ -171,7 +190,7 @@ CREATE TABLE IF NOT EXISTS events (
 `;
 
 /** Bump when SCHEMA changes in a way CREATE TABLE IF NOT EXISTS can't apply to an existing file. */
-const SCHEMA_VERSION = 8;
+const SCHEMA_VERSION = 9;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);

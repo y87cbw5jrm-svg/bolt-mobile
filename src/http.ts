@@ -9,12 +9,21 @@ import type { PaymentEvent } from './core/subscription.js';
 import { safeEqual } from './core/tokens.js';
 import type { MolliePayments } from './gateways/mollie.js';
 import type { Privacy } from './privacy.js';
+import type { StaffAccounts } from './staff.js';
 import { LIMITS, registerRateLimits, type RateLimiter } from './rate-limit.js';
 
 export function buildApp(
   bolt: Bolt,
   config: Config,
-  opts: { logger?: boolean; mollie?: MolliePayments; admin?: Admin; campaigns?: Campaigns; privacy?: Privacy; limiter?: RateLimiter } = {},
+  opts: {
+    logger?: boolean;
+    mollie?: MolliePayments;
+    admin?: Admin;
+    campaigns?: Campaigns;
+    staffAccounts?: StaffAccounts;
+    privacy?: Privacy;
+    limiter?: RateLimiter;
+  } = {},
 ): FastifyInstance {
   const proxy = config.trustProxy;
   // A number means "trust this many proxy hops", given to Fastify as a trust function.
@@ -328,12 +337,14 @@ export function buildApp(
 
   const admin = opts.admin;
   const campaigns = opts.campaigns;
-  if (admin && campaigns) {
-    const staff = (req: FastifyRequest): void => {
+  const staffAccounts = opts.staffAccounts;
+  if (admin && campaigns && staffAccounts) {
+    // Every staff member has their own token; what they do with member data or money is recorded.
+    const staff = (req: FastifyRequest) => {
       const token = bearer(req);
-      if (!config.adminToken || !token || !safeEqual(token, config.adminToken)) {
-        throw new BoltError('unauthorized', 401, 'Staff only.');
-      }
+      const who = token ? staffAccounts.authenticate(token) : null;
+      if (!who) throw new BoltError('unauthorized', 401, 'Staff only.');
+      return who;
     };
     const staffPage = page('./admin/index.html');
     const nullableDate = { type: ['string', 'null'] } as const;
@@ -356,9 +367,19 @@ export function buildApp(
     // The page is public; everything it shows comes from /admin/api with the staff token.
     app.get('/admin', async (_req, reply) => reply.header('cache-control', 'no-store').type('text/html; charset=utf-8').send(staffPage));
 
+    app.get('/admin/api/me', async (req) => {
+      const { name } = staff(req);
+      return { name };
+    });
+
     app.get('/admin/api/dashboard', { schema: { querystring: { type: 'object', properties: { days: { type: 'integer', minimum: 1, maximum: 365 } } } } }, async (req) => {
       staff(req);
       return admin.dashboard((req.query as { days?: number }).days ?? 30);
+    });
+
+    app.get('/admin/api/audit', async (req) => {
+      staff(req);
+      return staffAccounts.recent(200);
     });
 
     app.get('/admin/api/campaigns', async (req) => {
@@ -370,8 +391,10 @@ export function buildApp(
       '/admin/api/campaigns',
       { schema: { body: { type: 'object', required: ['sponsor', 'creativeUrl', 'durationSec', 'category'], additionalProperties: false, properties: campaignProps } } },
       async (req, reply) => {
-        staff(req);
-        return reply.status(201).send(campaigns.create(req.body as CampaignInput));
+        const who = staff(req);
+        const created = campaigns.create(req.body as CampaignInput);
+        staffAccounts.record(who, 'campaign.created', created.id);
+        return reply.status(201).send(created);
       },
     );
 
@@ -379,8 +402,11 @@ export function buildApp(
       '/admin/api/campaigns/:id',
       { schema: { body: { type: 'object', additionalProperties: false, properties: { ...campaignProps, active: { type: 'boolean' } } } } },
       async (req) => {
-        staff(req);
-        return campaigns.update((req.params as { id: string }).id, req.body as CampaignPatch);
+        const who = staff(req);
+        const { id } = req.params as { id: string };
+        const updated = campaigns.update(id, req.body as CampaignPatch);
+        staffAccounts.record(who, 'campaign.updated', id);
+        return updated;
       },
     );
 
@@ -405,24 +431,35 @@ export function buildApp(
       '/admin/api/sponsors',
       { schema: { body: { type: 'object', required: ['name'], additionalProperties: false, properties: { name: { type: 'string', minLength: 1, maxLength: 120 } } } } },
       async (req, reply) => {
-        staff(req);
-        return reply.status(201).send(campaigns.createSponsorAccount((req.body as { name: string }).name));
+        const who = staff(req);
+        const created = campaigns.createSponsorAccount((req.body as { name: string }).name);
+        staffAccounts.record(who, 'sponsor.created', created.id);
+        return reply.status(201).send(created);
       },
     );
 
     app.post('/admin/api/sponsors/:id/disable', async (req) => {
-      staff(req);
-      return campaigns.disableSponsorAccount((req.params as { id: string }).id);
+      const who = staff(req);
+      const { id } = req.params as { id: string };
+      const result = campaigns.disableSponsorAccount(id);
+      staffAccounts.record(who, 'sponsor.disabled', id);
+      return result;
     });
 
     app.get('/admin/api/members', { schema: { querystring: { type: 'object', required: ['q'], properties: { q: { type: 'string', maxLength: 60 } } } } }, async (req) => {
-      staff(req);
-      return admin.searchMembers((req.query as { q: string }).q);
+      const who = staff(req);
+      const found = admin.searchMembers((req.query as { q: string }).q);
+      // The search itself may be a phone number: record which members it found, not what was typed.
+      staffAccounts.record(who, 'members.searched', found.map((m) => m.memberId).join(',') || null);
+      return found;
     });
 
     app.get('/admin/api/members/:id', async (req) => {
-      staff(req);
-      return admin.memberDetail((req.params as { id: string }).id);
+      const who = staff(req);
+      const { id } = req.params as { id: string };
+      const detail = admin.memberDetail(id);
+      staffAccounts.record(who, 'member.viewed', id);
+      return detail;
     });
 
     app.get('/admin/api/refunds', async (req) => {
@@ -431,8 +468,11 @@ export function buildApp(
     });
 
     app.post('/admin/api/orders/:id/refund', async (req) => {
-      staff(req);
-      return admin.refundOrder((req.params as { id: string }).id);
+      const who = staff(req);
+      const { id } = req.params as { id: string };
+      const result = await admin.refundOrder(id);
+      staffAccounts.record(who, 'order.refunded', id);
+      return result;
     });
   }
 

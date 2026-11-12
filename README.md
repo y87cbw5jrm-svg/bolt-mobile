@@ -153,7 +153,13 @@ Internal (header `Authorization: Bearer $INTERNAL_TOKEN`), for the payment and n
 
 ## Staff console
 
-Open `/admin` on the server and sign in with `ADMIN_TOKEN` (kept apart from `INTERNAL_TOKEN`, which the adapters hold).
+Open `/admin` on the server and sign in with your own staff token. Staff logins are made on the server, never from the console, so a stolen token can't create more:
+
+```sh
+npm run staff -- add "Alice de Vries"   # prints her token once
+npm run staff -- list
+npm run staff -- disable stf_...        # her token stops working at once
+```
 
 - **Pilot**: the three numbers that decide the pilot (sponsor revenue and data given per free member per month, premium share), plus members, eSIM fees and premium payments for the last 7, 30 or 90 days.
 - **Campaigns**: add a campaign with its price per 1,000 finished views, dates, a budget in finished views, targeting (age range, countries, genders) and the sponsor login that may see it; pause and resume. A campaign stops by itself when it ends or its budget is used.
@@ -161,8 +167,9 @@ Open `/admin` on the server and sign in with `ADMIN_TOKEN` (kept apart from `INT
 - **Sponsors**: create a login for an advertiser (the token is shown once) or disable one.
 - **Members**: find a member by BOLT number, recovery number or id; see their plan, orders, data earned and history.
 - **Refunds**: refund duplicate eSIM payments through the payment provider.
+- **Audit**: who on the staff searched or opened which member, refunded what, or changed which campaign or sponsor login. Searched phone numbers are not stored, only the members found.
 
-The console calls `/admin/api/*` with the same token: `dashboard`, `campaigns` (GET, POST, PATCH), `campaigns/:id/report` and `report.csv`, `sponsors` (GET, POST, `:id/disable`), `members?q=`, `members/:id`, `refunds`, `orders/:id/refund`.
+The console calls `/admin/api/*` with the same token: `me`, `audit`, `dashboard`, `campaigns` (GET, POST, PATCH), `campaigns/:id/report` and `report.csv`, `sponsors` (GET, POST, `:id/disable`), `members?q=`, `members/:id`, `refunds`, `orders/:id/refund`.
 
 ## Run it
 
@@ -170,7 +177,8 @@ Requires Node 22.13 or later (uses the built-in `node:sqlite`).
 
 ```sh
 npm install
-cp .env.example .env   # then set INTERNAL_TOKEN and ADMIN_TOKEN
+cp .env.example .env   # then set INTERNAL_TOKEN and the two DATA_* keys
+npm run staff -- add "Your name"   # your login for /admin
 npm run seed           # three example campaigns
 npm run dev            # http://127.0.0.1:3000
 npm test

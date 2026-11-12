@@ -24,6 +24,8 @@ export const RETENTION = {
   viewDays: 90,
   /** The per-member history used for support. */
   eventDays: 400,
+  /** The record of what staff did. */
+  staffAuditDays: 730,
 };
 
 const DAY_MS = 86_400_000;
@@ -136,6 +138,7 @@ export class Privacy {
       const challenges = this.db.prepare('DELETE FROM challenges WHERE created_at < ?').run(before(RETENTION.challengeDays)).changes;
       const views = this.db.prepare('DELETE FROM views WHERE started_at < ?').run(before(RETENTION.viewDays)).changes;
       const events = this.db.prepare('DELETE FROM events WHERE at < ?').run(before(RETENTION.eventDays)).changes;
+      this.db.prepare('DELETE FROM staff_audit WHERE at < ?').run(before(RETENTION.staffAuditDays));
 
       // Sign-ups that never paid hold only a birth date: remove them completely.
       const abandoned = (

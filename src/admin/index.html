@@ -67,6 +67,7 @@
     <button data-tab="sponsors">Sponsors</button>
     <button data-tab="members">Members</button>
     <button data-tab="refunds">Refunds</button>
+    <button data-tab="audit">Audit</button>
   </nav>
   <span class="muted" id="who"></span>
 </header>
@@ -123,7 +124,7 @@
       (message ? '<div class="notice bad">' + esc(message) + '</div>' : '') +
       '<label>Staff token<input type="password" id="token" autocomplete="current-password" required></label>' +
       '<button class="btn" type="submit">Sign in</button>' +
-      '<p class="muted">The token is the server\'s ADMIN_TOKEN. It stays in this tab only.</p></form>';
+      '<p class="muted">Use your own staff token. Someone with access to the server makes one with <span class="mono">npm run staff -- add "Your name"</span>. It stays in this tab only.</p></form>';
     document.getElementById('signin').addEventListener('submit', function (e) {
       e.preventDefault();
       token = document.getElementById('token').value.trim();
@@ -378,10 +379,23 @@
     }).catch(fail);
   }
 
+  // ------------------------------------------------------------------ audit
+  function audit() {
+    api('/admin/api/audit').then(function (list) {
+      main.innerHTML =
+        '<h2>Audit</h2><p class="muted">What each staff member did with member data or money, latest first. Looked-up phone numbers are never stored, only the members found.</p>' +
+        '<div class="scroll"><table><thead><tr><th>When</th><th>Who</th><th>What</th><th>On</th></tr></thead><tbody>' +
+        (list.length ? list.map(function (e) {
+          return '<tr><td class="mono">' + esc(String(e.at).replace('T', ' ').slice(0, 19)) + '</td><td>' + esc(e.staff) + '</td><td>' + esc(e.action) + '</td><td class="mono">' + esc(e.target || '') + '</td></tr>';
+        }).join('') : '<tr><td colspan="4" class="muted">Nothing yet.</td></tr>') + '</tbody></table></div>';
+    }).catch(fail);
+  }
+
   // ------------------------------------------------------------------- tabs
-  var views = { dashboard: dashboard, campaigns: campaigns, sponsors: function () { sponsors(); }, members: members, refunds: refunds };
+  var views = { dashboard: dashboard, campaigns: campaigns, sponsors: function () { sponsors(); }, members: members, refunds: refunds, audit: audit };
   function show(tab) {
     nav.hidden = false;
+    api('/admin/api/me').then(function (me) { document.getElementById('who').textContent = 'Signed in as ' + me.name; }).catch(function () {});
     nav.querySelectorAll('button').forEach(function (b) {
       if (b.dataset.tab === tab) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
     });
