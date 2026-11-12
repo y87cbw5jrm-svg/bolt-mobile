@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>BOLT for sponsors</title>
+<style>
+  /* Sponsor portal. System fonts only: no requests to third parties. */
+  :root {
+    --bg: #ffffff; --ink: #0b0b0c; --muted: #5b5c64; --line: #e2e2e6; --surface: #f3f3f5;
+    --volt: #ffe14d; --on-volt: #0b0b0c; --bad: #b8322a;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0b0b0c; --ink: #f2f2ef; --muted: #a3a4ab; --line: #2a2a2f; --surface: #161618; --bad: #f07163; color-scheme: dark; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 var(--sans); }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 14px 20px; border-bottom: 4px solid var(--ink); }
+  header b { font-size: 20px; letter-spacing: .02em; }
+  main { padding: 20px; max-width: 1000px; margin: 0 auto; display: grid; gap: 20px; }
+  h2 { margin: 0; font-size: 22px; }
+  h3 { margin: 0; font-size: 16px; }
+  .muted { color: var(--muted); }
+  .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
+  .tile { background: var(--surface); border-radius: 12px; padding: 14px 16px; display: grid; gap: 2px; }
+  .tile .v { font-size: 26px; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .tile .k { color: var(--muted); font-size: 13px; }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  th, td { text-align: left; padding: 8px 10px 8px 0; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { font: 12px var(--mono); text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 500; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .chip { font: 12px var(--mono); padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); }
+  .chip.running { background: var(--volt); color: var(--on-volt); border-color: var(--volt); }
+  label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+  input { font: 15px var(--sans); padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); min-width: 0; }
+  button.btn { font: 600 14px var(--sans); padding: 8px 14px; border-radius: 8px; border: 2px solid var(--ink); background: var(--ink); color: var(--bg); cursor: pointer; }
+  button.btn.ghost { background: transparent; color: var(--ink); }
+  button.btn.volt { background: var(--volt); border-color: var(--volt); color: var(--on-volt); }
+  button:focus-visible, input:focus-visible { outline: 3px solid var(--volt); outline-offset: 2px; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+  .notice { border-left: 5px solid var(--volt); background: var(--surface); padding: 10px 14px; border-radius: 8px; }
+  .notice.bad { border-left-color: var(--bad); }
+  .card { border: 1px solid var(--line); border-radius: 12px; padding: 16px; display: grid; gap: 10px; }
+</style>
+</head>
+<body>
+<header><b>BOLT for sponsors</b><span class="muted" id="who"></span></header>
+<main id="main"></main>
+<script>
+(function () {
+  'use strict';
+  var KEY = 'bolt.sponsor.token';
+  var token = '';
+  try { token = sessionStorage.getItem(KEY) || ''; } catch (e) {}
+  var main = document.getElementById('main');
+  var who = document.getElementById('who');
+
+  function esc(v) {
+    return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function euros(c) { return c == null ? '–' : '€' + (c / 100).toFixed(2); }
+  function num(n) { return n == null ? '–' : Number(n).toLocaleString('en-GB'); }
+  function day(iso) { return iso ? String(iso).slice(0, 10) : '–'; }
+  var GENDER = { female: 'Women', male: 'Men', other: 'Other', undisclosed: 'Not said' };
+
+  function api(path, raw) {
+    return fetch(path, { headers: { authorization: 'Bearer ' + token } }).then(function (res) {
+      if (res.status === 401) { signIn('That sponsor token was refused.'); throw new Error('unauthorized'); }
+      return (raw ? res.blob() : res.json()).then(function (data) {
+        if (!res.ok) throw new Error((data && data.message) || ('HTTP ' + res.status));
+        return data;
+      });
+    });
+  }
+  function fail(err) {
+    if (err.message === 'unauthorized') return;
+    var n = document.createElement('div');
+    n.className = 'notice bad';
+    n.textContent = err.message;
+    main.prepend(n);
+  }
+
+  function signIn(message) {
+    who.textContent = '';
+    main.innerHTML =
+      '<form class="card" id="signin" style="max-width:440px"><h2>Sign in</h2>' +
+      (message ? '<div class="notice bad">' + esc(message) + '</div>' : '') +
+      '<label>Sponsor token<input type="password" id="token" autocomplete="current-password" required></label>' +
+      '<button class="btn" type="submit">Sign in</button>' +
+      '<p class="muted">BOLT gives you this token. It stays in this tab only.</p></form>';
+    document.getElementById('signin').addEventListener('submit', function (e) {
+      e.preventDefault();
+      token = document.getElementById('token').value.trim();
+      try { sessionStorage.setItem(KEY, token); } catch (err) {}
+      campaigns();
+    });
+  }
+
+  function targeting(t) {
+    var parts = [t.minAge + (t.maxAge == null ? '+' : '–' + t.maxAge) + ' years'];
+    parts.push(t.countries ? t.countries.join(', ') : 'all countries');
+    parts.push(t.genders ? t.genders.map(function (g) { return GENDER[g] || g; }).join(', ') + ' (18+ only)' : 'all genders');
+    return parts.join(' · ');
+  }
+
+  function campaigns() {
+    api('/sponsor/api/me').then(function (me) { who.textContent = me.name; }).catch(function () {});
+    api('/sponsor/api/campaigns').then(function (list) {
+      main.innerHTML = '<h2>Your campaigns</h2>' + (list.length ? list.map(function (c) {
+        return '<div class="card"><div class="row" style="justify-content:space-between;align-items:center"><h3>' + esc(c.name) + '</h3>' +
+          '<span class="chip ' + esc(c.state) + '">' + esc(c.state.replace('_', ' ')) + '</span></div>' +
+          '<div class="muted">' + esc(targeting(c.targeting)) + ' · ' + day(c.startsAt) + ' → ' + day(c.endsAt) + '</div>' +
+          '<div class="tiles"><div class="tile"><span class="v">' + num(c.finished) + '</span><span class="k">Finished views' + (c.maxViews ? ' of ' + num(c.maxViews) : '') + '</span></div>' +
+          '<div class="tile"><span class="v">' + euros(c.owedCents) + '</span><span class="k">Owed at ' + euros(c.cpmCents) + ' per 1,000</span></div></div>' +
+          '<div><button class="btn ghost" data-report="' + esc(c.id) + '">See the report</button></div></div>';
+      }).join('') : '<p class="muted">No campaigns yet. BOLT links your campaigns to this login.</p>');
+      main.querySelectorAll('[data-report]').forEach(function (b) { b.addEventListener('click', function () { report(b.dataset.report); }); });
+    }).catch(fail);
+  }
+
+  function report(id, from, to) {
+    var q = (from ? 'from=' + from + '&' : '') + (to ? 'to=' + to : '');
+    api('/sponsor/api/campaigns/' + encodeURIComponent(id) + '/report?' + q).then(function (r) {
+      main.innerHTML =
+        '<div class="row" style="align-items:center"><button class="btn ghost" id="back">← Your campaigns</button><h2>' + esc(r.campaign.name) + '</h2></div>' +
+        '<form class="row" id="range"><label>From<input type="date" name="from" value="' + esc(from || '') + '"></label>' +
+        '<label>To<input type="date" name="to" value="' + esc(to || '') + '"></label>' +
+        '<button class="btn ghost" type="submit">Show</button><button class="btn volt" type="button" id="csv">Download CSV</button></form>' +
+        '<div class="tiles">' +
+        '<div class="tile"><span class="v">' + num(r.totals.finished) + '</span><span class="k">Finished views</span></div>' +
+        '<div class="tile"><span class="v">' + num(r.totals.started) + '</span><span class="k">Started views</span></div>' +
+        '<div class="tile"><span class="v">' + euros(r.totals.revenueCents) + '</span><span class="k">Owed</span></div>' +
+        '<div class="tile"><span class="v">' + num(r.totals.mbGiven) + ' MB</span><span class="k">Data your viewers earned</span></div></div>' +
+        '<h3>Who watched</h3><div class="scroll"><table><thead><tr><th>Age</th><th>Gender</th><th>Country</th><th class="num">Finished</th><th class="num">MB earned</th><th class="num">Owed</th></tr></thead><tbody>' +
+        r.groups.map(function (g) {
+          return '<tr><td>' + esc(g.ageBand) + '</td><td>' + esc(GENDER[g.gender] || g.gender) + '</td><td>' + esc(g.country) + '</td><td class="num">' + num(g.finished) + '</td><td class="num">' + num(g.mbGiven) + '</td><td class="num">' + euros(g.revenueCents) + '</td></tr>';
+        }).join('') +
+        (r.otherGroups.finished ? '<tr><td colspan="3">Other groups (' + num(r.otherGroups.groups) + ', fewer than ' + r.minGroupSize + ' views each)</td><td class="num">' + num(r.otherGroups.finished) + '</td><td class="num">' + num(r.otherGroups.mbGiven) + '</td><td class="num">' + euros(r.otherGroups.revenueCents) + '</td></tr>' : '') +
+        (r.groups.length || r.otherGroups.finished ? '' : '<tr><td colspan="6" class="muted">No views in this period.</td></tr>') +
+        '</tbody></table></div>' +
+        '<h3>Per day</h3><div class="scroll"><table><thead><tr><th>Day</th><th class="num">Started</th><th class="num">Finished</th><th class="num">Owed</th></tr></thead><tbody>' +
+        r.days.map(function (d) { return '<tr><td class="mono">' + esc(d.day) + '</td><td class="num">' + num(d.started) + '</td><td class="num">' + num(d.finished) + '</td><td class="num">' + euros(d.revenueCents) + '</td></tr>'; }).join('') +
+        '</tbody></table></div>' +
+        '<p class="muted">BOLT shares only age group, gender and country, as totals. Groups with fewer than ' + r.minGroupSize + ' views are added together so no one can be singled out. You never see who watched.</p>';
+      document.getElementById('back').addEventListener('click', campaigns);
+      document.getElementById('range').addEventListener('submit', function (e) {
+        e.preventDefault();
+        var f = new FormData(e.target);
+        report(id, f.get('from') || '', f.get('to') || '');
+      });
+      document.getElementById('csv').addEventListener('click', function () {
+        api('/sponsor/api/campaigns/' + encodeURIComponent(id) + '/report.csv?' + q, true).then(function (blob) {
+          var a = document.createElement('a');
+          a.href = URL.createObjectURL(blob);
+          a.download = 'bolt-' + id + '-' + (from || 'start') + '-' + (to || 'now') + '.csv';
+          a.click();
+          URL.revokeObjectURL(a.href);
+        }).catch(fail);
+      });
+    }).catch(fail);
+  }
+
+  if (token) campaigns(); else signIn();
+})();
+</script>
+</body>
+</html>

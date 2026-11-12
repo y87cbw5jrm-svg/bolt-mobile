@@ -1,14 +1,27 @@
 import { router } from 'expo-router';
-import { useRef, useState, type ComponentRef } from 'react';
+import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { StyleSheet, TextInput, View } from 'react-native';
-import { Button, Logo, Notice, Row, Screen, Txt } from '../components/ui';
-import { ApiError } from '../lib/api';
+import { Button, Chips, Logo, Notice, Row, Screen, Txt } from '../components/ui';
+import { ApiError, type Gender } from '../lib/api';
 import { formatEuros, toIsoDate } from '../lib/format';
 import { useSession } from '../lib/session';
 import { fonts, usePalette } from '../lib/theme';
 
 export default function Welcome() {
-  const { t, lang, pricing, signup } = useSession();
+  const { t, lang, api, pricing, signup } = useSession();
+  const [gender, setGender] = useState<Gender>('undisclosed');
+  const [countries, setCountries] = useState<string[]>(['NL']);
+  const [country, setCountry] = useState('NL');
+
+  useEffect(() => {
+    api
+      .signupOptions()
+      .then((o) => {
+        setCountries(o.countries);
+        setCountry((c) => (o.countries.includes(c) ? c : (o.countries[0] ?? c)));
+      })
+      .catch(() => undefined);
+  }, [api]);
   const { colors } = usePalette();
   const [day, setDay] = useState('');
   const [month, setMonth] = useState('');
@@ -24,7 +37,7 @@ export default function Welcome() {
     setError(null);
     setBusy(true);
     try {
-      await signup(birthDate);
+      await signup(birthDate, gender, country);
       // Paid eSIM: order it first. Free eSIM (price 0): it already exists.
       router.replace(pricing.esimPriceCents > 0 ? '/order' : '/esim');
     } catch (err) {
@@ -45,6 +58,8 @@ export default function Welcome() {
         return t.welcome.invalidDate;
       case 'esim_unavailable':
         return t.welcome.esimUnavailable;
+      case 'country_not_served':
+        return t.welcome.countryNotServed;
       case 'offline':
         return t.common.offline;
       default:
@@ -115,6 +130,35 @@ export default function Welcome() {
           />
         </Row>
       </View>
+
+      <View style={{ gap: 8 }}>
+        <Txt variant="label" tone="muted">
+          {t.welcome.genderLabel}
+        </Txt>
+        <Chips
+          label={t.welcome.genderLabel}
+          options={(['female', 'male', 'other', 'undisclosed'] as const).map((g) => ({ value: g, label: t.about.genders[g] }))}
+          value={gender}
+          onChange={setGender}
+        />
+        <Txt variant="small" tone="muted">
+          {t.welcome.genderHint}
+        </Txt>
+      </View>
+
+      {countries.length > 1 ? (
+        <View style={{ gap: 8 }}>
+          <Txt variant="label" tone="muted">
+            {t.welcome.countryLabel}
+          </Txt>
+          <Chips
+            label={t.welcome.countryLabel}
+            options={countries.map((c) => ({ value: c, label: t.about.countries[c] ?? c }))}
+            value={country}
+            onChange={setCountry}
+          />
+        </View>
+      ) : null}
 
       {error ? <Notice tone="bad">{error}</Notice> : null}
       <Button label={t.welcome.cta} kind="volt" onPress={submit} loading={busy} />

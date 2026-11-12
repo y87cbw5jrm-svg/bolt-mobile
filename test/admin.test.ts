@@ -26,7 +26,10 @@ async function withCampaign(body: Record<string, unknown>) {
 }
 
 describe('campaign rules', () => {
-  const base = { id: 'c', sponsor: 's', creativeUrl: 'u', durationSec: 15, category: 'retail', minAge: 0, active: true, cpmCents: 1500, startsAt: null, endsAt: null, maxViews: null };
+  const base = {
+    id: 'c', sponsor: 's', sponsorAccountId: null, creativeUrl: 'u', durationSec: 15, category: 'retail', minAge: 0, maxAge: null,
+    countries: null, genders: null, active: true, cpmCents: 1500, startsAt: null, endsAt: null, maxViews: null,
+  };
   const now = new Date('2026-11-11T09:00:00Z');
 
   it('runs only between its dates, while active and within budget', () => {
@@ -82,32 +85,38 @@ describe('staff console: campaigns', () => {
   });
 });
 
-describe('staff console: sponsor report', () => {
-  it('counts views per day and age group, and the CSV totals match the invoice', async () => {
+describe('staff console: campaign report', () => {
+  it('gives totals per day, and per age group, gender and country with small groups folded together', async () => {
     const { h, id } = await withCampaign({ sponsor: 'Bike shop', creativeUrl: 'https://cdn.example.invalid/a.mp4', durationSec: 15, category: 'retail', cpmCents: 1500 });
-    const teen = await h.join(17);
-    const adult = await h.join(30);
-    await watch(h, teen.auth);
-    await watch(h, teen.auth);
-    await watch(h, adult.auth);
-    await h.app.inject({ method: 'POST', url: '/v1/me/views', headers: adult.auth }); // started, never finished
+    // Ten 17-year-old women in NL each watch once (a group big enough to show), and two men aged 30.
+    for (let i = 0; i < 10; i++) await watch(h, (await h.join(17, { gender: 'female' })).auth);
+    for (let i = 0; i < 2; i++) await watch(h, (await h.join(30, { gender: 'male' })).auth);
 
-    const report = (await h.app.inject({ method: 'GET', url: `/admin/api/campaigns/${id}/report`, headers: STAFF })).json();
-    assert.deepEqual(report.rows, [
-      { day: '2026-11-11', ageBand: '16-17', started: 2, finished: 2, mbGiven: 100, revenueCents: 3 },
-      { day: '2026-11-11', ageBand: '25+', started: 2, finished: 1, mbGiven: 50, revenueCents: 2 },
-    ]);
-    assert.deepEqual(report.totals, { started: 4, finished: 3, mbGiven: 150, revenueCents: 5 });
+    const r = (await h.app.inject({ method: 'GET', url: `/admin/api/campaigns/${id}/report`, headers: STAFF })).json();
+    assert.deepEqual(r.days, [{ day: '2026-11-11', started: 12, finished: 12, revenueCents: 18 }]);
+    assert.deepEqual(r.groups, [{ ageBand: '16-17', gender: 'female', country: 'NL', finished: 10, mbGiven: 500, revenueCents: 15 }]);
+    assert.deepEqual(r.otherGroups, { groups: 1, finished: 2, mbGiven: 100, revenueCents: 3 });
+    assert.deepEqual(r.totals, { started: 12, finished: 12, mbGiven: 600, revenueCents: 18 });
 
     const csv = await h.app.inject({ method: 'GET', url: `/admin/api/campaigns/${id}/report.csv`, headers: STAFF });
     assert.match(String(csv.headers['content-type']), /text\/csv/);
     assert.equal(
       csv.body,
-      'day,age_band,started_views,finished_views,mb_given,amount_eur\n2026-11-11,16-17,2,2,100,0.03\n2026-11-11,25+,2,1,50,0.02\ntotal,,4,3,150,0.05\n',
+      'age_band,gender,country,finished_views,mb_given,amount_eur\n16-17,female,NL,10,500,0.15\nother groups (fewer than 10 views each),,,2,100,0.03\ntotal,,,12,600,0.18\n',
     );
 
     const empty = (await h.app.inject({ method: 'GET', url: `/admin/api/campaigns/${id}/report?from=2026-12-01&to=2026-12-31`, headers: STAFF })).json();
-    assert.equal(empty.rows.length, 0);
+    assert.equal(empty.days.length, 0);
+  });
+
+  it('targets by gender and country, and never by gender for minors', async () => {
+    const { h, id } = await withCampaign({
+      sponsor: 'Sports brand', creativeUrl: 'https://cdn.example.invalid/s.mp4', durationSec: 10, category: 'sport', genders: ['female'], countries: ['NL'],
+    });
+    assert.equal((await watch(h, (await h.join(20, { gender: 'female' })).auth)).campaign, id);
+    assert.equal((await watch(h, (await h.join(20, { gender: 'male' })).auth)).error, 'no_campaign');
+    assert.equal((await watch(h, (await h.join(20)).auth)).error, 'no_campaign', 'undisclosed gender is never matched');
+    assert.equal((await watch(h, (await h.join(17, { gender: 'female' })).auth)).error, 'no_campaign');
   });
 });
 

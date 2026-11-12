@@ -116,7 +116,36 @@ CREATE TABLE IF NOT EXISTS campaigns (
   starts_at    TEXT,
   ends_at      TEXT,
   -- Stop after this many finished views (the sponsor's budget). NULL: no cap.
-  max_views    INTEGER
+  max_views    INTEGER,
+  -- Targeting: only age, gender and country. JSON arrays; NULL means everyone.
+  max_age      INTEGER,
+  target_countries TEXT,
+  target_genders   TEXT,
+  -- The sponsor login allowed to see this campaign's report.
+  sponsor_account_id TEXT REFERENCES sponsor_accounts(id)
+);
+
+-- Logins for advertisers. They see their own campaigns' totals and nothing else.
+CREATE TABLE IF NOT EXISTS sponsor_accounts (
+  id          TEXT PRIMARY KEY,
+  name        TEXT NOT NULL,
+  token_hash  TEXT NOT NULL UNIQUE,
+  created_at  TEXT NOT NULL,
+  disabled_at TEXT
+);
+
+-- What sponsors are told: counts per campaign, day, age group, gender and country.
+-- No row here can be tied to a member; nothing per viewer is kept with these dimensions.
+CREATE TABLE IF NOT EXISTS campaign_stats (
+  campaign_id TEXT NOT NULL REFERENCES campaigns(id),
+  day         TEXT NOT NULL,
+  age_band    TEXT NOT NULL,
+  gender      TEXT NOT NULL,
+  country     TEXT NOT NULL,
+  started     INTEGER NOT NULL DEFAULT 0,
+  finished    INTEGER NOT NULL DEFAULT 0,
+  mb_given    INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (campaign_id, day, age_band, gender, country)
 );
 
 CREATE TABLE IF NOT EXISTS views (
@@ -126,13 +155,10 @@ CREATE TABLE IF NOT EXISTS views (
   token_hash    TEXT NOT NULL,
   started_at    TEXT NOT NULL,
   duration_sec  INTEGER NOT NULL,
-  completed_at  TEXT,
-  -- For sponsor reports, which never need the member's birth date: '16-17', '18-24', ...
-  age_band      TEXT NOT NULL,
-  started_day   TEXT NOT NULL,
-  completed_day TEXT
+  -- Operational only (who may complete which view, rotation). Reports come from campaign_stats.
+  completed_at  TEXT
 );
-CREATE INDEX IF NOT EXISTS views_campaign ON views(campaign_id, completed_day);
+CREATE INDEX IF NOT EXISTS views_started ON views(started_at);
 CREATE INDEX IF NOT EXISTS views_member_started ON views(member_id, started_at);
 
 CREATE TABLE IF NOT EXISTS events (
@@ -145,7 +171,7 @@ CREATE TABLE IF NOT EXISTS events (
 `;
 
 /** Bump when SCHEMA changes in a way CREATE TABLE IF NOT EXISTS can't apply to an existing file. */
-const SCHEMA_VERSION = 7;
+const SCHEMA_VERSION = 8;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);

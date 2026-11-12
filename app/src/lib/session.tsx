@@ -1,7 +1,7 @@
 import { useLocales } from 'expo-localization';
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import { AppState } from 'react-native';
-import { createApi, type Api, type LoginResult, type MemberStatus, type Pricing } from './api';
+import { createApi, type Api, type Gender, type LoginResult, type MemberStatus, type Pricing } from './api';
 import { COPY, langFor, type Copy } from './copy';
 import type { Lang } from './format';
 import { load, remove, save } from './storage';
@@ -33,7 +33,7 @@ interface SessionValue {
   api: Api;
   lang: Lang;
   t: Copy;
-  signup(birthDate: string): Promise<void>;
+  signup(birthDate: string, gender: Gender, country: string): Promise<void>;
   login(result: LoginResult): Promise<void>;
   /** Forget the account on this phone (after deleting it). */
   forget(): Promise<void>;
@@ -109,8 +109,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [refresh]);
 
   const signup = useCallback(
-    async (birthDate: string) => {
-      const result = await api.signup(birthDate);
+    async (birthDate: string, gender: Gender, country: string) => {
+      const result = await api.signup(birthDate, gender, country);
       await persist({ token: result.token, memberId: result.memberId, activationCode: result.esim?.activationCode ?? null, esimInstalled: false });
       setStatus(result.status);
     },

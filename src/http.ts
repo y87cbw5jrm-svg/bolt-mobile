@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
-import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
-import type { Admin, CampaignPatch } from './admin.js';
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
+import type { Admin } from './admin.js';
+import type { CampaignPatch, Campaigns } from './campaigns.js';
+import { GENDERS, TARGETABLE_GENDERS, type Gender } from './core/campaigns.js';
 import { Bolt, BoltError, type CampaignInput } from './bolt.js';
 import type { Config } from './config.js';
 import type { PaymentEvent } from './core/subscription.js';
@@ -12,7 +14,7 @@ import { LIMITS, registerRateLimits, type RateLimiter } from './rate-limit.js';
 export function buildApp(
   bolt: Bolt,
   config: Config,
-  opts: { logger?: boolean; mollie?: MolliePayments; admin?: Admin; privacy?: Privacy; limiter?: RateLimiter } = {},
+  opts: { logger?: boolean; mollie?: MolliePayments; admin?: Admin; campaigns?: Campaigns; privacy?: Privacy; limiter?: RateLimiter } = {},
 ): FastifyInstance {
   const proxy = config.trustProxy;
   // A number means "trust this many proxy hops", given to Fastify as a trust function.
@@ -70,6 +72,8 @@ export function buildApp(
 
   app.get('/v1/pricing', async () => bolt.pricing());
 
+  app.get('/v1/signup-options', async () => bolt.signupOptions());
+
   // ------------------------------------------------------------- member app
 
   app.post(
@@ -84,17 +88,25 @@ export function buildApp(
           properties: {
             birthDate: { type: 'string' },
             parentalConsentRef: { type: 'string', minLength: 1, maxLength: 200 },
+            gender: { type: 'string', enum: [...GENDERS] },
+            country: { type: 'string', pattern: '^[A-Za-z]{2}$' },
           },
         },
       },
     },
     async (req, reply) => {
-      const result = await bolt.signup(req.body as { birthDate: string; parentalConsentRef?: string });
+      const result = await bolt.signup(req.body as { birthDate: string; parentalConsentRef?: string; gender?: Gender; country?: string });
       return reply.status(201).send(result);
     },
   );
 
   app.get('/v1/me', async (req) => bolt.status(member(req)));
+
+  app.patch(
+    '/v1/me',
+    { schema: { body: { type: 'object', required: ['gender'], additionalProperties: false, properties: { gender: { type: 'string', enum: [...GENDERS] } } } } },
+    async (req) => bolt.updateProfile(member(req), req.body as { gender: Gender }),
+  );
 
   const privacy = opts.privacy;
   if (privacy) {
@@ -301,25 +313,40 @@ export function buildApp(
     },
   );
 
+  // ------------------------------------------------- shared by both consoles
+
+  const date = { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' } as const;
+  const range = { querystring: { type: 'object', additionalProperties: false, properties: { from: date, to: date } } } as const;
+  const csvReply = (reply: FastifyReply, id: string, from: string | undefined, to: string | undefined, csv: string) =>
+    reply
+      .type('text/csv; charset=utf-8')
+      .header('content-disposition', `attachment; filename="bolt-${id}-${from ?? 'start'}-${to ?? 'now'}.csv"`)
+      .send(csv);
+  const page = (file: string) => readFileSync(new URL(file, import.meta.url), 'utf8');
+
   // ------------------------------------------------------ staff console
 
   const admin = opts.admin;
-  if (admin) {
+  const campaigns = opts.campaigns;
+  if (admin && campaigns) {
     const staff = (req: FastifyRequest): void => {
       const token = bearer(req);
       if (!config.adminToken || !token || !safeEqual(token, config.adminToken)) {
         throw new BoltError('unauthorized', 401, 'Staff only.');
       }
     };
-    const page = readFileSync(new URL('./admin/index.html', import.meta.url), 'utf8');
-    const date = { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' } as const;
+    const staffPage = page('./admin/index.html');
     const nullableDate = { type: ['string', 'null'] } as const;
     const campaignProps = {
       sponsor: { type: 'string', minLength: 1, maxLength: 120 },
+      sponsorAccountId: { type: ['string', 'null'], minLength: 1, maxLength: 60 },
       creativeUrl: { type: 'string', minLength: 1, maxLength: 2000 },
       durationSec: { type: 'integer', minimum: 1, maximum: 120 },
       category: { type: 'string', minLength: 1, maxLength: 40 },
       minAge: { type: 'integer', minimum: 0, maximum: 99 },
+      maxAge: { type: ['integer', 'null'], minimum: 0, maximum: 120 },
+      countries: { type: ['array', 'null'], items: { type: 'string', pattern: '^[A-Za-z]{2}$' }, maxItems: 50 },
+      genders: { type: ['array', 'null'], items: { type: 'string', enum: [...TARGETABLE_GENDERS] }, maxItems: 3 },
       cpmCents: { type: 'integer', minimum: 0, maximum: 1_000_000 },
       startsAt: nullableDate,
       endsAt: nullableDate,
@@ -327,7 +354,7 @@ export function buildApp(
     } as const;
 
     // The page is public; everything it shows comes from /admin/api with the staff token.
-    app.get('/admin', async (_req, reply) => reply.header('cache-control', 'no-store').type('text/html; charset=utf-8').send(page));
+    app.get('/admin', async (_req, reply) => reply.header('cache-control', 'no-store').type('text/html; charset=utf-8').send(staffPage));
 
     app.get('/admin/api/dashboard', { schema: { querystring: { type: 'object', properties: { days: { type: 'integer', minimum: 1, maximum: 365 } } } } }, async (req) => {
       staff(req);
@@ -336,7 +363,7 @@ export function buildApp(
 
     app.get('/admin/api/campaigns', async (req) => {
       staff(req);
-      return admin.listCampaigns();
+      return campaigns.list();
     });
 
     app.post(
@@ -344,7 +371,7 @@ export function buildApp(
       { schema: { body: { type: 'object', required: ['sponsor', 'creativeUrl', 'durationSec', 'category'], additionalProperties: false, properties: campaignProps } } },
       async (req, reply) => {
         staff(req);
-        return reply.status(201).send(admin.createCampaign(req.body as CampaignInput));
+        return reply.status(201).send(campaigns.create(req.body as CampaignInput));
       },
     );
 
@@ -353,26 +380,39 @@ export function buildApp(
       { schema: { body: { type: 'object', additionalProperties: false, properties: { ...campaignProps, active: { type: 'boolean' } } } } },
       async (req) => {
         staff(req);
-        return admin.updateCampaign((req.params as { id: string }).id, req.body as CampaignPatch);
+        return campaigns.update((req.params as { id: string }).id, req.body as CampaignPatch);
       },
     );
 
-    const range = { querystring: { type: 'object', properties: { from: date, to: date } } };
     app.get('/admin/api/campaigns/:id/report', { schema: range }, async (req) => {
       staff(req);
-      const { from, to } = req.query as { from?: string; to?: string };
-      return admin.campaignReport((req.params as { id: string }).id, from, to);
+      return campaigns.report((req.params as { id: string }).id, req.query as { from?: string; to?: string });
     });
 
     app.get('/admin/api/campaigns/:id/report.csv', { schema: range }, async (req, reply) => {
       staff(req);
       const { id } = req.params as { id: string };
-      const { from, to } = req.query as { from?: string; to?: string };
-      const csv = admin.campaignReportCsv(id, from, to);
-      return reply
-        .type('text/csv; charset=utf-8')
-        .header('content-disposition', `attachment; filename="bolt-${id}-${from ?? 'start'}-${to ?? 'now'}.csv"`)
-        .send(csv);
+      const q = req.query as { from?: string; to?: string };
+      return csvReply(reply, id, q.from, q.to, campaigns.reportCsv(id, q));
+    });
+
+    app.get('/admin/api/sponsors', async (req) => {
+      staff(req);
+      return campaigns.listSponsorAccounts();
+    });
+
+    app.post(
+      '/admin/api/sponsors',
+      { schema: { body: { type: 'object', required: ['name'], additionalProperties: false, properties: { name: { type: 'string', minLength: 1, maxLength: 120 } } } } },
+      async (req, reply) => {
+        staff(req);
+        return reply.status(201).send(campaigns.createSponsorAccount((req.body as { name: string }).name));
+      },
+    );
+
+    app.post('/admin/api/sponsors/:id/disable', async (req) => {
+      staff(req);
+      return campaigns.disableSponsorAccount((req.params as { id: string }).id);
     });
 
     app.get('/admin/api/members', { schema: { querystring: { type: 'object', required: ['q'], properties: { q: { type: 'string', maxLength: 60 } } } } }, async (req) => {
@@ -396,5 +436,60 @@ export function buildApp(
     });
   }
 
+  // ----------------------------------------------------- sponsor portal
+
+  // Advertisers see their own campaigns' totals by age group, gender and country. Nothing else
+  // is reachable with a sponsor token: no member data, no other sponsors, no staff tools.
+  if (campaigns) {
+    const sponsor = (req: FastifyRequest) => {
+      const token = bearer(req);
+      const account = token ? campaigns.authenticateSponsor(token) : null;
+      if (!account) throw new BoltError('unauthorized', 401, 'Sign in with your sponsor token.');
+      return account;
+    };
+    const sponsorPage = page('./sponsor/index.html');
+
+    app.get('/sponsor', async (_req, reply) => reply.header('cache-control', 'no-store').type('text/html; charset=utf-8').send(sponsorPage));
+
+    app.get('/sponsor/api/me', async (req) => {
+      const { name } = sponsor(req);
+      return { name };
+    });
+
+    app.get('/sponsor/api/campaigns', async (req) => campaigns.list({ sponsorAccountId: sponsor(req).id }).map(forSponsor));
+
+    app.get('/sponsor/api/campaigns/:id/report', { schema: range }, async (req) => {
+      const account = sponsor(req);
+      const report = campaigns.report((req.params as { id: string }).id, { ...(req.query as { from?: string; to?: string }), sponsorAccountId: account.id });
+      return { ...report, campaign: forSponsor(report.campaign) };
+    });
+
+    app.get('/sponsor/api/campaigns/:id/report.csv', { schema: range }, async (req, reply) => {
+      const account = sponsor(req);
+      const { id } = req.params as { id: string };
+      const q = req.query as { from?: string; to?: string };
+      return csvReply(reply, id, q.from, q.to, campaigns.reportCsv(id, { ...q, sponsorAccountId: account.id }));
+    });
+  }
+
   return app;
+}
+
+/** The campaign as its sponsor sees it: no internal ids or switches. */
+function forSponsor(c: import('./campaigns.js').CampaignSummary) {
+  return {
+    id: c.id,
+    name: c.sponsor,
+    category: c.category,
+    targeting: c.targeting,
+    durationSec: c.durationSec,
+    cpmCents: c.cpmCents,
+    startsAt: c.startsAt,
+    endsAt: c.endsAt,
+    maxViews: c.maxViews,
+    state: c.state,
+    started: c.started,
+    finished: c.finished,
+    owedCents: c.revenueCents,
+  };
 }

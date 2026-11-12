@@ -58,8 +58,9 @@ describe('delete my account', () => {
     assert.equal((h.db.prepare('SELECT COUNT(*) AS n FROM esim_orders WHERE member_id = ?').get(m.memberId) as { n: number }).n, 1);
     const kept = h.db.prepare('SELECT type FROM payment_events WHERE member_id = ? ORDER BY received_at, type').all(m.memberId) as { type: string }[];
     assert.deepEqual(kept.map((e) => e.type).sort(), ['order.paid', 'payment.succeeded']);
-    // Sponsor counts stay, without the link to the member.
-    assert.equal((h.db.prepare('SELECT COUNT(*) AS n FROM views WHERE member_id IS NULL').get() as { n: number }).n, 1);
+    // Which messages they watched is gone; the sponsor's counts, which never named them, stay.
+    assert.equal((h.db.prepare('SELECT COUNT(*) AS n FROM views').get() as { n: number }).n, 0);
+    assert.equal((h.db.prepare('SELECT SUM(finished) AS n FROM campaign_stats').get() as { n: number }).n, 1);
     const events = h.db.prepare('SELECT type FROM events WHERE member_id = ?').all(m.memberId) as { type: string }[];
     assert.deepEqual(events.map((e) => e.type), ['member.deleted']);
 
@@ -89,7 +90,7 @@ describe('retention', () => {
     await h.app.inject({ method: 'POST', url: '/v1/me/esim-order', headers: unpaid.auth }); // started, never paid
     await h.app.inject({ method: 'POST', url: '/v1/login/start', payload: { boltNumber: paid.esim.msisdn, via: 'bolt' } });
 
-    assert.deepEqual(h.privacy.runRetention(), { challenges: 0, viewLinks: 0, events: 0, abandonedSignups: 0 });
+    assert.deepEqual(h.privacy.runRetention(), { challenges: 0, views: 0, events: 0, abandonedSignups: 0 });
 
     h.clock.advance(31 * DAY);
     const month = h.privacy.runRetention();
@@ -99,7 +100,7 @@ describe('retention', () => {
     assert.equal((await h.app.inject({ method: 'GET', url: '/v1/me', headers: paid.auth })).statusCode, 200);
 
     h.clock.advance(60 * DAY);
-    assert.equal(h.privacy.runRetention().viewLinks, 1);
+    assert.equal(h.privacy.runRetention().views, 1);
     const [campaign] = (await h.app.inject({ method: 'GET', url: '/admin/api/campaigns', headers: STAFF })).json();
     assert.equal(campaign.finished, 1, 'sponsor counts survive');
 

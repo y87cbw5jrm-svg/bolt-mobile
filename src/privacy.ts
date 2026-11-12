@@ -20,8 +20,8 @@ export const RETENTION = {
   challengeDays: 30,
   /** Sign-ups that never paid for an eSIM. */
   abandonedSignupDays: 30,
-  /** Which member watched which message. The counts per day and age group stay for sponsor reports. */
-  viewLinkDays: 90,
+  /** Which member watched which message (only used to check completions and rotate messages). Sponsor counts are separate and stay. */
+  viewDays: 90,
   /** The per-member history used for support. */
   eventDays: 400,
 };
@@ -120,7 +120,7 @@ export class Privacy {
       if (sub) this.db.prepare("UPDATE subscriptions SET status = 'cancelled', next_retry_at = NULL, updated_at = ? WHERE member_id = ?").run(now, memberId);
       this.db.prepare("UPDATE esim_replacements SET status = 'cancelled' WHERE member_id = ? AND status = 'waiting'").run(memberId);
       this.db.prepare('DELETE FROM challenges WHERE member_id = ?').run(memberId);
-      this.db.prepare('UPDATE views SET member_id = NULL WHERE member_id = ?').run(memberId);
+      this.db.prepare('DELETE FROM views WHERE member_id = ?').run(memberId);
       this.db.prepare('DELETE FROM events WHERE member_id = ?').run(memberId);
       this.db.prepare('INSERT INTO events (member_id, type, detail, at) VALUES (?, ?, NULL, ?)').run(memberId, 'member.deleted', now);
     });
@@ -134,9 +134,7 @@ export class Privacy {
 
     return transaction(this.db, () => {
       const challenges = this.db.prepare('DELETE FROM challenges WHERE created_at < ?').run(before(RETENTION.challengeDays)).changes;
-      const viewLinks = this.db
-        .prepare('UPDATE views SET member_id = NULL WHERE member_id IS NOT NULL AND started_at < ?')
-        .run(before(RETENTION.viewLinkDays)).changes;
+      const views = this.db.prepare('DELETE FROM views WHERE started_at < ?').run(before(RETENTION.viewDays)).changes;
       const events = this.db.prepare('DELETE FROM events WHERE at < ?').run(before(RETENTION.eventDays)).changes;
 
       // Sign-ups that never paid hold only a birth date: remove them completely.
@@ -152,10 +150,10 @@ export class Privacy {
         for (const table of ['challenges', 'payment_events', 'esim_replacements', 'esim_orders', 'payment_accounts', 'events']) {
           this.db.prepare(`DELETE FROM ${table} WHERE member_id = ?`).run(id);
         }
-        this.db.prepare('UPDATE views SET member_id = NULL WHERE member_id = ?').run(id);
+        this.db.prepare('DELETE FROM views WHERE member_id = ?').run(id);
         this.db.prepare('DELETE FROM members WHERE id = ?').run(id);
       }
-      return { challenges: Number(challenges), viewLinks: Number(viewLinks), events: Number(events), abandonedSignups: abandoned.length };
+      return { challenges: Number(challenges), views: Number(views), events: Number(events), abandonedSignups: abandoned.length };
     });
   }
 

@@ -2,8 +2,8 @@ import { Redirect, router, useFocusEffect } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
 import { useCallback, useState } from 'react';
 import { Platform, Pressable, Share } from 'react-native';
-import { Button, Card, Input, Notice, Row, Screen, Txt } from '../components/ui';
-import { ApiError } from '../lib/api';
+import { Button, Card, Chips, Input, Notice, Row, Screen, Txt } from '../components/ui';
+import { ApiError, type Gender } from '../lib/api';
 import { formatDayTime, formatEuros, formatPhone } from '../lib/format';
 import { useSession } from '../lib/session';
 
@@ -200,6 +200,31 @@ export default function Account() {
         )}
         {error ? <Notice tone="bad">{error}</Notice> : null}
       </Card>
+
+      {status ? (
+        <Card>
+          <Txt variant="label" tone="muted">
+            {t.account.aboutTitle}
+          </Txt>
+          <Chips
+            label={t.welcome.genderLabel}
+            options={(['female', 'male', 'other', 'undisclosed'] as const).map((g) => ({ value: g, label: t.about.genders[g] }))}
+            value={status.gender}
+            onChange={(g: Gender) => {
+              void api
+                .updateGender(g)
+                .then(setStatus)
+                .catch(() => undefined);
+            }}
+          />
+          <Txt variant="small">
+            {t.welcome.countryLabel}: {t.about.countries[status.country] ?? status.country}
+          </Txt>
+          <Txt variant="small" tone="muted">
+            {t.account.aboutHint}
+          </Txt>
+        </Card>
+      ) : null}
 
       {status?.boltNumber ? (
         <Card>

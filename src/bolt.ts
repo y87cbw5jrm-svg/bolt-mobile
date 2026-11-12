@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { Config } from './config.js';
 import { ADULT_AGE, ageOn, checkAge, isValidDate, localDate } from './core/age.js';
-import { ageBand, campaignState, eligibleFor, type Campaign } from './core/campaigns.js';
+import { ageBand, campaignState, eligibleFor, GENDERS, type Campaign, type Gender, type Viewer } from './core/campaigns.js';
 import { loginCodeSms, recoveryCodeSms, replacementRequestedSms, SMS, type Lang } from './core/messages.js';
 import { normalizePhone } from './core/phone.js';
 import { decideProfile, isPremium, type Profile } from './core/policy.js';
@@ -50,6 +50,9 @@ export interface MemberStatus {
   boltNumber: string | null;
   /** A second number login codes can go to, for when the phone with the eSIM is lost. */
   recoveryPhone: string | null;
+  /** Shared with sponsors only as counts per group. */
+  gender: Gender;
+  country: string;
   plan: 'premium' | 'free';
   profile: Profile;
   /** False while the network hasn't confirmed the latest profile or data credits. The next tick retries. */
@@ -131,6 +134,10 @@ export interface CampaignRow {
   starts_at: string | null;
   ends_at: string | null;
   max_views: number | null;
+  max_age: number | null;
+  target_countries: string | null;
+  target_genders: string | null;
+  sponsor_account_id: string | null;
 }
 
 export interface CampaignInput {
@@ -144,11 +151,16 @@ export interface CampaignInput {
   startsAt?: string | null;
   endsAt?: string | null;
   maxViews?: number | null;
+  maxAge?: number | null;
+  countries?: string[] | null;
+  genders?: Gender[] | null;
+  sponsorAccountId?: string | null;
 }
 
 interface ViewRow {
   id: string;
   member_id: string;
+  campaign_id: string;
   token_hash: string;
   started_at: string;
   duration_sec: number;
@@ -165,6 +177,7 @@ const CODES_PER_HOUR = 3;
 export const toCampaign = (r: CampaignRow): Campaign => ({
   id: r.id,
   sponsor: r.sponsor,
+  sponsorAccountId: r.sponsor_account_id,
   creativeUrl: r.creative_url,
   durationSec: r.duration_sec,
   category: r.category,
@@ -174,6 +187,9 @@ export const toCampaign = (r: CampaignRow): Campaign => ({
   startsAt: r.starts_at,
   endsAt: r.ends_at,
   maxViews: r.max_views,
+  maxAge: r.max_age,
+  countries: r.target_countries ? (JSON.parse(r.target_countries) as string[]) : null,
+  genders: r.target_genders ? (JSON.parse(r.target_genders) as Gender[]) : null,
 });
 
 export class Bolt {
@@ -191,9 +207,15 @@ export class Bolt {
 
   // ---------------------------------------------------------------- members
 
-  async signup(input: { birthDate: string; parentalConsentRef?: string }) {
+  async signup(input: { birthDate: string; parentalConsentRef?: string; gender?: Gender; country?: string }) {
     if (!isValidDate(input.birthDate)) {
       throw new BoltError('invalid_birth_date', 400, 'Birth date must be a real date written as YYYY-MM-DD.');
+    }
+    const gender = input.gender ?? 'undisclosed';
+    if (!GENDERS.includes(gender)) throw new BoltError('invalid_gender', 400, 'Unknown gender option.');
+    const country = (input.country ?? this.config.countries[0] ?? 'NL').toUpperCase();
+    if (!this.config.countries.includes(country)) {
+      throw new BoltError('country_not_served', 403, 'BOLT is not available in your country yet.');
     }
     const decision = checkAge(input.birthDate, this.today(), this.config.minAge, Boolean(input.parentalConsentRef));
     if (!decision.allowed) {
@@ -207,13 +229,15 @@ export class Bolt {
     const now = this.now();
     this.db
       .prepare(
-        `INSERT INTO members (id, birth_date_enc, consent_ref_enc, token_hash, bucket_mb, bucket_updated_at, created_at)
-         VALUES (?, ?, ?, ?, 0, ?, ?)`,
+        `INSERT INTO members (id, birth_date_enc, consent_ref_enc, gender_enc, country_enc, token_hash, bucket_mb, bucket_updated_at, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)`,
       )
       .run(
         memberId,
         this.vault.seal('birth_date', input.birthDate),
         this.vault.seal('consent_ref', decision.age < 16 ? (input.parentalConsentRef ?? null) : null),
+        this.vault.seal('gender', gender),
+        this.vault.seal('country', country),
         hashToken(token),
         now.toISOString(),
         now.toISOString(),
@@ -318,6 +342,19 @@ export class Bolt {
     };
   }
 
+  /** Choices for the sign-up form. */
+  signupOptions() {
+    return { countries: this.config.countries, genders: GENDERS };
+  }
+
+  /** The member changes what they told us about their gender. */
+  updateProfile(memberId: string, input: { gender: Gender }) {
+    this.member(memberId);
+    if (!GENDERS.includes(input.gender)) throw new BoltError('invalid_gender', 400, 'Unknown gender option.');
+    this.db.prepare('UPDATE members SET gender_enc = ? WHERE id = ?').run(this.vault.seal('gender', input.gender), memberId);
+    return this.status(memberId);
+  }
+
   // -------------------------------------------------------- eSIM replacement
 
   /**
@@ -416,6 +453,8 @@ export class Bolt {
       },
       boltNumber: m.msisdn,
       recoveryPhone: m.recovery_phone,
+      gender: (m.gender as Gender | null) ?? 'undisclosed',
+      country: m.country ?? 'NL',
       plan: premium ? 'premium' : 'free',
       profile,
       networkSynced: !hasSim || (m.applied_profile === profile && this.unpushedCredits(memberId).length === 0),
@@ -442,12 +481,12 @@ export class Bolt {
       throw new BoltError('daily_cap', 429, `You've watched today's ${this.config.dailyMessageCap} messages. More tomorrow.`);
     }
 
-    const age = ageOn(m.birth_date, this.today());
+    const viewer = this.viewer(m);
     const finished = this.finishedViewsByCampaign();
     const now = this.now();
     const campaigns = (this.db.prepare('SELECT * FROM campaigns WHERE active = 1 ORDER BY id').all() as unknown as CampaignRow[])
       .map(toCampaign)
-      .filter((c) => eligibleFor(c, age) && campaignState(c, finished.get(c.id) ?? 0, now) === 'running');
+      .filter((c) => eligibleFor(c, viewer) && campaignState(c, finished.get(c.id) ?? 0, now) === 'running');
     if (campaigns.length === 0) throw new BoltError('no_campaign', 404, 'No sponsored messages are available right now.');
 
     // Rotate: the campaign this member has seen least today goes first.
@@ -457,11 +496,12 @@ export class Bolt {
 
     const viewId = newId('view');
     const viewToken = newToken();
-    this.db
-      .prepare(
-        'INSERT INTO views (id, member_id, campaign_id, token_hash, started_at, duration_sec, age_band, started_day) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-      )
-      .run(viewId, memberId, campaign.id, hashToken(viewToken), now.toISOString(), campaign.durationSec, ageBand(age), this.today());
+    transaction(this.db, () => {
+      this.db
+        .prepare('INSERT INTO views (id, member_id, campaign_id, token_hash, started_at, duration_sec) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(viewId, memberId, campaign.id, hashToken(viewToken), now.toISOString(), campaign.durationSec);
+      this.countForSponsor(campaign.id, viewer, { started: 1, finished: 0, mb: 0 });
+    });
 
     return {
       viewId,
@@ -486,12 +526,12 @@ export class Bolt {
     if (elapsedMs < view.duration_sec * 1000) throw new BoltError('too_early', 409, "The message hasn't finished yet.");
     if (elapsedMs > this.config.viewTokenTtlSec * 1000) throw new BoltError('view_expired', 410, 'This message expired. Start a new one.');
 
-    const marked = this.db
-      .prepare('UPDATE views SET completed_at = ?, completed_day = ? WHERE id = ? AND completed_at IS NULL')
-      .run(this.now().toISOString(), this.today(), viewId);
+    const marked = this.db.prepare('UPDATE views SET completed_at = ? WHERE id = ? AND completed_at IS NULL').run(this.now().toISOString(), viewId);
     if (Number(marked.changes) !== 1) throw new BoltError('already_completed', 409, 'This message has already been rewarded.');
 
-    return this.creditAd(memberId, 'direct', `view:${viewId}`);
+    const result = await this.creditAd(memberId, 'direct', `view:${viewId}`);
+    this.countForSponsor(view.campaign_id, this.viewer(this.member(memberId)), { started: 0, finished: 1, mb: result.mb });
+    return result;
   }
 
   // ------------------------------------------------- sponsored messages: AdMob
@@ -763,8 +803,9 @@ export class Bolt {
     const id = input.id ?? newId('cmp');
     this.db
       .prepare(
-        `INSERT INTO campaigns (id, sponsor, creative_url, duration_sec, category, min_age, cpm_cents, starts_at, ends_at, max_views)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO campaigns (id, sponsor, creative_url, duration_sec, category, min_age, cpm_cents, starts_at, ends_at, max_views,
+           max_age, target_countries, target_genders, sponsor_account_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -777,6 +818,10 @@ export class Bolt {
         input.startsAt ?? null,
         input.endsAt ?? null,
         input.maxViews ?? null,
+        input.maxAge ?? null,
+        input.countries?.length ? JSON.stringify(input.countries.map((c) => c.toUpperCase())) : null,
+        input.genders?.length ? JSON.stringify(input.genders) : null,
+        input.sponsorAccountId ?? null,
       );
     return { id };
   }
@@ -1019,10 +1064,31 @@ export class Bolt {
   }
 
   private finishedViewsByCampaign(): Map<string, number> {
-    const rows = this.db
-      .prepare('SELECT campaign_id, COUNT(*) AS n FROM views WHERE completed_at IS NOT NULL GROUP BY campaign_id')
-      .all() as { campaign_id: string; n: number }[];
+    const rows = this.db.prepare('SELECT campaign_id, SUM(finished) AS n FROM campaign_stats GROUP BY campaign_id').all() as {
+      campaign_id: string;
+      n: number;
+    }[];
     return new Map(rows.map((r) => [r.campaign_id, r.n]));
+  }
+
+  /** The only things about a member that targeting and sponsor counts may use. */
+  private viewer(m: MemberRow): Viewer {
+    return {
+      age: ageOn(m.birth_date, this.today()),
+      gender: (m.gender as Gender | null) ?? 'undisclosed',
+      country: m.country ?? 'NL',
+    };
+  }
+
+  /** Add to the sponsor-facing counts. No member id goes in: the counts can't be traced back. */
+  private countForSponsor(campaignId: string, viewer: Viewer, n: { started: number; finished: number; mb: number }) {
+    this.db
+      .prepare(
+        `INSERT INTO campaign_stats (campaign_id, day, age_band, gender, country, started, finished, mb_given) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (campaign_id, day, age_band, gender, country) DO UPDATE SET
+           started = started + excluded.started, finished = finished + excluded.finished, mb_given = mb_given + excluded.mb_given`,
+      )
+      .run(campaignId, this.today(), ageBand(viewer.age), viewer.gender, viewer.country, n.started, n.finished, n.mb);
   }
 
   private viewsToday(memberId: string): Map<string, number> {

@@ -112,9 +112,32 @@ describe('age rules', () => {
 });
 
 describe('campaign eligibility', () => {
-  const beer = { id: 'b', sponsor: 'x', creativeUrl: 'x', durationSec: 15, category: 'alcohol', minAge: 0, active: true, cpmCents: 0, startsAt: null, endsAt: null, maxViews: null };
+  const base = {
+    id: 'c', sponsor: 'x', sponsorAccountId: null, creativeUrl: 'x', durationSec: 15, category: 'retail', minAge: 0, maxAge: null,
+    countries: null, genders: null, active: true, cpmCents: 0, startsAt: null, endsAt: null, maxViews: null,
+  };
+  const viewer = (age: number, gender: 'female' | 'male' | 'other' | 'undisclosed' = 'female', country = 'NL') => ({ age, gender, country });
+
   it('keeps blocked categories away from minors even if the campaign forgot its age limit', () => {
-    assert.equal(eligibleFor(beer, 17), false);
-    assert.equal(eligibleFor(beer, 18), true);
+    const beer = { ...base, category: 'alcohol' };
+    assert.equal(eligibleFor(beer, viewer(17)), false);
+    assert.equal(eligibleFor(beer, viewer(18)), true);
+  });
+
+  it('targets by age range and country', () => {
+    const c = { ...base, minAge: 18, maxAge: 24, countries: ['NL', 'BE'] };
+    assert.equal(eligibleFor(c, viewer(17)), false);
+    assert.equal(eligibleFor(c, viewer(20)), true);
+    assert.equal(eligibleFor(c, viewer(25)), false);
+    assert.equal(eligibleFor(c, viewer(20, 'female', 'DE')), false);
+  });
+
+  it('targets by gender only for adults who told us their gender', () => {
+    const c = { ...base, genders: ['female' as const] };
+    assert.equal(eligibleFor(c, viewer(20, 'female')), true);
+    assert.equal(eligibleFor(c, viewer(20, 'male')), false);
+    assert.equal(eligibleFor(c, viewer(20, 'undisclosed')), false);
+    assert.equal(eligibleFor(c, viewer(17, 'female')), false, 'never profiled by gender under 18');
+    assert.equal(eligibleFor(base, viewer(17, 'female')), true, 'untargeted campaigns still reach minors');
   });
 });

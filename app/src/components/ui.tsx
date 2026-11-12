@@ -166,6 +166,39 @@ export function Input({ label, style, ...props }: TextInputProps & { label: stri
   );
 }
 
+/** A row of small one-of-many chips, for short option lists. */
+export function Chips<T extends string>({
+  label,
+  options,
+  value,
+  onChange,
+}: {
+  label: string;
+  options: { value: T; label: string }[];
+  value: T;
+  onChange: (value: T) => void;
+}) {
+  const { colors } = usePalette();
+  return (
+    <View accessibilityRole="radiogroup" accessibilityLabel={label} style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+      {options.map((o) => {
+        const selected = o.value === value;
+        return (
+          <Pressable
+            key={o.value}
+            accessibilityRole="radio"
+            accessibilityState={{ selected }}
+            onPress={() => onChange(o.value)}
+            style={[styles.chip, { borderColor: selected ? colors.ink : colors.line, backgroundColor: selected ? colors.ink : colors.surface }]}
+          >
+            <Text style={[styles.chipText, { color: selected ? colors.bg : colors.ink }]}>{o.label}</Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
 /** One choice in a short list of options. */
 export function Choice({ title, hint, selected, onPress }: { title: string; hint?: string; selected: boolean; onPress: () => void }) {
   const { colors } = usePalette();
@@ -204,4 +237,6 @@ const styles = StyleSheet.create({
   choice: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, borderWidth: 2, borderRadius: 14, padding: 14 },
   radio: { width: 22, height: 22, borderRadius: 11, borderWidth: 2, alignItems: 'center', justifyContent: 'center', marginTop: 1 },
   radioDot: { width: 10, height: 10, borderRadius: 5 },
+  chip: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8 },
+  chipText: { fontFamily: fonts.bodyMedium, fontSize: 14 },
 });

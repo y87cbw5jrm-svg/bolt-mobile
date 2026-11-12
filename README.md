@@ -71,6 +71,13 @@ There is no "barred" profile in the code. `decideProfile` in `src/core/policy.ts
 - Forwarded addresses (`X-Forwarded-For`) are only believed when `TRUST_PROXY` says the server sits behind a proxy, so they can't be forged to get around the limits.
 - The counts live in the server's memory. With more than one server instance, move them to a shared store or the load balancer.
 
+**What advertisers can see** (`src/campaigns.ts`, `src/core/campaigns.ts`)
+- Only age group, gender and country, and only as totals. Members give gender (optional, "prefer not to say" is the default) and country at sign-up, and can change their gender in the app.
+- Watching a message adds to counters per campaign, day, age group, gender and country (`campaign_stats`). No member id goes into them, and no per-viewer record keeps those details.
+- Groups with fewer than 10 finished views are folded into "other groups" before a sponsor sees them, so a small group can't point at one person.
+- Each sponsor has their own login (`/sponsor`) and sees only the campaigns linked to it. Someone else's campaign answers exactly like one that doesn't exist. A test checks every field a sponsor response can contain against a fixed list, and that no member id, number or eSIM detail ever appears.
+- Targeting uses age range, country and gender only. Gender targeting is profiling, so it never reaches under-18s, and members who keep their gender to themselves are never matched by it.
+
 **Sponsored messages** (`Bolt.startView`, `Bolt.completeView`, `src/verify/admob.ts`)
 - Direct-sold: the server issues the view and a one-time token. Data is credited only if the token matches, the full duration has passed, the view hasn't been used, and it hasn't expired.
 - AdMob: the server-side verification callback is checked against Google's ECDSA keys. The `ad_unit` must be one of BOLT's own: Google signs every publisher's callbacks with the same keys, so a valid signature alone isn't enough.
@@ -98,7 +105,9 @@ Member app (header `Authorization: Bearer <token from signup>`):
 | Method | Path | What it does |
 | --- | --- | --- |
 | `GET` | `/v1/pricing` | eSIM and premium prices, no login needed |
-| `POST` | `/v1/members` | Sign up with `{ birthDate, parentalConsentRef? }`. Returns the member token and status (and the eSIM, only if it's free) |
+| `GET` | `/v1/signup-options` | Countries BOLT serves and the gender options |
+| `POST` | `/v1/members` | Sign up with `{ birthDate, gender?, country?, parentalConsentRef? }`. Returns the member token and status (and the eSIM, only if it's free) |
+| `PATCH` | `/v1/me` | `{ gender }`. Change what the member told us about their gender |
 | `POST` | `/v1/me/esim-order` | Start the one-time eSIM payment. Returns a checkout URL |
 | `GET` | `/v1/me` | Plan, speed profile, data left, messages left today, BOLT number, recovery number |
 | `GET` | `/v1/me/export` | Everything BOLT holds about the member, as JSON |
@@ -113,6 +122,14 @@ Member app (header `Authorization: Bearer <token from signup>`):
 | `POST` | `/v1/me/views/:viewId/complete` | `{ viewToken }` after the message has played. Credits data |
 | `POST` | `/v1/me/premium` | Start premium. Returns a checkout URL and who pays |
 | `DELETE` | `/v1/me/premium` | Cancel premium. It runs to the end of the paid month |
+
+Sponsor portal (header `Authorization: Bearer <sponsor token>`), for advertisers:
+
+| Method | Path | What it does |
+| --- | --- | --- |
+| `GET` | `/sponsor` | The portal page |
+| `GET` | `/sponsor/api/campaigns` | The sponsor's own campaigns |
+| `GET` | `/sponsor/api/campaigns/:id/report` and `report.csv` | Totals per day, and per age group, gender and country (small groups folded) |
 
 Ad network:
 
@@ -139,12 +156,13 @@ Internal (header `Authorization: Bearer $INTERNAL_TOKEN`), for the payment and n
 Open `/admin` on the server and sign in with `ADMIN_TOKEN` (kept apart from `INTERNAL_TOKEN`, which the adapters hold).
 
 - **Pilot**: the three numbers that decide the pilot (sponsor revenue and data given per free member per month, premium share), plus members, eSIM fees and premium payments for the last 7, 30 or 90 days.
-- **Campaigns**: add a sponsor's campaign with its price per 1,000 finished views, dates and a budget in finished views; pause and resume. A campaign stops by itself when it ends or its budget is used.
-- **Report**: per campaign, started and finished views, data given and the amount owed, by day and age group, with a CSV for the sponsor's invoice. Reports never show who watched.
+- **Campaigns**: add a campaign with its price per 1,000 finished views, dates, a budget in finished views, targeting (age range, countries, genders) and the sponsor login that may see it; pause and resume. A campaign stops by itself when it ends or its budget is used.
+- **Report**: exactly what the sponsor sees: totals per day, and per age group, gender and country with small groups folded together, plus a CSV for the invoice.
+- **Sponsors**: create a login for an advertiser (the token is shown once) or disable one.
 - **Members**: find a member by BOLT number, recovery number or id; see their plan, orders, data earned and history.
 - **Refunds**: refund duplicate eSIM payments through the payment provider.
 
-The console calls `/admin/api/*` with the same token: `dashboard`, `campaigns` (GET, POST, PATCH), `campaigns/:id/report` and `report.csv`, `members?q=`, `members/:id`, `refunds`, `orders/:id/refund`.
+The console calls `/admin/api/*` with the same token: `dashboard`, `campaigns` (GET, POST, PATCH), `campaigns/:id/report` and `report.csv`, `sponsors` (GET, POST, `:id/disable`), `members?q=`, `members/:id`, `refunds`, `orders/:id/refund`.
 
 ## Run it
 

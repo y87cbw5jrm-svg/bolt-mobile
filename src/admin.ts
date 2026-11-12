@@ -1,16 +1,16 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { BoltError, toCampaign, type Bolt, type CampaignInput, type CampaignRow } from './bolt.js';
+import { BoltError, type Bolt } from './bolt.js';
 import type { Config } from './config.js';
-import { campaignState, revenueCents, type CampaignState } from './core/campaigns.js';
+import { localDate } from './core/age.js';
+import { revenueCents } from './core/campaigns.js';
 import { normalizePhone } from './core/phone.js';
 import { premiumEndsAt, type SubscriptionStatus } from './core/subscription.js';
 import type { PaymentProvider } from './gateways/payments.js';
 import type { Vault } from './vault.js';
 
 /**
- * Tools for BOLT staff: campaigns and sponsor reports, the pilot dashboard,
- * and member support. Reports are aggregates by day and age band; they never
- * show who watched what.
+ * Tools for BOLT staff: the pilot dashboard and member support. Campaigns and
+ * sponsor reports live in campaigns.ts, shared with the sponsor portal.
  */
 export interface AdminDeps {
   db: DatabaseSync;
@@ -21,35 +21,6 @@ export interface AdminDeps {
   now?: () => Date;
 }
 
-export interface CampaignSummary {
-  id: string;
-  sponsor: string;
-  category: string;
-  minAge: number;
-  durationSec: number;
-  creativeUrl: string;
-  cpmCents: number;
-  startsAt: string | null;
-  endsAt: string | null;
-  maxViews: number | null;
-  active: boolean;
-  state: CampaignState;
-  started: number;
-  finished: number;
-  revenueCents: number;
-}
-
-export interface ReportRow {
-  day: string;
-  ageBand: string;
-  started: number;
-  finished: number;
-  mbGiven: number;
-  revenueCents: number;
-}
-
-export type CampaignPatch = Partial<Omit<CampaignInput, 'id'>> & { active?: boolean };
-
 const DAY_MS = 86_400_000;
 
 export class Admin {
@@ -57,148 +28,6 @@ export class Admin {
 
   constructor(private readonly deps: AdminDeps) {
     this.db = deps.db;
-  }
-
-  // -------------------------------------------------------------- campaigns
-
-  listCampaigns(): CampaignSummary[] {
-    const rows = this.db.prepare('SELECT * FROM campaigns ORDER BY id').all() as unknown as CampaignRow[];
-    const counts = new Map(
-      (
-        this.db
-          .prepare('SELECT campaign_id, COUNT(*) AS started, COUNT(completed_at) AS finished FROM views GROUP BY campaign_id')
-          .all() as { campaign_id: string; started: number; finished: number }[]
-      ).map((r) => [r.campaign_id, r]),
-    );
-    return rows.map((row) => {
-      const c = toCampaign(row);
-      const n = counts.get(c.id);
-      const finished = n?.finished ?? 0;
-      return {
-        id: c.id,
-        sponsor: c.sponsor,
-        category: c.category,
-        minAge: c.minAge,
-        durationSec: c.durationSec,
-        creativeUrl: c.creativeUrl,
-        cpmCents: c.cpmCents,
-        startsAt: c.startsAt,
-        endsAt: c.endsAt,
-        maxViews: c.maxViews,
-        active: c.active,
-        state: campaignState(c, finished, this.now()),
-        started: n?.started ?? 0,
-        finished,
-        revenueCents: revenueCents(finished, c.cpmCents),
-      };
-    });
-  }
-
-  createCampaign(input: CampaignInput) {
-    this.checkDates(input.startsAt ?? null, input.endsAt ?? null);
-    return this.deps.bolt.addCampaign(input);
-  }
-
-  updateCampaign(id: string, patch: CampaignPatch) {
-    const current = this.db.prepare('SELECT * FROM campaigns WHERE id = ?').get(id) as CampaignRow | undefined;
-    if (!current) throw new BoltError('unknown_campaign', 404, 'Campaign not found.');
-    const next = {
-      sponsor: patch.sponsor ?? current.sponsor,
-      creative_url: patch.creativeUrl ?? current.creative_url,
-      duration_sec: patch.durationSec ?? current.duration_sec,
-      category: (patch.category ?? current.category).toLowerCase(),
-      min_age: patch.minAge ?? current.min_age,
-      cpm_cents: patch.cpmCents ?? current.cpm_cents,
-      starts_at: patch.startsAt !== undefined ? patch.startsAt : current.starts_at,
-      ends_at: patch.endsAt !== undefined ? patch.endsAt : current.ends_at,
-      max_views: patch.maxViews !== undefined ? patch.maxViews : current.max_views,
-      active: patch.active !== undefined ? (patch.active ? 1 : 0) : current.active,
-    };
-    this.checkDates(next.starts_at, next.ends_at);
-    this.db
-      .prepare(
-        `UPDATE campaigns SET sponsor = ?, creative_url = ?, duration_sec = ?, category = ?, min_age = ?, cpm_cents = ?,
-           starts_at = ?, ends_at = ?, max_views = ?, active = ? WHERE id = ?`,
-      )
-      .run(
-        next.sponsor,
-        next.creative_url,
-        next.duration_sec,
-        next.category,
-        next.min_age,
-        next.cpm_cents,
-        next.starts_at,
-        next.ends_at,
-        next.max_views,
-        next.active,
-        id,
-      );
-    const summary = this.listCampaigns().find((c) => c.id === id);
-    if (!summary) throw new BoltError('unknown_campaign', 404, 'Campaign not found.');
-    return summary;
-  }
-
-  /** Started and finished views per day and age band, with the data given and what the sponsor owes. */
-  campaignReport(id: string, from?: string, to?: string) {
-    const campaign = this.listCampaigns().find((c) => c.id === id);
-    if (!campaign) throw new BoltError('unknown_campaign', 404, 'Campaign not found.');
-    const lo = from ?? '0000-01-01';
-    const hi = to ?? '9999-12-31';
-
-    const started = this.db
-      .prepare(
-        `SELECT started_day AS day, age_band, COUNT(*) AS n FROM views
-         WHERE campaign_id = ? AND started_day BETWEEN ? AND ? GROUP BY started_day, age_band`,
-      )
-      .all(id, lo, hi) as { day: string; age_band: string; n: number }[];
-    const finished = this.db
-      .prepare(
-        `SELECT v.completed_day AS day, v.age_band, COUNT(*) AS n, COALESCE(SUM(c.mb), 0) AS mb
-         FROM views v LEFT JOIN credits c ON c.transaction_id = 'view:' || v.id
-         WHERE v.campaign_id = ? AND v.completed_day BETWEEN ? AND ? GROUP BY v.completed_day, v.age_band`,
-      )
-      .all(id, lo, hi) as { day: string; age_band: string; n: number; mb: number }[];
-
-    const rows = new Map<string, ReportRow>();
-    const row = (day: string, band: string) => {
-      const key = `${day}|${band}`;
-      let r = rows.get(key);
-      if (!r) rows.set(key, (r = { day, ageBand: band, started: 0, finished: 0, mbGiven: 0, revenueCents: 0 }));
-      return r;
-    };
-    for (const s of started) row(s.day, s.age_band).started = s.n;
-    for (const f of finished) {
-      const r = row(f.day, f.age_band);
-      r.finished = f.n;
-      r.mbGiven = f.mb;
-      r.revenueCents = revenueCents(f.n, campaign.cpmCents);
-    }
-    const list = [...rows.values()].sort((a, b) => a.day.localeCompare(b.day) || a.ageBand.localeCompare(b.ageBand));
-    const totalFinished = list.reduce((n, r) => n + r.finished, 0);
-    return {
-      campaign,
-      from: from ?? null,
-      to: to ?? null,
-      rows: list,
-      totals: {
-        started: list.reduce((n, r) => n + r.started, 0),
-        finished: totalFinished,
-        mbGiven: list.reduce((n, r) => n + r.mbGiven, 0),
-        // From the total, so rounding per row doesn't add up to a different invoice.
-        revenueCents: revenueCents(totalFinished, campaign.cpmCents),
-      },
-    };
-  }
-
-  campaignReportCsv(id: string, from?: string, to?: string): string {
-    const r = this.campaignReport(id, from, to);
-    const euros = (cents: number) => (cents / 100).toFixed(2);
-    const lines = [
-      'day,age_band,started_views,finished_views,mb_given,amount_eur',
-      ...r.rows.map((x) => [x.day, x.ageBand, x.started, x.finished, x.mbGiven, euros(x.revenueCents)].join(',')),
-      ['total', '', r.totals.started, r.totals.finished, r.totals.mbGiven, euros(r.totals.revenueCents)].join(','),
-    ];
-    return `${lines.join('\n')}\n`;
   }
 
   // ---------------------------------------------------------------- pilot
@@ -221,15 +50,15 @@ export class Admin {
     }).length;
     const free = Math.max(0, withEsim - premium);
 
-    const campaignRevenue = (
-      this.db
-        .prepare(
-          `SELECT c.cpm_cents AS cpm, COUNT(*) AS n FROM views v JOIN campaigns c ON c.id = v.campaign_id
-           WHERE v.completed_at >= ? GROUP BY c.id`,
-        )
-        .all(sinceIso) as { cpm: number; n: number }[]
-    ).reduce((sum, r) => sum + revenueCents(r.n, r.cpm), 0);
-    const directViews = count('SELECT COUNT(*) AS n FROM views WHERE completed_at >= ?', sinceIso);
+    const sinceDay = localDate(new Date(now.getTime() - days * DAY_MS), this.deps.config.timezone);
+    const perCampaign = this.db
+      .prepare(
+        `SELECT c.cpm_cents AS cpm, SUM(s.finished) AS n FROM campaign_stats s JOIN campaigns c ON c.id = s.campaign_id
+         WHERE s.day > ? GROUP BY c.id`,
+      )
+      .all(sinceDay) as { cpm: number; n: number }[];
+    const campaignRevenue = perCampaign.reduce((sum, r) => sum + revenueCents(r.n, r.cpm), 0);
+    const directViews = perCampaign.reduce((sum, r) => sum + r.n, 0);
     const adNetworkViews = count("SELECT COUNT(*) AS n FROM credits WHERE source = 'admob' AND outcome = 'credited' AND created_at >= ?", sinceIso);
     const mbGiven = count("SELECT COALESCE(SUM(mb), 0) AS n FROM credits WHERE outcome = 'credited' AND created_at >= ?", sinceIso);
 
@@ -323,15 +152,6 @@ export class Admin {
       .prepare('INSERT INTO events (member_id, type, detail, at) VALUES (?, ?, ?, ?)')
       .run(order.member_id, 'order.refunded', JSON.stringify({ orderId: order.id }), at);
     return { orderId: order.id, status: 'refunded' };
-  }
-
-  private checkDates(startsAt: string | null, endsAt: string | null) {
-    for (const d of [startsAt, endsAt]) {
-      if (d !== null && Number.isNaN(Date.parse(d))) throw new BoltError('invalid_date', 400, `Not a valid date: ${d}`);
-    }
-    if (startsAt && endsAt && Date.parse(endsAt) <= Date.parse(startsAt)) {
-      throw new BoltError('invalid_dates', 400, 'The end date must be after the start date.');
-    }
   }
 
   private now(): Date {

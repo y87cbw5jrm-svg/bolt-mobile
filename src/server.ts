@@ -1,5 +1,6 @@
 import { Admin } from './admin.js';
 import { Bolt } from './bolt.js';
+import { Campaigns } from './campaigns.js';
 import { Privacy } from './privacy.js';
 import { loadConfig } from './config.js';
 import { openDatabase } from './db.js';
@@ -56,7 +57,8 @@ const bolt = new Bolt({
 });
 const admin = new Admin({ db, config, bolt, payments, vault });
 const privacy = new Privacy({ db, bolt, network, payments, vault });
-const app = buildApp(bolt, config, { logger: true, mollie, admin, privacy });
+const campaigns = new Campaigns({ db, bolt });
+const app = buildApp(bolt, config, { logger: true, mollie, admin, campaigns, privacy });
 
 const TICK_MS = 30_000;
 const timer = setInterval(() => {

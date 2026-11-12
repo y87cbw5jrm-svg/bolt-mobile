@@ -2,6 +2,7 @@
 
 export type Profile = 'LIFELINE_128K' | 'FREE_1M' | 'PREMIUM_MAX';
 export type SubscriptionStatus = 'active' | 'past_due' | 'lapsed' | 'cancelled';
+export type Gender = 'female' | 'male' | 'other' | 'undisclosed';
 
 export interface MemberStatus {
   memberId: string;
@@ -14,6 +15,9 @@ export interface MemberStatus {
   /** The member's BOLT number (E.164). They log in with it. */
   boltNumber: string | null;
   recoveryPhone: string | null;
+  /** Sponsors only ever see this as a count per group. */
+  gender: Gender;
+  country: string;
   plan: 'premium' | 'free';
   profile: Profile;
   networkSynced: boolean;
@@ -50,6 +54,11 @@ export interface ReplacementStart {
   checkoutUrl: string | null;
   amountCents: number;
   status: MemberStatus;
+}
+
+export interface SignupOptions {
+  countries: string[];
+  genders: Gender[];
 }
 
 export interface CodeSent {
@@ -106,7 +115,7 @@ export type Api = ReturnType<typeof createApi>;
 export function createApi(baseUrl: string, getToken: () => string | null, fetchImpl: typeof fetch = (...args) => fetch(...args)) {
   const base = baseUrl.replace(/\/+$/, '');
 
-  async function call<T>(method: 'GET' | 'POST' | 'DELETE', path: string, body?: unknown): Promise<T> {
+  async function call<T>(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', path: string, body?: unknown): Promise<T> {
     const headers: Record<string, string> = {};
     const token = getToken();
     if (token) headers.authorization = `Bearer ${token}`;
@@ -125,7 +134,9 @@ export function createApi(baseUrl: string, getToken: () => string | null, fetchI
 
   return {
     pricing: () => call<Pricing>('GET', '/v1/pricing'),
-    signup: (birthDate: string) => call<SignupResult>('POST', '/v1/members', { birthDate }),
+    signupOptions: () => call<SignupOptions>('GET', '/v1/signup-options'),
+    signup: (birthDate: string, gender: Gender, country: string) => call<SignupResult>('POST', '/v1/members', { birthDate, gender, country }),
+    updateGender: (gender: Gender) => call<MemberStatus>('PATCH', '/v1/me', { gender }),
     orderEsim: () => call<EsimOrder>('POST', '/v1/me/esim-order'),
     requestReplacement: () => call<ReplacementStart>('POST', '/v1/me/esim-replacement'),
     cancelReplacement: () => call<MemberStatus>('POST', '/v1/me/esim-replacement/cancel'),

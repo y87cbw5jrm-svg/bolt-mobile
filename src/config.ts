@@ -12,6 +12,8 @@ export interface Config {
   courtesyBucketMb: number;
   dailyMessageCap: number;
   premiumPriceCents: number;
+  /** Countries members can join from (ISO 3166-1 alpha-2). */
+  countries: string[];
   /** One-time price of the eSIM, including VAT. 0 gives the eSIM away at sign-up. */
   esimPriceCents: number;
   /** Price of a new eSIM for the same number after a lost phone. 0: free. */
@@ -89,6 +91,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     courtesyBucketMb: int(env, 'COURTESY_BUCKET_MB', 50),
     dailyMessageCap: int(env, 'DAILY_MESSAGE_CAP', 6),
     premiumPriceCents: int(env, 'PREMIUM_PRICE_CENTS', 2000),
+    countries: list(env, 'COUNTRIES', ['NL']).map((c) => c.toUpperCase()),
     esimPriceCents: int(env, 'ESIM_PRICE_CENTS', 500),
     replacementPriceCents: int(env, 'ESIM_REPLACEMENT_PRICE_CENTS', 500),
     replacementDelayHours: int(env, 'ESIM_REPLACEMENT_DELAY_HOURS', 24),

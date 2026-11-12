@@ -1,6 +1,7 @@
 import { generateKeyPairSync, randomBytes, sign, type KeyObject } from 'node:crypto';
 import { Admin } from '../src/admin.js';
 import { Privacy } from '../src/privacy.js';
+import { Campaigns } from '../src/campaigns.js';
 import { Bolt } from '../src/bolt.js';
 import { loadConfig, type Config } from '../src/config.js';
 import { openDatabase } from '../src/db.js';
@@ -76,14 +77,22 @@ export function harness(overrides: Partial<Config> = {}, opts: { mollie?: boolea
   });
   const admin = new Admin({ db, config, bolt, payments: mollie ?? payments, vault, now: clock.now });
   const privacy = new Privacy({ db, bolt, network, payments: mollie ?? payments, vault, now: clock.now });
-  const app = buildApp(bolt, config, { mollie, admin, privacy });
+  const campaigns = new Campaigns({ db, bolt, now: clock.now });
+  const app = buildApp(bolt, config, { mollie, admin, campaigns, privacy });
 
   bolt.addCampaign({ id: 'cmp_bikes', sponsor: 'Bike repair (example)', creativeUrl: 'https://cdn.example.invalid/a.mp4', durationSec: 15, category: 'retail' });
   bolt.addCampaign({ id: 'cmp_beer', sponsor: 'Brewery (example)', creativeUrl: 'https://cdn.example.invalid/b.mp4', durationSec: 15, category: 'alcohol', minAge: 18 });
 
+  // Each test member signs up from their own phone, so per-sender limits don't pile up across them.
+  let phones = 0;
+  const nextPhone = () => {
+    phones += 1;
+    return `10.${(phones >> 16) & 255}.${(phones >> 8) & 255}.${phones & 255}`;
+  };
+
   /** Sign up only: no eSIM until the order is paid (unless the eSIM is free). */
   async function signup(age: number, extra: Record<string, string> = {}) {
-    const res = await app.inject({ method: 'POST', url: '/v1/members', payload: { birthDate: bornYearsAgo(age), ...extra } });
+    const res = await app.inject({ method: 'POST', url: '/v1/members', payload: { birthDate: bornYearsAgo(age), ...extra }, remoteAddress: nextPhone() });
     if (res.statusCode !== 201) throw new Error(`signup failed: ${res.statusCode} ${res.body}`);
     const body = res.json() as { memberId: string; token: string; esim: { simId: string; activationCode: string } | null };
     return { ...body, auth: { authorization: `Bearer ${body.token}` } };
@@ -91,7 +100,7 @@ export function harness(overrides: Partial<Config> = {}, opts: { mollie?: boolea
 
   /** Pay the eSIM order as the payment provider would report it. */
   async function payOrder(auth: Record<string, string>, outcome: 'order.paid' | 'order.failed' = 'order.paid') {
-    const order = await app.inject({ method: 'POST', url: '/v1/me/esim-order', headers: auth });
+    const order = await app.inject({ method: 'POST', url: '/v1/me/esim-order', headers: auth, remoteAddress: nextPhone() });
     if (order.statusCode !== 201) throw new Error(`order failed: ${order.statusCode} ${order.body}`);
     const { orderId } = order.json() as { orderId: string };
     const res = await app.inject({
@@ -135,5 +144,5 @@ export function harness(overrides: Partial<Config> = {}, opts: { mollie?: boolea
     });
   }
 
-  return { clock, config, db, vault, network, payments, sms, mollieMock, bolt, privacy, app, privateKey, signup, payOrder, join, payment, balance, mollieWebhook };
+  return { clock, config, db, vault, network, payments, sms, mollieMock, bolt, privacy, campaigns, app, privateKey, signup, payOrder, join, payment, balance, mollieWebhook };
 }
