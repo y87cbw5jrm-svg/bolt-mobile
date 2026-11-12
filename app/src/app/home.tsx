@@ -1,32 +1,46 @@
 import { Redirect, router, useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
+import type { Offer } from '../lib/api';
 import { Pressable, View } from 'react-native';
 import { Button, Card, Logo, Meter, Notice, Row, Screen, Txt } from '../components/ui';
-import { formatDayTime, formatEuros, formatMb } from '../lib/format';
+import { formatDay, formatDayTime, formatEuros, formatMb } from '../lib/format';
 import { useSession } from '../lib/session';
 import { usePalette } from '../lib/theme';
 
 export default function Home() {
-  const { t, lang, session, status, pricing, refresh } = useSession();
+  const { t, lang, session, status, pricing, refresh, api } = useSession();
   const { colors } = usePalette();
   const [refreshing, setRefreshing] = useState(false);
+  const [offers, setOffers] = useState<Offer[]>([]);
+
+  const signedIn = Boolean(session?.activationCode);
+  const loadOffers = useCallback(async () => {
+    if (!signedIn) return;
+    try {
+      setOffers(await api.offers());
+    } catch {
+      // No offers shown is fine: they're a bonus, and the next visit tries again.
+    }
+  }, [api, signedIn]);
 
   useFocusEffect(
     useCallback(() => {
       void refresh();
-    }, [refresh]),
+      void loadOffers();
+    }, [refresh, loadOffers]),
   );
 
   const pull = useCallback(async () => {
     setRefreshing(true);
-    await refresh();
+    await Promise.all([refresh(), loadOffers()]);
     setRefreshing(false);
-  }, [refresh]);
+  }, [refresh, loadOffers]);
 
   if (!session) return <Redirect href="/welcome" />;
   if (!session.activationCode) return <Redirect href="/order" />;
 
   const premium = status?.plan === 'premium';
+  const month = status?.sponsoredMonth ?? null;
   const profile = status ? t.home.profiles[status.profile] : null;
   const reward = status?.rewardMbPerMessage ?? 50;
 
@@ -68,6 +82,17 @@ export default function Home() {
         </Notice>
       ) : null}
 
+      {month ? (
+        <View style={{ backgroundColor: colors.volt, borderRadius: 20, padding: 18, gap: 4 }}>
+          <Txt variant="bodyStrong" tone="onVolt">
+            {t.home.monthFrom(month.sponsor)}
+          </Txt>
+          <Txt variant="small" tone="onVolt">
+            {t.home.monthUntil(formatDay(month.endsAt, lang))}
+          </Txt>
+        </View>
+      ) : null}
+
       <Card>
         <Txt variant="label" tone="muted">
           {t.home.speedNow}
@@ -92,6 +117,23 @@ export default function Home() {
           <Meter value={status.bucketMb} max={Math.max(status.bucketMb, reward * 4)} />
         </View>
       ) : null}
+
+      {status && !premium && !month
+        ? offers.slice(0, 2).map((offer) => (
+            <View key={offer.id} style={{ borderWidth: 2, borderColor: colors.volt, borderRadius: 20, padding: 18, gap: 10 }}>
+              <Txt variant="label" tone="muted">
+                {t.message.sponsored(offer.sponsor)}
+              </Txt>
+              <Txt variant="title">{t.home.offerTitle(offer.sponsor)}</Txt>
+              <Txt variant="small">{t.home.offerBody(formatMb(offer.mb, lang), offer.days, offer.durationSec)}</Txt>
+              <Button
+                label={t.home.offerCta(formatMb(offer.mb, lang))}
+                kind="volt"
+                onPress={() => router.push({ pathname: '/message', params: { offer: offer.id } })}
+              />
+            </View>
+          ))
+        : null}
 
       {status && !premium ? (
         <View style={{ gap: 8 }}>

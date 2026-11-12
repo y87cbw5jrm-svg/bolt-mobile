@@ -111,6 +111,14 @@ describe('API client', () => {
     await assert.rejects(api.me(), (err: unknown) => err instanceof ApiError && err.code === 'offline' && err.status === 0);
   });
 
+  it('joins a sponsored month by starting a view of the offer', async () => {
+    const api = createApi('http://bolt.test', () => 'tok', respond(201, { viewId: 'v', viewToken: 'vt' }) as typeof fetch);
+    await api.claimOffer('cmp_a/b');
+    const last = calls.at(-1)!;
+    assert.equal(last.url, 'http://bolt.test/v1/me/offers/cmp_a%2Fb/claim');
+    assert.equal(last.init?.method, 'POST');
+  });
+
   it('posts the view token to complete a message', async () => {
     const api = createApi('http://bolt.test', () => 'tok', respond(200, { outcome: 'credited', mb: 50 }) as typeof fetch);
     await api.completeView('view_a/b', 'vt');

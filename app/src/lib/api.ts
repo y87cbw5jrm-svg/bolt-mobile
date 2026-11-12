@@ -1,6 +1,6 @@
 /** Typed client for the BOLT backend (see ../../../README.md for the API). */
 
-export type Profile = 'LIFELINE_128K' | 'FREE_1M' | 'PREMIUM_MAX';
+export type Profile = 'LIFELINE_128K' | 'FREE_1M' | 'SPONSORED_MAX' | 'PREMIUM_MAX';
 export type SubscriptionStatus = 'active' | 'past_due' | 'lapsed' | 'cancelled';
 export type Gender = 'female' | 'male' | 'other' | 'undisclosed';
 
@@ -27,6 +27,8 @@ export interface MemberStatus {
   subscription: SubscriptionStatus | null;
   /** A new eSIM waiting to take over after a lost phone. */
   replacement: { state: 'waiting'; effectiveAt: string } | null;
+  /** A brand paying for this member's month: full speed until endsAt while data lasts. */
+  sponsoredMonth: { sponsor: string; endsAt: string } | null;
   isMinor: boolean;
   messagesLeftToday: number;
   rewardMbPerMessage: number;
@@ -84,6 +86,16 @@ export interface ViewStart {
   campaign: { id: string; sponsor: string; creativeUrl: string; durationSec: number };
   rewardMb: number;
   expiresAt: string;
+}
+
+/** A sponsored month the member can join by watching the brand's message once. */
+export interface Offer {
+  id: string;
+  sponsor: string;
+  /** Data the month gives, in MB. */
+  mb: number;
+  days: number;
+  durationSec: number;
 }
 
 export interface CreditResult {
@@ -150,6 +162,9 @@ export function createApi(baseUrl: string, getToken: () => string | null, fetchI
     exportData: () => call<Record<string, unknown>>('GET', '/v1/me/export'),
     deleteAccount: () => call<{ deleted: true }>('DELETE', '/v1/me', { confirm: 'DELETE' }),
     startView: () => call<ViewStart>('POST', '/v1/me/views'),
+    offers: () => call<Offer[]>('GET', '/v1/me/offers'),
+    /** Starts a view of the brand's message; completing it (completeView) starts the month. */
+    claimOffer: (campaignId: string) => call<ViewStart>('POST', `/v1/me/offers/${encodeURIComponent(campaignId)}/claim`),
     completeView: (viewId: string, viewToken: string) =>
       call<CreditResult>('POST', `/v1/me/views/${encodeURIComponent(viewId)}/complete`, { viewToken }),
     startPremium: () => call<PremiumStart>('POST', '/v1/me/premium'),

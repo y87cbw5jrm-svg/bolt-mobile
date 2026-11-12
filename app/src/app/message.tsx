@@ -1,10 +1,11 @@
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button, Txt } from '../components/ui';
 import { ApiError, type ViewStart } from '../lib/api';
+import { formatDay, formatMb } from '../lib/format';
 import { useSession } from '../lib/session';
 import { fonts } from '../lib/theme';
 
@@ -12,7 +13,7 @@ type Phase =
   | { kind: 'loading' }
   | { kind: 'playing'; view: ViewStart }
   | { kind: 'crediting'; view: ViewStart }
-  | { kind: 'done'; mb: number }
+  | { kind: 'done'; mb: number; month: { sponsor: string; endsAt: string } | null }
   | { kind: 'error'; text: string };
 
 const PLACEHOLDER = process.env.EXPO_PUBLIC_PLACEHOLDER_CREATIVES === '1';
@@ -33,9 +34,13 @@ const PAPER = '#F2F2EF';
  * Plays one sponsored message. The server decides whether it counts: it issued
  * the view, it checks the full duration has passed, and it credits data once.
  * This screen only reports the end of playback.
+ *
+ * With an `offer` parameter it plays a brand's message to join their sponsored
+ * month; completing it starts the month instead of adding a message's data.
  */
 export default function Message() {
-  const { t, api, setStatus } = useSession();
+  const { t, lang, api, setStatus } = useSession();
+  const { offer } = useLocalSearchParams<{ offer?: string }>();
   const [phase, setPhase] = useState<Phase>({ kind: 'loading' });
   const [elapsed, setElapsed] = useState(0);
 
@@ -45,6 +50,7 @@ export default function Message() {
       if (err.code === 'daily_cap') return t.message.dailyCap;
       if (err.code === 'no_campaign') return t.message.noCampaign;
       if (err.code === 'premium_member') return t.message.premiumNoAds;
+      if (err.code === 'offer_unavailable') return t.message.offerGone;
       if (err.code === 'offline') return t.common.offline;
       return t.common.genericError;
     },
@@ -53,14 +59,13 @@ export default function Message() {
 
   useEffect(() => {
     let alive = true;
-    api
-      .startView()
+    (offer ? api.claimOffer(offer) : api.startView())
       .then((view) => alive && setPhase({ kind: 'playing', view }))
       .catch((err: unknown) => alive && setPhase({ kind: 'error', text: errorText(err) }));
     return () => {
       alive = false;
     };
-  }, [api, errorText]);
+  }, [api, errorText, offer]);
 
   const finish = useCallback(
     async (view: ViewStart) => {
@@ -70,7 +75,8 @@ export default function Message() {
         try {
           const result = await api.completeView(view.viewId, view.viewToken);
           setStatus(result.status);
-          if (result.outcome === 'credited') return setPhase({ kind: 'done', mb: result.mb });
+          if (result.outcome === 'credited') return setPhase({ kind: 'done', mb: result.mb, month: offer ? result.status.sponsoredMonth : null });
+          if (offer) return setPhase({ kind: 'error', text: t.message.offerGone });
           return setPhase({ kind: 'error', text: result.outcome === 'daily_cap' ? t.message.dailyCap : t.message.notCredited });
         } catch (err) {
           if (err instanceof ApiError && err.code === 'too_early' && attempt < 3) {
@@ -81,7 +87,7 @@ export default function Message() {
         }
       }
     },
-    [api, setStatus, t],
+    [api, setStatus, t, offer],
   );
 
   const view = phase.kind === 'playing' || phase.kind === 'crediting' ? phase.view : null;
@@ -127,8 +133,11 @@ export default function Message() {
         {phase.kind === 'done' ? (
           <View style={styles.result}>
             <Txt variant="big" style={{ color: VOLT, textAlign: 'center' }}>
-              {t.message.credited(phase.mb)}
+              {phase.month ? t.message.monthStarted(formatMb(phase.mb, lang)) : t.message.credited(phase.mb)}
             </Txt>
+            {phase.month ? (
+              <Txt style={{ color: PAPER, textAlign: 'center' }}>{t.message.monthStartedNote(phase.month.sponsor, formatDay(phase.month.endsAt, lang))}</Txt>
+            ) : null}
           </View>
         ) : null}
 
@@ -147,7 +156,7 @@ export default function Message() {
             </View>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
               <Txt variant="small" style={{ color: PAPER, opacity: 0.75 }}>
-                {t.message.unlocks(view.rewardMb)}
+                {offer ? t.message.unlocksMonth(formatMb(view.rewardMb, lang)) : t.message.unlocks(view.rewardMb)}
               </Txt>
               <Txt variant="mono" style={{ color: PAPER, fontFamily: fonts.mono }}>
                 {remaining}
