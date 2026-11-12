@@ -42,7 +42,8 @@ export default function Home() {
   const premium = status?.plan === 'premium';
   const month = status?.sponsoredMonth ?? null;
   const profile = status ? t.home.profiles[status.profile] : null;
-  const reward = status?.rewardMbPerMessage ?? 50;
+  // What the next message gives: it depends on what its sponsor pays. 0 when there's none right now.
+  const reward = status?.rewardMbPerMessage ?? 0;
 
   return (
     <Screen onRefresh={pull} refreshing={refreshing}>
@@ -114,7 +115,7 @@ export default function Home() {
             <Txt variant="small">{t.home.dataLeft}</Txt>
             <Txt variant="mono">{formatMb(status.bucketMb, lang)}</Txt>
           </Row>
-          <Meter value={status.bucketMb} max={Math.max(status.bucketMb, reward * 4)} />
+          <Meter value={status.bucketMb} max={Math.max(status.bucketMb, 200)} />
         </View>
       ) : null}
 
@@ -138,7 +139,7 @@ export default function Home() {
       {status && !premium ? (
         <View style={{ gap: 8 }}>
           <Button
-            label={t.home.watch(reward)}
+            label={reward > 0 ? t.home.watch(reward) : t.home.watchPlain}
             kind="volt"
             disabled={status.messagesLeftToday <= 0}
             onPress={() => router.push('/message')}

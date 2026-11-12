@@ -75,7 +75,7 @@ describe('sponsor portal', () => {
 
     const report = await h.app.inject({ method: 'GET', url: `/sponsor/api/campaigns/${mine}/report`, headers: acme.auth });
     const r = report.json();
-    assert.deepEqual(r.groups, [{ ageBand: '18-24', gender: 'female', country: 'NL', finished: 12, mbGiven: 600, revenueCents: 24 }]);
+    assert.deepEqual(r.groups, [{ ageBand: '18-24', gender: 'female', country: 'NL', finished: 12, mbGiven: 108, revenueCents: 24 }]);
     assert.equal(r.otherGroups.finished, 3, 'the three 16-year-old boys are too few to show as a group');
     assert.equal(r.totals.finished, 15);
 

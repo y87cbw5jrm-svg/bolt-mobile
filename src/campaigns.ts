@@ -139,6 +139,7 @@ export class Campaigns {
   create(input: CampaignInput) {
     this.checkInput(input.startsAt ?? null, input.endsAt ?? null, input.minAge ?? 0, input.maxAge ?? null, input.sponsorAccountId ?? null);
     this.checkMonth(input.kind ?? 'views', input.monthMb ?? null, input.monthPriceCents ?? null);
+    this.checkPrice(input.kind ?? 'views', input.cpmCents ?? 0, input.monthMb ?? null, input.monthPriceCents ?? null);
     return this.deps.bolt.addCampaign(input);
   }
 
@@ -171,6 +172,11 @@ export class Campaigns {
     };
     this.checkInput(next.starts_at, next.ends_at, next.min_age, next.max_age, next.sponsor_account_id);
     this.checkMonth(current.kind, next.month_mb, next.month_price_cents);
+    // A price change has to pay for the data. Pausing, dates or targeting never fail on price: if costs
+    // went up since, the campaign just gives less data per message.
+    if (patch.cpmCents !== undefined || patch.monthMb !== undefined || patch.monthPriceCents !== undefined) {
+      this.checkPrice(current.kind, next.cpm_cents, next.month_mb, next.month_price_cents);
+    }
     this.db
       .prepare(
         `UPDATE campaigns SET sponsor = ?, creative_url = ?, duration_sec = ?, category = ?, min_age = ?, max_age = ?, cpm_cents = ?,
@@ -315,6 +321,27 @@ export class Campaigns {
     if (maxAge !== null && maxAge < minAge) throw new BoltError('invalid_ages', 400, 'The maximum age must be at least the minimum age.');
     if (sponsorAccountId && !this.db.prepare('SELECT 1 FROM sponsor_accounts WHERE id = ?').get(sponsorAccountId)) {
       throw new BoltError('unknown_sponsor', 400, 'That sponsor login does not exist.');
+    }
+  }
+
+  /** The free plan pays for itself: a campaign's price has to pay for the data it gives. */
+  private checkPrice(kind: 'views' | 'month', cpmCents: number, monthMb: number | null, monthPriceCents: number | null) {
+    const plan = this.deps.bolt.freePlan;
+    const euros = (cents: number) => `€${(cents / 100).toFixed(2)}`;
+    if (kind === 'views') {
+      const min = plan.checkCpm(cpmCents);
+      if (min !== null) {
+        throw new BoltError(
+          'price_too_low',
+          400,
+          `That price doesn't pay for ${plan.minimumPrices().minMbPerMessage} MB per message. It has to be at least ${euros(min)} per 1,000 views.`,
+        );
+      }
+      return;
+    }
+    const min = plan.checkMonth(monthMb ?? 0, monthPriceCents ?? 0);
+    if (min !== null) {
+      throw new BoltError('price_too_low', 400, `That price doesn't pay for the month's data. It has to be at least ${euros(min)} per member.`);
     }
   }
 

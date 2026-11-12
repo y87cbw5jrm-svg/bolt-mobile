@@ -324,13 +324,15 @@ export function buildApp(
             simId: { type: 'string', minLength: 1 },
             remainingMb: { type: 'integer', minimum: 0 },
             observedAt: { type: 'string' },
+            // MB used at lifeline speed since the previous report: counted as a free-plan cost.
+            lifelineMb: { type: 'integer', minimum: 0 },
           },
         },
       },
     },
     async (req) => {
       internal(req);
-      return bolt.applyNetworkBalance(req.body as { simId: string; remainingMb: number; observedAt: string });
+      return bolt.applyNetworkBalance(req.body as { simId: string; remainingMb: number; observedAt: string; lifelineMb?: number });
     },
   );
 
@@ -391,6 +393,12 @@ export function buildApp(
     app.get('/admin/api/dashboard', { schema: { querystring: { type: 'object', properties: { days: { type: 'integer', minimum: 1, maximum: 365 } } } } }, async (req) => {
       staff(req);
       return admin.dashboard((req.query as { days?: number }).days ?? 30);
+    });
+
+    // Whether the free plan pays for itself over the last 30 days, and the prices campaigns need.
+    app.get('/admin/api/free-plan', async (req) => {
+      staff(req);
+      return bolt.freePlan.report();
     });
 
     app.get('/admin/api/audit', async (req) => {

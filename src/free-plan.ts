@@ -1,0 +1,227 @@
+import type { DatabaseSync } from 'node:sqlite';
+import type { Config } from './config.js';
+import {
+  balanceMc,
+  coveringMargin,
+  dataCostMc,
+  EMPTY_LEDGER,
+  MC_PER_CENT,
+  messageRewardMb,
+  minCpmCents,
+  minMonthPriceCents,
+  netOfVatCents,
+  type FreeLedger,
+} from './core/economics.js';
+import { localDate } from './core/age.js';
+
+/** Where free-plan money goes. Only totals per day: no member ids. */
+export const ACCOUNTS = {
+  revMessages: 'rev_messages',
+  revMonths: 'rev_months',
+  revEsim: 'rev_esim',
+  costMessageData: 'cost_message_data',
+  costMonthData: 'cost_month_data',
+  costWelcome: 'cost_welcome',
+  costEsim: 'cost_esim',
+  costLifeline: 'cost_lifeline',
+  costSms: 'cost_sms',
+  costLines: 'cost_lines',
+} as const satisfies Record<keyof FreeLedger, string>;
+
+export type Account = keyof typeof ACCOUNTS;
+
+const DAY_MS = 86_400_000;
+/** The free plan has to pay for itself over every rolling period of this many days. */
+export const WINDOW_DAYS = 30;
+
+/**
+ * Keeps the free plan paying for itself.
+ *
+ * Every sponsor payment and every free-plan cost is added to a ledger of daily
+ * totals. Data for a message or a sponsored month is sized from what its sponsor
+ * pays, after the margin; the margin covers the costs no single message pays
+ * for (lifeline data, texts, line fees, and eSIMs beyond what their fee paid),
+ * and rises by itself when those costs need more.
+ */
+export class FreePlan {
+  constructor(private readonly deps: { db: DatabaseSync; config: Config; now: () => Date }) {}
+
+  /** Add to today's total. Amounts in millicents; units are MB, texts or eSIMs. */
+  record(account: Account, amountMc: number, units = 0) {
+    if (amountMc === 0 && units === 0) return;
+    const day = localDate(this.deps.now(), this.deps.config.timezone);
+    this.deps.db
+      .prepare(
+        `INSERT INTO free_ledger (day, account, amount_mc, units) VALUES (?, ?, ?, ?)
+         ON CONFLICT (day, account) DO UPDATE SET amount_mc = amount_mc + excluded.amount_mc, units = units + excluded.units`,
+      )
+      .run(day, ACCOUNTS[account], Math.round(amountMc), units);
+  }
+
+  // Shorthands for the places that spend or earn.
+  messageEarned(cpmCents: number) {
+    this.record('revMessages', cpmCents, 1);
+  }
+  messageData(mb: number) {
+    this.record('costMessageData', dataCostMc(mb, this.costs), mb);
+  }
+  monthJoined(priceCents: number, mb: number) {
+    this.record('revMonths', priceCents * MC_PER_CENT, 1);
+    this.record('costMonthData', dataCostMc(mb, this.costs), mb);
+  }
+  esimPaid(amountCents: number) {
+    this.record('revEsim', netOfVatCents(amountCents, this.costs.vatPercent) * MC_PER_CENT, 1);
+  }
+  esimRefunded(amountCents: number) {
+    this.record('revEsim', -netOfVatCents(amountCents, this.costs.vatPercent) * MC_PER_CENT, -1);
+  }
+  esimCreated(welcomeMb: number) {
+    this.record('costEsim', this.costs.esimCents * MC_PER_CENT, 1);
+    this.record('costWelcome', dataCostMc(welcomeMb, this.costs), welcomeMb);
+  }
+  smsSent() {
+    this.record('costSms', this.costs.smsCents * MC_PER_CENT, 1);
+  }
+  lifelineUsed(mb: number) {
+    this.record('costLifeline', dataCostMc(mb, this.costs), mb);
+  }
+
+  /** Charge today's share of the monthly line fee for every free line. Once a day; safe to call on every tick. */
+  accrueLineFees(freeLines: number) {
+    if (this.costs.lineCentsPerMonth <= 0) return;
+    const day = localDate(this.deps.now(), this.deps.config.timezone);
+    const done = this.deps.db.prepare('SELECT 1 FROM free_ledger WHERE day = ? AND account = ?').get(day, ACCOUNTS.costLines);
+    if (done) return;
+    // A row even for zero lines, so the day is marked as charged.
+    this.deps.db
+      .prepare('INSERT INTO free_ledger (day, account, amount_mc, units) VALUES (?, ?, ?, ?)')
+      .run(day, ACCOUNTS.costLines, Math.round((freeLines * this.costs.lineCentsPerMonth * MC_PER_CENT) / 30), freeLines);
+  }
+
+  /** Totals over the last `days` days (today included). */
+  ledger(days = WINDOW_DAYS): { money: FreeLedger; units: FreeLedger } {
+    const since = localDate(new Date(this.deps.now().getTime() - days * DAY_MS), this.deps.config.timezone);
+    const rows = this.deps.db
+      .prepare('SELECT account, SUM(amount_mc) AS mc, SUM(units) AS units FROM free_ledger WHERE day > ? GROUP BY account')
+      .all(since) as { account: string; mc: number; units: number }[];
+    const money: FreeLedger = { ...EMPTY_LEDGER };
+    const units: FreeLedger = { ...EMPTY_LEDGER };
+    for (const [key, account] of Object.entries(ACCOUNTS) as [keyof FreeLedger, string][]) {
+      const row = rows.find((r) => r.account === account);
+      money[key] = row?.mc ?? 0;
+      units[key] = row?.units ?? 0;
+    }
+    return { money, units };
+  }
+
+  /** The margin in force now: the configured one, or more if the shared costs need it. */
+  margin() {
+    return coveringMargin(this.ledger().money, this.costs);
+  }
+
+  /** Data one finished message of a campaign gives now. */
+  rewardForCpm(cpmCents: number, marginPercent = this.margin().marginPercent): number {
+    return messageRewardMb(cpmCents, marginPercent, this.deps.config.mbPerMessage, this.costs);
+  }
+
+  /** Data one AdMob rewarded view gives now, sized from the floor BOLT sets in AdMob. */
+  admobReward(): number {
+    return this.rewardForCpm(this.deps.config.admobFloorEcpmCents);
+  }
+
+  /** The lowest prices a campaign can have, at the configured margin. */
+  minimumPrices() {
+    const { costs, minMbPerMessage } = this.deps.config;
+    return {
+      cpmCents: minCpmCents(minMbPerMessage, costs.marginPercent, costs),
+      monthCentsPerGb: minMonthPriceCents(1000, costs.marginPercent, costs),
+      minMbPerMessage,
+    };
+  }
+
+  /** Whether a message campaign's price pays for at least the minimum data per message. */
+  checkCpm(cpmCents: number): number | null {
+    const { costs, mbPerMessage, minMbPerMessage } = this.deps.config;
+    return messageRewardMb(cpmCents, costs.marginPercent, mbPerMessage, costs) >= minMbPerMessage ? null : minCpmCents(minMbPerMessage, costs.marginPercent, costs);
+  }
+
+  /** Whether a sponsored month's price pays for its data. Returns the minimum price when it doesn't. */
+  checkMonth(monthMb: number, priceCents: number): number | null {
+    const { costs } = this.deps.config;
+    const min = minMonthPriceCents(monthMb, costs.marginPercent, costs);
+    return priceCents >= min ? null : min;
+  }
+
+  /** For the staff dashboard: the last 30 days, and the rules in force. */
+  report() {
+    const { money, units } = this.ledger();
+    const { marginPercent, covered } = coveringMargin(money, this.costs);
+    const cents = (mc: number) => Math.round(mc / MC_PER_CENT);
+    const revenue = cents(money.revMessages + money.revMonths + money.revEsim);
+    return {
+      windowDays: WINDOW_DAYS,
+      revenueCents: { messages: cents(money.revMessages), sponsoredMonths: cents(money.revMonths), esimFees: cents(money.revEsim), total: revenue },
+      costCents: {
+        messageData: cents(money.costMessageData),
+        sponsoredMonthData: cents(money.costMonthData),
+        welcomeData: cents(money.costWelcome),
+        esims: cents(money.costEsim),
+        lifelineData: cents(money.costLifeline),
+        texts: cents(money.costSms),
+        lineFees: cents(money.costLines),
+      },
+      units: {
+        messagesPaid: units.revMessages,
+        monthsJoined: units.revMonths,
+        mbFromMessages: units.costMessageData,
+        mbFromMonths: units.costMonthData,
+        mbLifeline: units.costLifeline,
+        texts: units.costSms,
+        esims: units.costEsim,
+      },
+      balanceCents: cents(balanceMc(money)),
+      configuredMarginPercent: this.costs.marginPercent,
+      marginPercent,
+      covered,
+      rewardAtCpm: [1000, 1500, 2000, 3000].map((cpmCents) => ({ cpmCents, mb: this.rewardForCpm(cpmCents, marginPercent) })),
+      admobRewardMb: this.rewardForCpm(this.deps.config.admobFloorEcpmCents, marginPercent),
+      minimumPrices: this.minimumPrices(),
+      costs: this.costs,
+    };
+  }
+
+  private get costs() {
+    return this.deps.config.costs;
+  }
+}
+
+/**
+ * Settings under which the free plan can't pay for itself by construction.
+ * The server refuses to start in production while any are listed.
+ */
+export function fundingProblems(config: Config): string[] {
+  const { costs } = config;
+  const problems: string[] = [];
+  const welcomeCents = Math.ceil(dataCostMc(config.welcomeBucketMb, costs) / MC_PER_CENT);
+  const esimNet = netOfVatCents(config.esimPriceCents, costs.vatPercent);
+  if (esimNet < costs.esimCents + welcomeCents) {
+    problems.push(
+      `ESIM_PRICE_CENTS (${config.esimPriceCents}, ${esimNet} without VAT) must pay for the eSIM (${costs.esimCents}) and the welcome data (${welcomeCents}).`,
+    );
+  }
+  if (netOfVatCents(config.replacementPriceCents, costs.vatPercent) < costs.esimCents) {
+    problems.push(`ESIM_REPLACEMENT_PRICE_CENTS (${config.replacementPriceCents}) must pay for a new eSIM (${costs.esimCents}) without VAT.`);
+  }
+  if (config.mbPerMessage < config.minMbPerMessage) {
+    problems.push(`MB_PER_MESSAGE (${config.mbPerMessage}) is below MIN_MB_PER_MESSAGE (${config.minMbPerMessage}).`);
+  }
+  if (config.admobAdUnits.length > 0) {
+    const admobMb = messageRewardMb(config.admobFloorEcpmCents, costs.marginPercent, config.mbPerMessage, costs);
+    if (admobMb < config.minMbPerMessage) {
+      problems.push(
+        `ADMOB_FLOOR_ECPM_CENTS (${config.admobFloorEcpmCents}) pays for ${admobMb} MB per ad; at least ${minCpmCents(config.minMbPerMessage, costs.marginPercent, costs)} is needed for ${config.minMbPerMessage} MB.`,
+      );
+    }
+  }
+  return problems;
+}

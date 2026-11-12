@@ -95,15 +95,16 @@ describe('staff console: campaign report', () => {
 
     const r = (await h.app.inject({ method: 'GET', url: `/admin/api/campaigns/${id}/report`, headers: STAFF })).json();
     assert.deepEqual(r.days, [{ day: '2026-11-11', started: 12, finished: 12, revenueCents: 18 }]);
-    assert.deepEqual(r.groups, [{ ageBand: '16-17', gender: 'female', country: 'NL', finished: 10, mbGiven: 500, revenueCents: 15 }]);
-    assert.deepEqual(r.otherGroups, { groups: 1, finished: 2, mbGiven: 100, revenueCents: 3 });
-    assert.deepEqual(r.totals, { started: 12, finished: 12, mbGiven: 600, revenueCents: 18 });
+    // €15 per 1,000 views pays for 7 MB per message (€1.50/GB, 30% margin): 1.5 cents earned, 1.05 cents of data.
+    assert.deepEqual(r.groups, [{ ageBand: '16-17', gender: 'female', country: 'NL', finished: 10, mbGiven: 70, revenueCents: 15 }]);
+    assert.deepEqual(r.otherGroups, { groups: 1, finished: 2, mbGiven: 14, revenueCents: 3 });
+    assert.deepEqual(r.totals, { started: 12, finished: 12, mbGiven: 84, revenueCents: 18 });
 
     const csv = await h.app.inject({ method: 'GET', url: `/admin/api/campaigns/${id}/report.csv`, headers: STAFF });
     assert.match(String(csv.headers['content-type']), /text\/csv/);
     assert.equal(
       csv.body,
-      'age_band,gender,country,finished_views,mb_given,amount_eur\n16-17,female,NL,10,500,0.15\nother groups (fewer than 10 views each),,,2,100,0.03\ntotal,,,12,600,0.18\n',
+      'age_band,gender,country,finished_views,mb_given,amount_eur\n16-17,female,NL,10,70,0.15\nother groups (fewer than 10 views each),,,2,14,0.03\ntotal,,,12,84,0.18\n',
     );
 
     const empty = (await h.app.inject({ method: 'GET', url: `/admin/api/campaigns/${id}/report?from=2026-12-01&to=2026-12-31`, headers: STAFF })).json();
@@ -112,7 +113,7 @@ describe('staff console: campaign report', () => {
 
   it('targets by gender and country, and never by gender for minors', async () => {
     const { h, id } = await withCampaign({
-      sponsor: 'Sports brand', creativeUrl: 'https://cdn.example.invalid/s.mp4', durationSec: 10, category: 'sport', genders: ['female'], countries: ['NL'],
+      sponsor: 'Sports brand', creativeUrl: 'https://cdn.example.invalid/s.mp4', durationSec: 10, category: 'sport', genders: ['female'], countries: ['NL'], cpmCents: 1500,
     });
     assert.equal((await watch(h, (await h.join(20, { gender: 'female' })).auth)).campaign, id);
     assert.equal((await watch(h, (await h.join(20, { gender: 'male' })).auth)).error, 'no_campaign');

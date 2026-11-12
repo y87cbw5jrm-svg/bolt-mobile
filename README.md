@@ -24,8 +24,18 @@ There is no "barred" profile in the code. `decideProfile` in `src/core/policy.ts
 
 ## Rules the code enforces
 
+**The free plan pays for itself** (`src/free-plan.ts`, `src/core/economics.ts`)
+- Sponsors and eSIM fees have to cover everything the free plan costs, without counting premium.
+- **Every MB is paid for when it's given.** A message gives what its sponsor's price per 1,000 views pays for, after a margin BOLT keeps back, never more than `MB_PER_MESSAGE`. At €1.50 per GB and a 30% margin, €15 per 1,000 views pays for 7 MB, and €30 for 14 MB. A campaign whose price can't pay for `MIN_MB_PER_MESSAGE` (5 MB: €10.72 per 1,000 at those costs) can't be added. AdMob rewards are sized the same way from `ADMOB_FLOOR_ECPM_CENTS`, the floor set on the ad units in AdMob.
+- **Sponsored months** must be priced to pay for their data after the margin: at least €2.15 per GB per member at those costs. 2 GB for €5 works; 5 GB for €3 doesn't.
+- **The eSIM fee pays for the eSIM and its welcome data.** The server won't start in production with an eSIM or replacement price that can't, or an AdMob floor below the minimum.
+- **The margin pays for what no single message does**: data used at lifeline speed, texts, line fees, and eSIMs beyond what their fee paid. Every sponsor payment and every cost goes into a ledger of daily totals (no member ids). When those shared costs over the last 30 days need more than the configured margin, the margin goes up by itself, up to 90%, and each message gives less data until the plan is covered again. Campaigns whose price pays for no data at the margin in force aren't shown.
+- The staff console shows, for the last 30 days, what the free plan brought in and cost, the margin in force, and the lowest prices campaigns can have.
+- Costs are settings (`DATA_COST_CENTS_PER_GB`, `ESIM_COST_CENTS`, `SMS_COST_CENTS`, `LINE_COST_CENTS_PER_MONTH`, `VAT_PERCENT`, `FREE_MARGIN_PERCENT`). The defaults are placeholders: set the real numbers from the MVNE contract.
+- **Limit:** lifeline data is used first and reported afterwards. A sudden jump in lifeline use can put a few days in the red before the margin catches up; the margin and what eSIM fees leave over are the buffer.
+
 **The eSIM costs a one-time fee** (`Bolt.orderEsim`, `Bolt.applyOrderEvent`)
-- A new member pays `ESIM_PRICE_CENTS` once (€5.00 by default, including VAT) before their eSIM is created. Set it anywhere from 0 to what covers your costs; 0 gives the eSIM away at sign-up.
+- A new member pays `ESIM_PRICE_CENTS` once (€5.00 by default, including VAT) before their eSIM is created. Without VAT it has to cover the eSIM and its welcome data (see above); 0 gives the eSIM away at sign-up, which is only allowed outside production.
 - Until it's paid there is no eSIM, no data and nothing on the network: sponsored messages, ads and premium all answer `no_esim`.
 - A paid order creates the eSIM and gives the welcome data. If the network is down at that moment, the next tick creates it.
 - A second payment for the same member never creates a second eSIM. The extra order is marked `refund_due` for a manual refund.
@@ -80,14 +90,14 @@ There is no "barred" profile in the code. `decideProfile` in `src/core/policy.ts
 - Targeting uses age range, country and gender only. Gender targeting is profiling, so it never reaches under-18s, and members who keep their gender to themselves are never matched by it.
 
 **Sponsored messages** (`Bolt.startView`, `Bolt.completeView`, `src/verify/admob.ts`)
-- Direct-sold: the server issues the view and a one-time token. Data is credited only if the token matches, the full duration has passed, the view hasn't been used, and it hasn't expired.
+- Direct-sold: the server issues the view and a one-time token. Data is credited only if the token matches, the full duration has passed, the view hasn't been used, and it hasn't expired. How much is fixed when the view starts, from the campaign's price (see "The free plan pays for itself"), and the app shows it before the message plays.
 - AdMob: the server-side verification callback is checked against Google's ECDSA keys. The `ad_unit` must be one of BOLT's own: Google signs every publisher's callbacks with the same keys, so a valid signature alone isn't enough.
 - Every credit is idempotent by transaction id, so replays credit nothing.
 - A daily cap per member, counted in Amsterdam days.
 - Premium members get no messages and earn no ad data.
 
 **Sponsored months** (`Bolt.offers`, `Bolt.claimOffer`, `Bolt.completeView`)
-- A second way for brands to pay: a brand pays for a member's month of data, for example 5 GB at full speed for €3 per member. Staff set it up as a campaign of kind `month` with the data per member (`monthMb`) and the price per member (`monthPriceCents`).
+- A second way for brands to pay: a brand pays for a member's month of data, for example 2 GB at full speed for €5 per member. Staff set it up as a campaign of kind `month` with the data per member (`monthMb`) and the price per member (`monthPriceCents`).
 - A member joins by watching the brand's message once, through the same server-issued view and token as any message. Only when it has fully played does the month start: the data is credited and the line runs at full speed (`SPONSORED_MAX`) for 30 days while there is data left. Data earned from other messages in that month runs at full speed too.
 - During the month, that brand's other messages come first in the member's rotation.
 - One month at a time, each brand's month once per member, never for premium members or before the eSIM. Joining doesn't count towards the day's message cap.
@@ -161,7 +171,7 @@ Internal (header `Authorization: Bearer $INTERNAL_TOKEN`), for the payment and n
 | --- | --- | --- |
 | `POST` | `/internal/order-events` | `{ eventId, orderId, type: order.paid \| order.failed }` |
 | `POST` | `/internal/payment-events` | `{ eventId, memberId, type: payment.succeeded \| payment.failed \| subscription.cancelled, paidThrough? }` |
-| `POST` | `/internal/network-events` | `{ simId, remainingMb, observedAt }` |
+| `POST` | `/internal/network-events` | `{ simId, remainingMb, observedAt, lifelineMb? }`. `lifelineMb`: MB used at lifeline speed since the last report, counted as a free-plan cost |
 
 ## Staff console
 
@@ -173,7 +183,7 @@ npm run staff -- list
 npm run staff -- disable stf_...        # her token stops working at once
 ```
 
-- **Pilot**: the three numbers that decide the pilot (sponsor revenue and data given per free member per month, premium share), plus members, sponsored months, eSIM fees and premium payments for the last 7, 30 or 90 days.
+- **Pilot**: whether the free plan paid for itself over the last 30 days (what it brought in and cost, the margin in force, the data a message gives at common prices, and the lowest prices campaigns can have); then the three numbers that decide the pilot (sponsor revenue and data given per free member per month, premium share), plus members, sponsored months, eSIM fees and premium payments for the last 7, 30 or 90 days.
 - **Campaigns**: add a campaign of messages (price per 1,000 finished views, budget in views) or a sponsored month (data and price per member, budget in members), with dates, targeting (age range, countries, genders) and the sponsor login that may see it; pause and resume. A campaign stops by itself when it ends or its budget is used.
 - **Report**: exactly what the sponsor sees: totals per day, and per age group, gender and country with small groups folded together, plus a CSV for the invoice.
 - **Sponsors**: create a login for an advertiser (the token is shown once) or disable one.
@@ -181,7 +191,7 @@ npm run staff -- disable stf_...        # her token stops working at once
 - **Refunds**: refund duplicate eSIM payments through the payment provider.
 - **Audit**: who on the staff searched or opened which member, refunded what, or changed which campaign or sponsor login. Searched phone numbers are not stored, only the members found.
 
-The console calls `/admin/api/*` with the same token: `me`, `audit`, `dashboard`, `campaigns` (GET, POST, PATCH), `campaigns/:id/report` and `report.csv`, `sponsors` (GET, POST, `:id/disable`), `members?q=`, `members/:id`, `refunds`, `orders/:id/refund`.
+The console calls `/admin/api/*` with the same token: `me`, `audit`, `dashboard`, `free-plan`, `campaigns` (GET, POST, PATCH), `campaigns/:id/report` and `report.csv`, `sponsors` (GET, POST, `:id/disable`), `members?q=`, `members/:id`, `refunds`, `orders/:id/refund`.
 
 ## Run it
 

@@ -1,3 +1,5 @@
+import { MAX_MARGIN_PERCENT, type CostModel } from './core/economics.js';
+
 export interface Config {
   port: number;
   host: string;
@@ -7,7 +9,17 @@ export interface Config {
   /** Youngest age that can join. Under 16 also needs a parent's consent. */
   minAge: number;
   welcomeBucketMb: number;
+  /** The most data one message can give. What it actually gives is what its sponsor's price pays for (see costs). */
   mbPerMessage: number;
+  /** A campaign must pay for at least this much data per message, or it can't be added. */
+  minMbPerMessage: number;
+  /**
+   * The least BOLT earns per 1,000 AdMob rewarded views, in cents. AdMob rewards are sized from it,
+   * so set the same floor on BOLT's ad units in AdMob.
+   */
+  admobFloorEcpmCents: number;
+  /** What the free plan costs BOLT, and the margin it keeps. See src/core/economics.ts. */
+  costs: CostModel;
   /** One-off data given when a premium payment fails and the member has no bucket left. 0 turns it off. */
   courtesyBucketMb: number;
   dailyMessageCap: number;
@@ -57,6 +69,12 @@ function int(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
   return value;
 }
 
+function percent(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
+  const value = int(env, name, fallback);
+  if (value > MAX_MARGIN_PERCENT) throw new Error(`${name} can be at most ${MAX_MARGIN_PERCENT}, got ${value}`);
+  return value;
+}
+
 function list(env: NodeJS.ProcessEnv, name: string, fallback: string[]): string[] {
   const raw = env[name];
   if (raw === undefined || raw === '') return fallback;
@@ -86,6 +104,16 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     minAge,
     welcomeBucketMb: int(env, 'WELCOME_BUCKET_MB', 50),
     mbPerMessage: int(env, 'MB_PER_MESSAGE', 50),
+    minMbPerMessage: int(env, 'MIN_MB_PER_MESSAGE', 5),
+    admobFloorEcpmCents: int(env, 'ADMOB_FLOOR_ECPM_CENTS', 1500),
+    costs: {
+      dataCentsPerGb: int(env, 'DATA_COST_CENTS_PER_GB', 150),
+      esimCents: int(env, 'ESIM_COST_CENTS', 100),
+      smsCents: int(env, 'SMS_COST_CENTS', 8),
+      lineCentsPerMonth: int(env, 'LINE_COST_CENTS_PER_MONTH', 0),
+      vatPercent: int(env, 'VAT_PERCENT', 21),
+      marginPercent: percent(env, 'FREE_MARGIN_PERCENT', 30),
+    },
     courtesyBucketMb: int(env, 'COURTESY_BUCKET_MB', 50),
     dailyMessageCap: int(env, 'DAILY_MESSAGE_CAP', 6),
     premiumPriceCents: int(env, 'PREMIUM_PRICE_CENTS', 2000),

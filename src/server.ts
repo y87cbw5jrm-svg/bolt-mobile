@@ -9,6 +9,7 @@ import { MolliePayments } from './gateways/mollie.js';
 import { FakeNetwork } from './gateways/network.js';
 import { FakePayments } from './gateways/payments.js';
 import { FakeSms } from './gateways/sms.js';
+import { fundingProblems } from './free-plan.js';
 import { buildApp } from './http.js';
 import { developmentVault, Vault } from './vault.js';
 import { HttpAdmobKeyStore } from './verify/admob.js';
@@ -29,6 +30,13 @@ class LoggingSms extends FakeSms {
 const config = loadConfig();
 if (process.env.NODE_ENV === 'production' && (!config.dataEncryptionKey || !config.dataIndexKey)) {
   throw new Error('DATA_ENCRYPTION_KEY and DATA_INDEX_KEY are required in production.');
+}
+// The free plan has to pay for itself. Prices that can't, by construction, stop a production start.
+const problems = fundingProblems(config);
+if (problems.length > 0) {
+  const text = `The free plan can't pay for itself with these settings:\n- ${problems.join('\n- ')}`;
+  if (process.env.NODE_ENV === 'production') throw new Error(text);
+  console.warn(text);
 }
 const vault =
   config.dataEncryptionKey && config.dataIndexKey ? Vault.fromBase64(config.dataEncryptionKey, config.dataIndexKey) : developmentVault();

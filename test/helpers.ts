@@ -20,6 +20,8 @@ export const INTERNAL = { authorization: 'Bearer internal-test-token' };
 export const STAFF = { authorization: 'Bearer admin-test-token' };
 export const ADMOB_UNIT = '1111111111';
 export const HOUR = 3_600_000;
+/** €200 per 1,000 views: pays for MB_PER_MESSAGE even at the highest margin. */
+export const RICH_CPM = 200_000;
 
 /** A birth date that makes someone `age` years old on `today`. */
 export function bornYearsAgo(age: number, today = '2026-11-11'): string {
@@ -46,6 +48,8 @@ export function harness(overrides: Partial<Config> = {}, opts: { mollie?: boolea
     databasePath: ':memory:',
     internalToken: 'internal-test-token',
     admobAdUnits: [ADMOB_UNIT],
+    // AdMob rewards are sized from this floor; high enough here for the full 50 MB.
+    admobFloorEcpmCents: RICH_CPM,
     ...overrides,
   };
   const db = openDatabase(':memory:');
@@ -89,8 +93,9 @@ export function harness(overrides: Partial<Config> = {}, opts: { mollie?: boolea
   );
   const app = buildApp(bolt, config, { mollie, admin, campaigns, staffAccounts, privacy });
 
-  bolt.addCampaign({ id: 'cmp_bikes', sponsor: 'Bike repair (example)', creativeUrl: 'https://cdn.example.invalid/a.mp4', durationSec: 15, category: 'retail' });
-  bolt.addCampaign({ id: 'cmp_beer', sponsor: 'Brewery (example)', creativeUrl: 'https://cdn.example.invalid/b.mp4', durationSec: 15, category: 'alcohol', minAge: 18 });
+  // Priced high enough that each message pays for the full 50 MB whatever the margin (see src/free-plan.ts).
+  bolt.addCampaign({ id: 'cmp_bikes', sponsor: 'Bike repair (example)', creativeUrl: 'https://cdn.example.invalid/a.mp4', durationSec: 15, category: 'retail', cpmCents: RICH_CPM });
+  bolt.addCampaign({ id: 'cmp_beer', sponsor: 'Brewery (example)', creativeUrl: 'https://cdn.example.invalid/b.mp4', durationSec: 15, category: 'alcohol', minAge: 18, cpmCents: RICH_CPM });
 
   // Each test member signs up from their own phone, so per-sender limits don't pile up across them.
   let phones = 0;

@@ -139,9 +139,10 @@
   // -------------------------------------------------------------- dashboard
   function dashboard(days) {
     days = days || 30;
-    api('/admin/api/dashboard?days=' + days).then(function (d) {
+    Promise.all([api('/admin/api/dashboard?days=' + days), api('/admin/api/free-plan')]).then(function (res) {
+      var d = res[0], f = res[1];
       var tile = function (v, k) { return '<div class="tile"><span class="v">' + v + '</span><span class="k">' + esc(k) + '</span></div>'; };
-      main.innerHTML =
+      main.innerHTML = freePlan(f) +
         '<div class="row"><h2>Pilot numbers</h2><span class="muted">last</span>' +
         '<select id="days">' + [7, 30, 90].map(function (n) { return '<option' + (n === days ? ' selected' : '') + '>' + n + '</option>'; }).join('') + '</select>' +
         '<span class="muted">days</span></div>' +
@@ -168,6 +169,35 @@
     }).catch(fail);
   }
 
+  /** Whether the free plan paid for itself over the last 30 days, without premium. */
+  function freePlan(f) {
+    var row = function (k, v) { return '<tr><td>' + esc(k) + '</td><td class="num">' + euros(v) + '</td></tr>'; };
+    var c = f.costCents, r = f.revenueCents;
+    return '<h2>Does the free plan pay for itself?</h2>' +
+      '<div class="notice' + (f.covered && f.balanceCents >= 0 ? '' : ' bad') + '">' +
+      (f.covered && f.balanceCents >= 0
+        ? 'Yes. Over the last ' + f.windowDays + ' days sponsors and eSIM fees paid for all free data, eSIMs, texts and line fees. Premium is not counted.'
+        : 'No. The free plan cost more than sponsors and eSIM fees brought in. Messages now give less data (margin ' + f.marginPercent + '%). ' +
+          (f.covered ? 'That should cover it within days.' : 'Even the highest margin is not enough: raise campaign prices or the eSIM price, or lower costs.')) +
+      '</div><div class="tiles">' +
+      '<div class="tile"><span class="v">' + euros(f.balanceCents) + '</span><span class="k">Left over, last ' + f.windowDays + ' days</span></div>' +
+      '<div class="tile"><span class="v">' + f.marginPercent + '%</span><span class="k">Margin in force (set: ' + f.configuredMarginPercent + '%)</span></div>' +
+      '<div class="tile"><span class="v">' + f.rewardAtCpm.map(function (x) { return x.mb; }).join(' · ') + ' MB</span><span class="k">Per message at ' +
+        f.rewardAtCpm.map(function (x) { return euros(x.cpmCents); }).join(' · ') + ' per 1,000</span></div>' +
+      '<div class="tile"><span class="v">' + euros(f.minimumPrices.cpmCents) + '</span><span class="k">Lowest campaign price per 1,000 (' + f.minimumPrices.minMbPerMessage + ' MB)</span></div>' +
+      '<div class="tile"><span class="v">' + euros(f.minimumPrices.monthCentsPerGb) + '</span><span class="k">Lowest sponsored-month price per GB per member</span></div>' +
+      '</div><div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(260px,1fr))">' +
+      '<table><thead><tr><th>Brought in</th><th class="num"></th></tr></thead><tbody>' +
+      row('Sponsored messages (' + num(f.units.messagesPaid) + ')', r.messages) + row('Sponsored months (' + num(f.units.monthsJoined) + ')', r.sponsoredMonths) +
+      row('eSIM fees, without VAT', r.esimFees) + '<tr><th>Total</th><th class="num">' + euros(r.total) + '</th></tr></tbody></table>' +
+      '<table><thead><tr><th>Cost</th><th class="num"></th></tr></thead><tbody>' +
+      row('Data from messages (' + num(f.units.mbFromMessages) + ' MB)', c.messageData) + row('Data from sponsored months (' + num(f.units.mbFromMonths) + ' MB)', c.sponsoredMonthData) +
+      row('Welcome data', c.welcomeData) + row('eSIMs (' + num(f.units.esims) + ')', c.esims) + row('Lifeline data (' + num(f.units.mbLifeline) + ' MB)', c.lifelineData) +
+      row('Texts (' + num(f.units.texts) + ')', c.texts) + row('Line fees', c.lineFees) + '</tbody></table></div>' +
+      '<p class="muted">Data is counted at ' + euros(f.costs.dataCentsPerGb) + ' per GB as soon as it is given, used or not. Each message gives what its sponsor pays for after the margin; ' +
+      'the margin pays for lifeline data, texts and line fees, and goes up by itself when they need more.</p>';
+  }
+
   // -------------------------------------------------------------- campaigns
   var CATEGORIES = ['retail', 'education', 'food', 'entertainment', 'sport', 'travel', 'finance', 'public', 'alcohol', 'gambling', 'tobacco', 'vaping'];
 
@@ -178,8 +208,8 @@
   }
 
   function campaigns() {
-    Promise.all([api('/admin/api/campaigns'), api('/admin/api/sponsors')]).then(function (res) {
-      var list = res[0], sponsors = res[1];
+    Promise.all([api('/admin/api/campaigns'), api('/admin/api/sponsors'), api('/admin/api/free-plan')]).then(function (res) {
+      var list = res[0], sponsors = res[1], minimum = res[2].minimumPrices;
       var sponsorName = {};
       sponsors.forEach(function (a) { sponsorName[a.id] = a.name; });
       main.innerHTML =
@@ -211,9 +241,9 @@
         '<label>Countries (optional, e.g. NL, BE)<input name="countries" placeholder="all"></label>' +
         '<fieldset style="border:1px solid var(--line);border-radius:8px;padding:6px 10px"><legend class="muted" style="font-size:13px">Genders (optional, 18+ only)</legend>' +
         ['female', 'male', 'other'].map(function (g) { return '<label style="display:inline-flex;gap:6px;margin-right:10px;color:var(--ink)"><input type="checkbox" name="genders" value="' + g + '">' + GENDER[g] + '</label>'; }).join('') + '</fieldset>' +
-        '<label data-kind="views">€ per 1,000 finished views<input name="cpm" type="number" min="0" step="0.01" value="15.00"></label>' +
-        '<label data-kind="month" hidden>Data per member (GB, 30 days at full speed)<input name="monthGb" type="number" min="0.1" step="0.1" value="5"></label>' +
-        '<label data-kind="month" hidden>€ per member who joins<input name="monthPrice" type="number" min="0.01" step="0.01" value="3.00"></label>' +
+        '<label data-kind="views">€ per 1,000 finished views (at least ' + euros(minimum.cpmCents) + ')<input name="cpm" type="number" min="0" step="0.01" value="15.00"></label>' +
+        '<label data-kind="month" hidden>Data per member (GB, 30 days at full speed)<input name="monthGb" type="number" min="0.1" step="0.1" value="2"></label>' +
+        '<label data-kind="month" hidden>€ per member who joins (at least ' + euros(minimum.monthCentsPerGb) + ' per GB)<input name="monthPrice" type="number" min="0.01" step="0.01" value="5.00"></label>' +
         '<label>Starts (optional)<input name="startsAt" type="date"></label>' +
         '<label>Ends (optional)<input name="endsAt" type="date"></label>' +
         '<label><span id="budget-label">Budget in finished views (optional)</span><input name="maxViews" type="number" min="1"></label>' +

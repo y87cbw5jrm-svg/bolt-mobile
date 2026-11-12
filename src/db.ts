@@ -169,11 +169,23 @@ CREATE TABLE IF NOT EXISTS views (
   token_hash    TEXT NOT NULL,
   started_at    TEXT NOT NULL,
   duration_sec  INTEGER NOT NULL,
+  -- The data promised when the view started, sized from the sponsor's price (see src/free-plan.ts).
+  reward_mb     INTEGER NOT NULL DEFAULT 0,
   -- Operational only (who may complete which view, rotation). Reports come from campaign_stats.
   completed_at  TEXT
 );
 CREATE INDEX IF NOT EXISTS views_started ON views(started_at);
 CREATE INDEX IF NOT EXISTS views_member_started ON views(member_id, started_at);
+
+-- Free-plan money per day: what sponsors and eSIM fees brought in, and what the free plan cost.
+-- Totals only, no member ids. Amounts in millicents (1/1000 cent). See src/free-plan.ts.
+CREATE TABLE IF NOT EXISTS free_ledger (
+  day        TEXT NOT NULL,
+  account    TEXT NOT NULL,
+  amount_mc  INTEGER NOT NULL DEFAULT 0,
+  units      INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (day, account)
+);
 
 -- One login per staff member, created on the server (npm run staff -- add "Name").
 CREATE TABLE IF NOT EXISTS staff_accounts (
@@ -204,7 +216,7 @@ CREATE TABLE IF NOT EXISTS events (
 `;
 
 /** Bump when SCHEMA changes in a way CREATE TABLE IF NOT EXISTS can't apply to an existing file. */
-const SCHEMA_VERSION = 10;
+const SCHEMA_VERSION = 11;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);

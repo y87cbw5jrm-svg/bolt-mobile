@@ -14,6 +14,7 @@ import {
 import { loginCodeSms, recoveryCodeSms, replacementRequestedSms, SMS, type Lang } from './core/messages.js';
 import { normalizePhone } from './core/phone.js';
 import { decideProfile, isPremium, type LineState, type Profile } from './core/policy.js';
+import { FreePlan } from './free-plan.js';
 import { applyPaymentEvent, premiumEndsAt, type PaymentEvent, type Subscription, type SubscriptionStatus } from './core/subscription.js';
 import { randomInt } from 'node:crypto';
 import { hashToken, newId, newToken, safeEqual } from './core/tokens.js';
@@ -181,6 +182,7 @@ interface ViewRow {
   token_hash: string;
   started_at: string;
   duration_sec: number;
+  reward_mb: number;
   completed_at: string | null;
 }
 
@@ -215,10 +217,13 @@ export const toCampaign = (r: CampaignRow): Campaign => ({
 export class Bolt {
   private readonly db: DatabaseSync;
   private readonly config: Config;
+  /** Keeps the free plan paying for itself: sizes rewards and records free-plan money. */
+  readonly freePlan: FreePlan;
 
   constructor(private readonly deps: BoltDeps) {
     this.db = deps.db;
     this.config = deps.config;
+    this.freePlan = new FreePlan({ db: deps.db, config: deps.config, now: () => this.now() });
   }
 
   private get vault(): Vault {
@@ -302,7 +307,7 @@ export class Bolt {
    */
   async applyOrderEvent(input: { eventId: string; orderId: string; type: 'order.paid' | 'order.failed'; paymentRef?: string }) {
     const order = this.db.prepare('SELECT * FROM esim_orders WHERE id = ?').get(input.orderId) as
-      | { id: string; member_id: string; status: string; kind: 'esim' | 'replacement' }
+      | { id: string; member_id: string; status: string; kind: 'esim' | 'replacement'; amount_cents: number }
       | undefined;
     if (!order) throw new BoltError('unknown_order', 404, 'Order not found.');
     const now = this.now().toISOString();
@@ -330,6 +335,7 @@ export class Bolt {
       };
       const markPaid = () => {
         this.db.prepare("UPDATE esim_orders SET status = 'paid', paid_at = ?, payment_ref = ? WHERE id = ?").run(now, input.paymentRef ?? null, order.id);
+        this.freePlan.esimPaid(order.amount_cents);
         this.logEvent(order.member_id, 'order.paid', { orderId: order.id, kind: order.kind });
       };
       if (!member || member.deleted_at) return refundDue();
@@ -417,7 +423,14 @@ export class Bolt {
     if (!r) throw new BoltError('no_replacement', 409, 'There is no new eSIM waiting.');
     transaction(this.db, () => {
       this.db.prepare("UPDATE esim_replacements SET status = 'cancelled' WHERE id = ?").run(r.id);
-      if (r.order_id) this.db.prepare("UPDATE esim_orders SET status = 'refund_due' WHERE id = ? AND status = 'paid'").run(r.order_id);
+      if (r.order_id) {
+        const paid = this.db.prepare("SELECT amount_cents FROM esim_orders WHERE id = ? AND status = 'paid'").get(r.order_id) as { amount_cents: number } | undefined;
+        if (paid) {
+          this.db.prepare("UPDATE esim_orders SET status = 'refund_due' WHERE id = ?").run(r.order_id);
+          // It will be refunded: no longer money the free plan has.
+          this.freePlan.esimRefunded(paid.amount_cents);
+        }
+      }
       this.logEvent(memberId, 'replacement.cancelled', { replacementId: r.id });
     });
     return this.status(memberId);
@@ -439,6 +452,7 @@ export class Bolt {
             .prepare('UPDATE members SET sim_id = ?, activation_code_enc = ?, applied_profile = NULL WHERE id = ?')
             .run(next.simId, this.vault.seal('activation_code', next.activationCode), r.member_id);
           this.db.prepare("UPDATE esim_replacements SET status = 'done', done_at = ? WHERE id = ?").run(at, r.id);
+          this.freePlan.esimCreated(0);
           this.logEvent(r.member_id, 'replacement.done', { from: r.sim_id, to: next.simId });
         });
         await this.reconcile(r.member_id);
@@ -487,7 +501,8 @@ export class Bolt {
       sponsoredMonth: month ? { sponsor: month.sponsor, endsAt: month.endsAt } : null,
       isMinor: ageOn(m.birth_date, this.today()) < ADULT_AGE,
       messagesLeftToday: premium || !hasSim ? 0 : Math.max(0, this.config.dailyMessageCap - this.adCreditsToday(memberId)),
-      rewardMbPerMessage: this.config.mbPerMessage,
+      // What the next message would give: it depends on what its sponsor pays.
+      rewardMbPerMessage: premium || !hasSim ? 0 : (this.nextMessage(m)?.rewardMb ?? 0),
     };
   }
 
@@ -503,16 +518,27 @@ export class Bolt {
       throw new BoltError('daily_cap', 429, `You've watched today's ${this.config.dailyMessageCap} messages. More tomorrow.`);
     }
 
-    const campaigns = this.runningCampaignsFor(m, 'views');
-    if (campaigns.length === 0) throw new BoltError('no_campaign', 404, 'No sponsored messages are available right now.');
+    const next = this.nextMessage(m);
+    if (!next) throw new BoltError('no_campaign', 404, 'No sponsored messages are available right now.');
+    return this.beginView(m, next.campaign, next.rewardMb);
+  }
 
-    // During a sponsored month, that brand's messages come first. Otherwise: the one seen least today.
-    const month = this.activeSponsoredMonth(memberId);
-    const shown = this.viewsToday(memberId);
+  /**
+   * The message this member would get next, and the data it gives. Each message gives what its
+   * sponsor's price pays for after the margin, so a campaign whose price pays for nothing right
+   * now isn't shown. During a sponsored month that brand's messages come first; otherwise the
+   * one seen least today.
+   */
+  private nextMessage(m: MemberRow): { campaign: Campaign; rewardMb: number } | null {
+    const margin = this.freePlan.margin().marginPercent;
+    const payable = this.runningCampaignsFor(m, 'views')
+      .map((campaign) => ({ campaign, rewardMb: this.freePlan.rewardForCpm(campaign.cpmCents, margin) }))
+      .filter((c) => c.rewardMb > 0);
+    const month = this.activeSponsoredMonth(m.id);
+    const shown = this.viewsToday(m.id);
     const first = (c: Campaign) => (month?.sponsorAccountId && c.sponsorAccountId === month.sponsorAccountId ? 0 : 1);
-    const [campaign] = [...campaigns].sort((a, b) => first(a) - first(b) || (shown.get(a.id) ?? 0) - (shown.get(b.id) ?? 0));
-    if (!campaign) throw new BoltError('no_campaign', 404, 'No sponsored messages are available right now.');
-    return this.beginView(m, campaign, this.config.mbPerMessage);
+    const [next] = payable.sort((a, b) => first(a.campaign) - first(b.campaign) || (shown.get(a.campaign.id) ?? 0) - (shown.get(b.campaign.id) ?? 0));
+    return next ?? null;
   }
 
   // ------------------------------------------------------ sponsored months
@@ -554,6 +580,7 @@ export class Bolt {
         .run(newId('spm'), memberId, campaign.id, now.toISOString(), new Date(now.getTime() + SPONSORED_MONTH_DAYS * 86_400_000).toISOString());
       this.insertCredit(memberId, `month:${viewId}`, 'sponsor_month', 'credited', mb, now);
       this.db.prepare('UPDATE members SET bucket_mb = bucket_mb + ?, bucket_updated_at = ? WHERE id = ?').run(mb, now.toISOString(), memberId);
+      this.freePlan.monthJoined(campaign.monthPriceCents ?? 0, mb);
       this.logEvent(memberId, 'sponsored_month.started', { campaignId: campaign.id });
       return { outcome: 'credited' as const, mb };
     });
@@ -589,8 +616,8 @@ export class Bolt {
     const viewToken = newToken();
     transaction(this.db, () => {
       this.db
-        .prepare('INSERT INTO views (id, member_id, campaign_id, token_hash, started_at, duration_sec) VALUES (?, ?, ?, ?, ?, ?)')
-        .run(viewId, m.id, campaign.id, hashToken(viewToken), now.toISOString(), campaign.durationSec);
+        .prepare('INSERT INTO views (id, member_id, campaign_id, token_hash, started_at, duration_sec, reward_mb) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .run(viewId, m.id, campaign.id, hashToken(viewToken), now.toISOString(), campaign.durationSec, rewardMb);
       this.countForSponsor(campaign.id, viewer, { started: 1, finished: 0, mb: 0 });
     });
     return {
@@ -624,11 +651,13 @@ export class Bolt {
     const result =
       campaign.kind === 'month'
         ? await this.startSponsoredMonth(memberId, campaign, viewId)
-        : await this.creditAd(memberId, 'direct', `view:${viewId}`);
+        : await this.creditAd(memberId, 'direct', `view:${viewId}`, view.reward_mb);
     // A sponsored month counts as finished (and billed) only when the month actually started.
     if (result.outcome === 'credited' || campaign.kind === 'views') {
       this.countForSponsor(view.campaign_id, this.viewer(this.member(memberId)), { started: 0, finished: 1, mb: result.mb });
     }
+    // The sponsor pays for every finished message, whether or not it added data.
+    if (campaign.kind === 'views') this.freePlan.messageEarned(campaign.cpmCents);
     return result;
   }
 
@@ -647,7 +676,9 @@ export class Bolt {
     if (!this.config.admobAdUnits.includes(reward.adUnit)) {
       throw new BoltError('unknown_ad_unit', 403, 'This ad unit does not belong to BOLT.');
     }
-    const result = await this.creditAd(reward.userId, 'admob', `admob:${reward.transactionId}`);
+    // Sized from the floor BOLT sets in AdMob, so what AdMob pays always covers the data.
+    const result = await this.creditAd(reward.userId, 'admob', `admob:${reward.transactionId}`, this.freePlan.admobReward());
+    if (result.outcome !== 'duplicate') this.freePlan.messageEarned(this.config.admobFloorEcpmCents);
     return { outcome: result.outcome, mb: result.mb };
   }
 
@@ -658,12 +689,14 @@ export class Bolt {
    * to the bucket are ignored. When the bucket runs out the member drops to
    * LIFELINE_128K and gets a service text; they are never disconnected.
    */
-  async applyNetworkBalance(input: { simId: string; remainingMb: number; observedAt: string }) {
+  async applyNetworkBalance(input: { simId: string; remainingMb: number; observedAt: string; lifelineMb?: number }) {
     const stored = this.db.prepare('SELECT * FROM members WHERE sim_id = ? AND deleted_at IS NULL').get(input.simId) as StoredMember | undefined;
     const m = stored ? this.open(stored) : undefined;
     if (!m) throw new BoltError('unknown_sim', 404, 'No member has that SIM.');
     const observed = Date.parse(input.observedAt);
     if (Number.isNaN(observed)) throw new BoltError('invalid_observed_at', 400, 'observedAt must be an ISO timestamp.');
+    // Data used at lifeline speed since the last report: a free-plan cost no message pays for.
+    if (input.lifelineMb && input.lifelineMb > 0) this.freePlan.lifelineUsed(input.lifelineMb);
     if (observed < Date.parse(m.bucket_updated_at)) return { applied: false, reason: 'stale', status: this.status(m.id) };
 
     const now = this.now();
@@ -826,7 +859,15 @@ export class Bolt {
     const retries = await this.runDueRetries();
     const replacements = await this.processReplacements();
     const sync = await this.reconcileAll();
+    this.freePlan.accrueLineFees(this.freeLineCount());
     return { retries, replacements, ...sync };
+  }
+
+  /** Lines with an eSIM that aren't on premium: the ones the free plan pays the line fee for. */
+  private freeLineCount(): number {
+    const lines = this.db.prepare('SELECT id FROM members WHERE sim_id IS NOT NULL AND deleted_at IS NULL').all() as { id: string }[];
+    const now = this.now();
+    return lines.filter((l) => !isPremium(this.premiumEnds(this.subscription(l.id)), now)).length;
   }
 
   // ------------------------------------------------------------------ login
@@ -876,6 +917,7 @@ export class Bolt {
     const { challengeId, code } = this.newChallenge('recovery_phone', phone, memberId);
     try {
       await this.deps.sms.send(phone, recoveryCodeSms(code, input.lang));
+      this.freePlan.smsSent();
     } catch {
       throw new BoltError('sms_unavailable', 503, "We couldn't send the text right now. Try again in a few minutes.");
     }
@@ -928,7 +970,7 @@ export class Bolt {
 
   // ---------------------------------------------------------------- helpers
 
-  private async creditAd(memberId: string, source: 'admob' | 'direct', transactionId: string) {
+  private async creditAd(memberId: string, source: 'admob' | 'direct', transactionId: string, rewardMb: number) {
     const now = this.now();
     const result = transaction(this.db, () => {
       if (this.db.prepare('SELECT 1 FROM credits WHERE transaction_id = ?').get(transactionId)) {
@@ -936,7 +978,7 @@ export class Bolt {
       }
       const member = this.member(memberId);
       let outcome: CreditOutcome = 'credited';
-      let mb = this.config.mbPerMessage;
+      let mb = rewardMb;
       if (!member.sim_id) {
         outcome = 'not_eligible';
         mb = 0;
@@ -952,6 +994,7 @@ export class Bolt {
         this.db
           .prepare('UPDATE members SET bucket_mb = bucket_mb + ?, bucket_updated_at = ? WHERE id = ?')
           .run(mb, now.toISOString(), memberId);
+        this.freePlan.messageData(mb);
       }
       return { outcome, mb };
     });
@@ -971,7 +1014,7 @@ export class Bolt {
     }
     const now = this.now();
     transaction(this.db, () => {
-      this.db
+      const set = this.db
         .prepare(
           `UPDATE members SET sim_id = ?, msisdn_enc = ?, msisdn_idx = ?, activation_code_enc = ?, bucket_mb = bucket_mb + ?, bucket_updated_at = ?
            WHERE id = ? AND sim_id IS NULL`,
@@ -985,9 +1028,11 @@ export class Bolt {
           now.toISOString(),
           memberId,
         );
+      if (Number(set.changes) !== 1) return;
       if (this.config.welcomeBucketMb > 0) {
         this.insertCredit(memberId, `welcome:${memberId}`, 'welcome', 'credited', this.config.welcomeBucketMb, now);
       }
+      this.freePlan.esimCreated(this.config.welcomeBucketMb);
       this.logEvent(memberId, 'esim.provisioned', { simId: esim.simId });
     });
     await this.reconcile(memberId);
@@ -1045,6 +1090,7 @@ export class Bolt {
   private async sendExternalSms(memberId: string, to: string, text: string) {
     try {
       await this.deps.sms.send(to, text);
+      this.freePlan.smsSent();
     } catch (err) {
       this.logEvent(memberId, 'sms.failed', { error: String(err) });
     }
@@ -1218,6 +1264,7 @@ export class Bolt {
     if (!m.sim_id) return;
     try {
       await this.deps.network.sendServiceSms(m.sim_id, text);
+      this.freePlan.smsSent();
       this.logEvent(m.id, 'sms.sent', { text: redactDigits(text) });
     } catch (err) {
       this.logEvent(m.id, 'sms.failed', { text: redactDigits(text), error: String(err) });
