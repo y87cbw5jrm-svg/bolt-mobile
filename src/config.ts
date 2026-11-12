@@ -34,6 +34,11 @@ export interface Config {
   premiumReturnUrl: string;
   /** Browser origins allowed to call the API, e.g. the app's web preview. The phone apps don't need this. */
   corsOrigins: string[];
+  /**
+   * Behind a load balancer or proxy, which forwarded addresses to trust so rate
+   * limits see the member's real IP: true, a number of hops, or addresses. false: none.
+   */
+  trustProxy: boolean | number | string;
 }
 
 function int(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
@@ -48,6 +53,12 @@ function list(env: NodeJS.ProcessEnv, name: string, fallback: string[]): string[
   const raw = env[name];
   if (raw === undefined || raw === '') return fallback;
   return raw.split(',').map((s) => s.trim()).filter(Boolean);
+}
+
+function proxySetting(raw: string | undefined): boolean | number | string {
+  if (!raw || raw === 'false') return false;
+  if (raw === 'true') return true;
+  return /^\d+$/.test(raw) ? Number(raw) : raw;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -82,5 +93,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     mollieApiKey: env.MOLLIE_API_KEY ?? '',
     premiumReturnUrl: env.PREMIUM_RETURN_URL || 'https://boltmobile.example/premium/done',
     corsOrigins: list(env, 'CORS_ORIGINS', []),
+    trustProxy: proxySetting(env.TRUST_PROXY),
   };
 }

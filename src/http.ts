@@ -6,13 +6,18 @@ import type { Config } from './config.js';
 import type { PaymentEvent } from './core/subscription.js';
 import { safeEqual } from './core/tokens.js';
 import type { MolliePayments } from './gateways/mollie.js';
+import { LIMITS, registerRateLimits, type RateLimiter } from './rate-limit.js';
 
 export function buildApp(
   bolt: Bolt,
   config: Config,
-  opts: { logger?: boolean; mollie?: MolliePayments; admin?: Admin } = {},
+  opts: { logger?: boolean; mollie?: MolliePayments; admin?: Admin; limiter?: RateLimiter } = {},
 ): FastifyInstance {
-  const app = Fastify({ logger: opts.logger ?? false });
+  const proxy = config.trustProxy;
+  // A number means "trust this many proxy hops", given to Fastify as a trust function.
+  const trustProxy = typeof proxy === 'number' ? (_address: string, hop: number) => hop < proxy : proxy;
+  const app = Fastify({ logger: opts.logger ?? false, trustProxy });
+  registerRateLimits(app, opts.limiter);
 
   if (config.corsOrigins.length > 0) {
     app.addHook('onRequest', async (req, reply) => {
@@ -69,6 +74,7 @@ export function buildApp(
   app.post(
     '/v1/members',
     {
+      config: { rateLimit: LIMITS.signup },
       schema: {
         body: {
           type: 'object',
@@ -100,6 +106,7 @@ export function buildApp(
   app.post(
     '/v1/login/start',
     {
+      config: { rateLimit: LIMITS.loginStart },
       schema: {
         body: {
           type: 'object',
@@ -115,11 +122,12 @@ export function buildApp(
     },
   );
 
-  app.post('/v1/login/verify', { schema: { body: codeBody } }, async (req) => bolt.verifyLogin(req.body as { challengeId: string; code: string }));
+  app.post('/v1/login/verify', { config: { rateLimit: LIMITS.loginVerify }, schema: { body: codeBody } }, async (req) => bolt.verifyLogin(req.body as { challengeId: string; code: string }));
 
   app.post(
     '/v1/me/recovery-phone',
     {
+      config: { rateLimit: LIMITS.recoveryPhone },
       schema: {
         body: {
           type: 'object',
@@ -135,7 +143,7 @@ export function buildApp(
     },
   );
 
-  app.post('/v1/me/recovery-phone/verify', { schema: { body: codeBody } }, async (req) =>
+  app.post('/v1/me/recovery-phone/verify', { config: { rateLimit: LIMITS.loginVerify }, schema: { body: codeBody } }, async (req) =>
     bolt.verifyRecoveryPhone(member(req), req.body as { challengeId: string; code: string }),
   );
 
@@ -161,7 +169,7 @@ export function buildApp(
     },
   );
 
-  app.post('/v1/me/esim-order', async (req, reply) => reply.status(201).send(await bolt.orderEsim(member(req))));
+  app.post('/v1/me/esim-order', { config: { rateLimit: LIMITS.esimOrder } }, async (req, reply) => reply.status(201).send(await bolt.orderEsim(member(req))));
 
   app.post('/v1/me/premium', async (req, reply) => reply.status(201).send(await bolt.startPremium(member(req))));
 

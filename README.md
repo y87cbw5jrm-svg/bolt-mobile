@@ -55,6 +55,11 @@ There is no "barred" profile in the code. `decideProfile` in `src/core/policy.ts
 - A new login replaces the old one: a lost or stolen phone is logged out.
 - Texts to recovery numbers go through an `SmsSender`; texts to BOLT SIMs go through the MVNE.
 
+**Limits per sender** (`src/rate-limit.ts`)
+- Per IP address, per hour: 10 sign-ups, 10 login-code requests, 30 code guesses, 10 recovery-number codes, 20 eSIM orders. Over the limit the answer is `429 rate_limited` with `Retry-After`.
+- Forwarded addresses (`X-Forwarded-For`) are only believed when `TRUST_PROXY` says the server sits behind a proxy, so they can't be forged to get around the limits.
+- The counts live in the server's memory. With more than one server instance, move them to a shared store or the load balancer.
+
 **Sponsored messages** (`Bolt.startView`, `Bolt.completeView`, `src/verify/admob.ts`)
 - Direct-sold: the server issues the view and a one-time token. Data is credited only if the token matches, the full duration has passed, the view hasn't been used, and it hasn't expired.
 - AdMob: the server-side verification callback is checked against Google's ECDSA keys. The `ad_unit` must be one of BOLT's own: Google signs every publisher's callbacks with the same keys, so a valid signature alone isn't enough.
@@ -166,9 +171,8 @@ app/           the member app (Expo)
 - **MVNE adapter.** Implement `NetworkGateway` for the chosen MVNE: eSIM ordering, profile switching, bucket credits and service SMS. Translate its usage notifications into `/internal/network-events`.
 - **Refunds** for orders marked `refund_due` are manual for now.
 - **Mollie chargebacks.** A SEPA debit can be reversed weeks later. Mollie reports it as a chargeback on a paid payment; BOLT doesn't act on those yet.
-- **Device attestation** (Play Integrity, App Attest) on view completion, and one free SIM per verified person.
+- **Device attestation** (Google Play Integrity, Apple App Attest) before crediting data for a message. It needs native code in the app (a development build) and credentials from Google and Apple.
 - **Lost phone, new eSIM.** Logging in on a new phone works, but the eSIM is still on the lost one. Next: block the old eSIM at the MVNE and issue a new profile for the same number, with a fee if replacements are to cost money.
 - **SMS provider adapter** for `SmsSender`, so recovery numbers get real texts.
-- **Rate limits per sender** (per IP address) on `/v1/login/start`. Codes are limited per number, but someone could still trigger texts to many different numbers, and each text costs money.
 - **Campaign manager** for sponsors, with reporting on finished views.
 - **Postgres** once the pilot outgrows a single SQLite file.
