@@ -29,6 +29,7 @@ describe('campaign rules', () => {
   const base = {
     id: 'c', sponsor: 's', sponsorAccountId: null, creativeUrl: 'u', durationSec: 15, category: 'retail', minAge: 0, maxAge: null,
     countries: null, genders: null, active: true, cpmCents: 1500, startsAt: null, endsAt: null, maxViews: null,
+    kind: 'views' as const, monthMb: null, monthPriceCents: null,
   };
   const now = new Date('2026-11-11T09:00:00Z');
 

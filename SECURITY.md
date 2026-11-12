@@ -12,6 +12,7 @@ Only **age group, gender and country**, and only **as totals**.
 - Before a sponsor sees a report, every group with fewer than **10** finished views is folded into "other groups", so a small group can't point at one person.
 - Each sponsor has their own login and sees only their own campaigns. Someone else's campaign answers exactly like one that doesn't exist.
 - A test checks every field any sponsor response can contain against a fixed list, and checks that no member id, phone number, SIM id or activation code ever appears in what a sponsor can fetch.
+- Sponsored months work the same way: the sponsor sees how many members joined, per age group, gender and country, with groups under 10 folded. Which member a brand sponsored is kept only to run the month, and deleted 90 days after it ends.
 - Targeting can only use age range, country and gender. Choosing ads by gender is profiling, so gender targeting never reaches under-18s, and members who keep their gender to themselves are never matched by it.
 
 ## Threats and protections

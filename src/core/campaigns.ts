@@ -38,8 +38,14 @@ export interface Campaign {
   cpmCents: number;
   startsAt: string | null;
   endsAt: string | null;
-  /** The sponsor's budget in finished views. null: no cap. */
+  /** The sponsor's budget: finished views, or for a sponsored month, members. null: no cap. */
   maxViews: number | null;
+  /** 'views': paid per 1,000 finished messages. 'month': a sponsored month, paid per member who joins. */
+  kind: 'views' | 'month';
+  /** Sponsored month: data each member gets, in MB. */
+  monthMb: number | null;
+  /** Sponsored month: what the sponsor pays per member, in cents. */
+  monthPriceCents: number | null;
 }
 
 export type AgeBand = '13-15' | '16-17' | '18-24' | '25+';
@@ -64,6 +70,14 @@ export function campaignState(c: Campaign, finishedViews: number, now: Date): Ca
 
 /** Revenue in cents for a number of finished views. */
 export const revenueCents = (finishedViews: number, cpmCents: number) => Math.round((finishedViews * cpmCents) / 1000);
+
+/** What a campaign has earned: per 1,000 views, or per member for a sponsored month. */
+export function campaignRevenueCents(c: Pick<Campaign, 'kind' | 'cpmCents' | 'monthPriceCents'>, finished: number): number {
+  return c.kind === 'month' ? finished * (c.monthPriceCents ?? 0) : revenueCents(finished, c.cpmCents);
+}
+
+/** How long a sponsored month lasts. */
+export const SPONSORED_MONTH_DAYS = 30;
 
 /**
  * Whether a campaign may be shown to a viewer. Only age, gender and country

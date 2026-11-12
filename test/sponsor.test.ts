@@ -19,7 +19,7 @@ function keysIn(value: unknown, into = new Set<string>()): Set<string> {
 /** The only fields a sponsor response may ever contain. Anything new must be added here on purpose. */
 const SPONSOR_FIELDS = new Set([
   // campaign
-  'id', 'name', 'category', 'targeting', 'minAge', 'maxAge', 'countries', 'genders', 'durationSec', 'cpmCents',
+  'id', 'name', 'category', 'targeting', 'minAge', 'maxAge', 'countries', 'genders', 'durationSec', 'kind', 'cpmCents', 'monthMb', 'monthPriceCents',
   'startsAt', 'endsAt', 'maxViews', 'state', 'started', 'finished', 'owedCents',
   // report
   'campaign', 'from', 'to', 'minGroupSize', 'days', 'day', 'revenueCents', 'groups', 'ageBand', 'gender', 'country',

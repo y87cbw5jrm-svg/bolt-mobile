@@ -6,7 +6,7 @@ The member app (iPhone and Android) lives in [`app/`](app/README.md). How member
 
 This first version covers the two parts that make BOLT different:
 
-1. **The never-cut-off rule.** A SIM is always on one of three speed profiles. Running out of data or missing a payment changes the speed, never the connection.
+1. **The never-cut-off rule.** A SIM is always on one of four speed profiles. Running out of data or missing a payment changes the speed, never the connection.
 2. **Proof that a sponsored message was watched** before any data is credited, for both direct-sold sponsors and AdMob rewarded ads.
 
 Payments run through **Mollie** (iDEAL first payment, then a monthly SEPA direct debit) when `MOLLIE_API_KEY` is set, and through an in-memory fake otherwise. The network (MVNE) is still a fake behind an interface, so the whole flow runs and is tested locally (see [What's next](#whats-next)).
@@ -16,10 +16,11 @@ Payments run through **Mollie** (iDEAL first payment, then a monthly SEPA direct
 | Profile | Speed | When |
 | --- | --- | --- |
 | `PREMIUM_MAX` | Full 5G | A paid premium period is running |
+| `SPONSORED_MAX` | Full 5G | A brand is paying for the member's month, and they have data left |
 | `FREE_1M` | 1 Mbit/s | Free member with sponsored data left |
 | `LIFELINE_128K` | 128 kbit/s | Free member with an empty bucket. Always on, no ads |
 
-There is no "barred" profile in the code. `decideProfile` in `src/core/policy.ts` is the single place that picks a profile, and it can only return these three.
+There is no "barred" profile in the code. `decideProfile` in `src/core/policy.ts` is the single place that picks a profile, and it can only return these four.
 
 ## Rules the code enforces
 
@@ -64,7 +65,7 @@ There is no "barred" profile in the code. `decideProfile` in `src/core/policy.ts
 **Privacy** (`src/privacy.ts`)
 - A member can download everything BOLT holds about them (`GET /v1/me/export`).
 - A member can delete their account (`DELETE /v1/me`). Premium is cancelled and the line is ended at the network first; if either fails, nothing is deleted. Then birth date, numbers, eSIM details and history are erased. Payment records stay under the now-anonymous id for the 7 years Dutch tax rules require. Sponsor counts stay, without the link to the member.
-- Retention runs at start-up and every six hours: login codes after 30 days, sign-ups that never paid after 30 days, the link between a member and the messages they watched after 90 days, support history after 400 days. The periods are in `RETENTION`.
+- Retention runs at start-up and every six hours: login codes after 30 days, sign-ups that never paid after 30 days, the link between a member and the messages they watched after 90 days (and which brand sponsored their month, 90 days after the month ends), support history after 400 days. The periods are in `RETENTION`.
 
 **Limits per sender** (`src/rate-limit.ts`)
 - Per IP address, per hour: 10 sign-ups, 10 login-code requests, 30 code guesses, 10 recovery-number codes, 20 eSIM orders. Over the limit the answer is `429 rate_limited` with `Retry-After`.
@@ -84,6 +85,15 @@ There is no "barred" profile in the code. `decideProfile` in `src/core/policy.ts
 - Every credit is idempotent by transaction id, so replays credit nothing.
 - A daily cap per member, counted in Amsterdam days.
 - Premium members get no messages and earn no ad data.
+
+**Sponsored months** (`Bolt.offers`, `Bolt.claimOffer`, `Bolt.completeView`)
+- A second way for brands to pay: a brand pays for a member's month of data, for example 5 GB at full speed for €3 per member. Staff set it up as a campaign of kind `month` with the data per member (`monthMb`) and the price per member (`monthPriceCents`).
+- A member joins by watching the brand's message once, through the same server-issued view and token as any message. Only when it has fully played does the month start: the data is credited and the line runs at full speed (`SPONSORED_MAX`) for 30 days while there is data left. Data earned from other messages in that month runs at full speed too.
+- During the month, that brand's other messages come first in the member's rotation.
+- One month at a time, each brand's month once per member, never for premium members or before the eSIM. Joining doesn't count towards the day's message cap.
+- When the month ends the line goes back to 1 Mbit/s and the data left stays. When the data runs out first, it drops to 128 kbit/s like any free line: never cut off.
+- The sponsor pays per member who joins, and the budget is a number of members. Two quick claims, or premium starting while the message plays, never start a second month or bill the sponsor twice.
+- Sponsors see exactly what they see for messages: how many joined, by age group, gender and country, with small groups folded. Never who.
 
 **Under-18s** (`src/core/age.ts`, `src/core/campaigns.ts`)
 - Minimum age is 16 by default (`MIN_AGE`). If lowered (never below 13), under-16s need a parental-consent reference (GDPR art. 8, UAVG art. 5).
@@ -119,7 +129,9 @@ Member app (header `Authorization: Bearer <token from signup>`):
 | `POST` | `/v1/me/recovery-phone` | `{ phoneNumber, lang? }`. Texts a code to the new recovery number |
 | `POST` | `/v1/me/recovery-phone/verify` | `{ challengeId, code }`. Saves the recovery number |
 | `POST` | `/v1/me/views` | Start a sponsored message. Returns the campaign and a view token |
-| `POST` | `/v1/me/views/:viewId/complete` | `{ viewToken }` after the message has played. Credits data |
+| `POST` | `/v1/me/views/:viewId/complete` | `{ viewToken }` after the message has played. Credits data, or starts a sponsored month |
+| `GET` | `/v1/me/offers` | Sponsored months the member can join now |
+| `POST` | `/v1/me/offers/:campaignId/claim` | Join a sponsored month: starts a view of the brand's message, completed like any other |
 | `POST` | `/v1/me/premium` | Start premium. Returns a checkout URL and who pays |
 | `DELETE` | `/v1/me/premium` | Cancel premium. It runs to the end of the paid month |
 
@@ -161,8 +173,8 @@ npm run staff -- list
 npm run staff -- disable stf_...        # her token stops working at once
 ```
 
-- **Pilot**: the three numbers that decide the pilot (sponsor revenue and data given per free member per month, premium share), plus members, eSIM fees and premium payments for the last 7, 30 or 90 days.
-- **Campaigns**: add a campaign with its price per 1,000 finished views, dates, a budget in finished views, targeting (age range, countries, genders) and the sponsor login that may see it; pause and resume. A campaign stops by itself when it ends or its budget is used.
+- **Pilot**: the three numbers that decide the pilot (sponsor revenue and data given per free member per month, premium share), plus members, sponsored months, eSIM fees and premium payments for the last 7, 30 or 90 days.
+- **Campaigns**: add a campaign of messages (price per 1,000 finished views, budget in views) or a sponsored month (data and price per member, budget in members), with dates, targeting (age range, countries, genders) and the sponsor login that may see it; pause and resume. A campaign stops by itself when it ends or its budget is used.
 - **Report**: exactly what the sponsor sees: totals per day, and per age group, gender and country with small groups folded together, plus a CSV for the invoice.
 - **Sponsors**: create a login for an advertiser (the token is shown once) or disable one.
 - **Members**: find a member by BOLT number, recovery number or id; see their plan, orders, data earned and history.
@@ -179,7 +191,7 @@ Requires Node 22.13 or later (uses the built-in `node:sqlite`).
 npm install
 cp .env.example .env   # then set INTERNAL_TOKEN and the two DATA_* keys
 npm run staff -- add "Your name"   # your login for /admin
-npm run seed           # three example campaigns
+npm run seed           # example campaigns, including a sponsored month
 npm run dev            # http://127.0.0.1:3000
 npm test
 ```

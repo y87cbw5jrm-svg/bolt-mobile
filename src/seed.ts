@@ -14,5 +14,11 @@ const insert = db.prepare(
   'INSERT OR IGNORE INTO campaigns (id, sponsor, creative_url, duration_sec, category, min_age) VALUES (?, ?, ?, ?, ?, ?)',
 );
 for (const c of EXAMPLES) insert.run(c.id, c.sponsor, c.creative_url, c.duration_sec, c.category, c.min_age);
+
+// An example sponsored month: 5 GB at full speed for 30 days, €3 per member who joins.
+db.prepare(
+  `INSERT OR IGNORE INTO campaigns (id, sponsor, creative_url, duration_sec, category, min_age, kind, month_mb, month_price_cents)
+   VALUES (?, ?, ?, ?, ?, ?, 'month', ?, ?)`,
+).run('cmp_example_month', 'Example sponsor: snack brand', 'https://cdn.example.invalid/month.mp4', 20, 'food', 0, 5000, 300);
 db.close();
-console.log(`Seeded ${EXAMPLES.length} example campaigns into ${config.databasePath}`);
+console.log(`Seeded ${EXAMPLES.length + 1} example campaigns into ${config.databasePath}`);

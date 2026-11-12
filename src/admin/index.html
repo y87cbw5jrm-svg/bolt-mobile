@@ -89,6 +89,9 @@
   }
   function euros(cents) { return cents == null ? '–' : '€' + (cents / 100).toFixed(2); }
   function num(n) { return n == null ? '–' : Number(n).toLocaleString('en-GB'); }
+  function gb(mb) { return mb == null ? '–' : mb >= 1000 ? (mb / 1000).toLocaleString('en-GB', { maximumFractionDigits: 1 }) + ' GB' : mb + ' MB'; }
+  /** What a campaign charges: per 1,000 views, or per member for a sponsored month. */
+  function price(c) { return c.kind === 'month' ? euros(c.monthPriceCents) + ' per member · ' + gb(c.monthMb) : euros(c.cpmCents) + ' per 1,000'; }
   function pct(x) { return x == null ? '–' : (x * 100).toFixed(1) + '%'; }
   function day(iso) { return iso ? String(iso).slice(0, 10) : '–'; }
 
@@ -154,6 +157,8 @@
         '</div><h3>Money and messages in this period</h3><div class="tiles">' +
         tile(euros(d.sponsors.directRevenueCents), 'Owed by direct sponsors') +
         tile(num(d.sponsors.directViews), 'Finished direct-sponsor messages') +
+        tile(num(d.sponsors.sponsoredMonthsJoined) + ' · ' + euros(d.sponsors.sponsoredMonthRevenueCents), 'Sponsored months joined · owed (included above)') +
+        tile(num(d.sponsors.sponsoredMonthsActive), 'Members in a sponsored month now') +
         tile(num(d.sponsors.adNetworkViews), 'Finished ad-network messages (revenue in AdMob)') +
         tile(euros(d.esim.revenueCents), 'eSIM fees (' + num(d.esim.ordersPaid) + ' paid)') +
         tile(num(d.premium.paymentsReceived), 'Premium payments received') +
@@ -179,20 +184,22 @@
       sponsors.forEach(function (a) { sponsorName[a.id] = a.name; });
       main.innerHTML =
         '<h2>Campaigns</h2><div class="scroll"><table><thead><tr>' +
-        '<th>Campaign</th><th>Sponsor login</th><th>Category</th><th>Shown to</th><th>State</th><th class="num">€ per 1,000</th>' +
-        '<th class="num">Finished</th><th class="num">Budget</th><th class="num">Owed</th><th>Dates</th><th></th></tr></thead><tbody>' +
+        '<th>Campaign</th><th>Sponsor login</th><th>Category</th><th>Shown to</th><th>State</th><th class="num">Price</th>' +
+        '<th class="num">Finished / joined</th><th class="num">Budget</th><th class="num">Owed</th><th>Dates</th><th></th></tr></thead><tbody>' +
         (list.length ? list.map(function (c) {
-          return '<tr><td>' + esc(c.sponsor) + '<br><span class="muted mono">' + esc(c.id) + '</span></td>' +
+          return '<tr><td>' + esc(c.sponsor) + (c.kind === 'month' ? ' <span class="chip">sponsored month</span>' : '') + '<br><span class="muted mono">' + esc(c.id) + '</span></td>' +
             '<td>' + esc(sponsorName[c.sponsorAccountId] || '–') + '</td><td>' + esc(c.category) + '</td>' +
             '<td>' + esc(targeting(c.targeting)) + '</td><td><span class="chip ' + esc(c.state) + '">' + esc(c.state.replace('_', ' ')) + '</span></td>' +
-            '<td class="num">' + euros(c.cpmCents) + '</td><td class="num">' + num(c.finished) + '</td>' +
-            '<td class="num">' + (c.maxViews == null ? 'no cap' : num(c.maxViews)) + '</td><td class="num">' + euros(c.revenueCents) + '</td>' +
+            '<td class="num">' + esc(price(c)) + '</td><td class="num">' + num(c.finished) + '</td>' +
+            '<td class="num">' + (c.maxViews == null ? 'no cap' : num(c.maxViews) + (c.kind === 'month' ? ' members' : ' views')) + '</td><td class="num">' + euros(c.revenueCents) + '</td>' +
             '<td>' + day(c.startsAt) + ' → ' + day(c.endsAt) + '</td>' +
             '<td class="row"><button class="btn ghost" data-toggle="' + esc(c.id) + '" data-active="' + c.active + '">' + (c.active ? 'Pause' : 'Resume') + '</button>' +
             '<button class="btn ghost" data-report="' + esc(c.id) + '">Report</button></td></tr>';
         }).join('') : '<tr><td colspan="11" class="muted">No campaigns yet. Add the first one below.</td></tr>') +
         '</tbody></table></div>' +
         '<h3>New campaign</h3><form class="grid" id="new">' +
+        '<label>Kind<select name="kind" id="kind"><option value="views">Messages (per 1,000 views)</option>' +
+        '<option value="month">Sponsored month (per member)</option></select></label>' +
         '<label>Campaign name<input name="sponsor" required maxlength="120"></label>' +
         '<label>Sponsor login<select name="sponsorAccountId"><option value="">None</option>' +
         sponsors.filter(function (a) { return !a.disabled; }).map(function (a) { return '<option value="' + esc(a.id) + '">' + esc(a.name) + '</option>'; }).join('') + '</select></label>' +
@@ -204,12 +211,21 @@
         '<label>Countries (optional, e.g. NL, BE)<input name="countries" placeholder="all"></label>' +
         '<fieldset style="border:1px solid var(--line);border-radius:8px;padding:6px 10px"><legend class="muted" style="font-size:13px">Genders (optional, 18+ only)</legend>' +
         ['female', 'male', 'other'].map(function (g) { return '<label style="display:inline-flex;gap:6px;margin-right:10px;color:var(--ink)"><input type="checkbox" name="genders" value="' + g + '">' + GENDER[g] + '</label>'; }).join('') + '</fieldset>' +
-        '<label>€ per 1,000 finished views<input name="cpm" type="number" min="0" step="0.01" value="15.00" required></label>' +
+        '<label data-kind="views">€ per 1,000 finished views<input name="cpm" type="number" min="0" step="0.01" value="15.00"></label>' +
+        '<label data-kind="month" hidden>Data per member (GB, 30 days at full speed)<input name="monthGb" type="number" min="0.1" step="0.1" value="5"></label>' +
+        '<label data-kind="month" hidden>€ per member who joins<input name="monthPrice" type="number" min="0.01" step="0.01" value="3.00"></label>' +
         '<label>Starts (optional)<input name="startsAt" type="date"></label>' +
         '<label>Ends (optional)<input name="endsAt" type="date"></label>' +
-        '<label>Budget in finished views (optional)<input name="maxViews" type="number" min="1"></label>' +
+        '<label><span id="budget-label">Budget in finished views (optional)</span><input name="maxViews" type="number" min="1"></label>' +
         '<button class="btn volt" type="submit">Add campaign</button></form>' +
-        '<p class="muted">Targeting can only use age, gender and country. Gender targeting never reaches under-18s. Alcohol, gambling, tobacco and vaping are never shown to under-18s.</p>';
+        '<p class="muted">Targeting can only use age, gender and country. Gender targeting never reaches under-18s. Alcohol, gambling, tobacco and vaping are never shown to under-18s.</p>' +
+        '<p class="muted">A sponsored month: members join by watching the message once, then get the data at full speed for 30 days, and this sponsor\'s other messages come first for them. One month at a time per member, never for premium members, and each month is offered to a member once. The sponsor sees only how many joined, by age group, gender and country.</p>';
+
+      var kind = document.getElementById('kind');
+      kind.addEventListener('change', function () {
+        main.querySelectorAll('[data-kind]').forEach(function (el) { el.hidden = el.dataset.kind !== kind.value; });
+        document.getElementById('budget-label').textContent = kind.value === 'month' ? 'Budget in members (optional)' : 'Budget in finished views (optional)';
+      });
 
       main.querySelectorAll('[data-toggle]').forEach(function (b) {
         b.addEventListener('click', function () {
@@ -226,13 +242,17 @@
         var dateOrNull = function (v, endOfDay) { return v ? new Date(v + (endOfDay ? 'T23:59:59' : 'T00:00:00')).toISOString() : null; };
         var countries = String(f.get('countries') || '').split(/[\s,]+/).filter(Boolean).map(function (c) { return c.toUpperCase(); });
         var genders = f.getAll('genders');
+        var month = f.get('kind') === 'month';
         api('/admin/api/campaigns', { method: 'POST', body: {
+          kind: month ? 'month' : 'views',
+          monthMb: month ? Math.round(Number(f.get('monthGb')) * 1000) : null,
+          monthPriceCents: month ? Math.round(Number(f.get('monthPrice')) * 100) : null,
           sponsor: f.get('sponsor'), sponsorAccountId: f.get('sponsorAccountId') || null,
           creativeUrl: f.get('creativeUrl'), durationSec: Number(f.get('durationSec')),
           category: String(f.get('category')).toLowerCase(), minAge: Number(f.get('minAge') || 0),
           maxAge: f.get('maxAge') ? Number(f.get('maxAge')) : null,
           countries: countries.length ? countries : null, genders: genders.length ? genders : null,
-          cpmCents: Math.round(Number(f.get('cpm')) * 100),
+          cpmCents: month ? 0 : Math.round(Number(f.get('cpm') || 0) * 100),
           startsAt: dateOrNull(f.get('startsAt'), false), endsAt: dateOrNull(f.get('endsAt'), true),
           maxViews: f.get('maxViews') ? Number(f.get('maxViews')) : null,
         } }).then(campaigns).catch(fail);
@@ -243,22 +263,24 @@
   function report(id, from, to) {
     var q = (from ? 'from=' + from + '&' : '') + (to ? 'to=' + to : '');
     api('/admin/api/campaigns/' + encodeURIComponent(id) + '/report?' + q).then(function (r) {
+      var month = r.campaign.kind === 'month';
+      var unit = month ? 'members' : 'views';
       main.innerHTML =
         '<div class="row"><button class="btn ghost" id="back">← Campaigns</button><h2>' + esc(r.campaign.sponsor) + '</h2></div>' +
         '<form class="row" id="range"><label>From<input type="date" name="from" value="' + esc(from || '') + '"></label>' +
         '<label>To<input type="date" name="to" value="' + esc(to || '') + '"></label>' +
         '<button class="btn ghost" type="submit">Show</button><button class="btn volt" type="button" id="csv">Download CSV for the sponsor</button></form>' +
         '<div class="tiles">' +
-        '<div class="tile"><span class="v">' + num(r.totals.finished) + '</span><span class="k">Finished views</span></div>' +
-        '<div class="tile"><span class="v">' + num(r.totals.started) + '</span><span class="k">Started views</span></div>' +
-        '<div class="tile"><span class="v">' + euros(r.totals.revenueCents) + '</span><span class="k">Owed at ' + euros(r.campaign.cpmCents) + ' per 1,000</span></div>' +
-        '<div class="tile"><span class="v">' + num(r.totals.mbGiven) + ' MB</span><span class="k">Data given to viewers</span></div></div>' +
-        '<h3>By age group, gender and country</h3><div class="scroll"><table><thead><tr><th>Age</th><th>Gender</th><th>Country</th><th class="num">Finished</th><th class="num">MB given</th><th class="num">Owed</th></tr></thead><tbody>' +
+        '<div class="tile"><span class="v">' + num(r.totals.finished) + '</span><span class="k">' + (month ? 'Members who joined' : 'Finished views') + '</span></div>' +
+        '<div class="tile"><span class="v">' + num(r.totals.started) + '</span><span class="k">' + (month ? 'Started watching to join' : 'Started views') + '</span></div>' +
+        '<div class="tile"><span class="v">' + euros(r.totals.revenueCents) + '</span><span class="k">Owed at ' + esc(price(r.campaign)) + '</span></div>' +
+        '<div class="tile"><span class="v">' + gb(r.totals.mbGiven) + '</span><span class="k">Data given</span></div></div>' +
+        '<h3>By age group, gender and country</h3><div class="scroll"><table><thead><tr><th>Age</th><th>Gender</th><th>Country</th><th class="num">' + (month ? 'Joined' : 'Finished') + '</th><th class="num">MB given</th><th class="num">Owed</th></tr></thead><tbody>' +
         r.groups.map(function (g) {
           return '<tr><td>' + esc(g.ageBand) + '</td><td>' + esc(GENDER[g.gender] || g.gender) + '</td><td>' + esc(g.country) + '</td><td class="num">' + num(g.finished) + '</td><td class="num">' + num(g.mbGiven) + '</td><td class="num">' + euros(g.revenueCents) + '</td></tr>';
         }).join('') +
-        (r.otherGroups.finished ? '<tr><td colspan="3">Other groups (' + num(r.otherGroups.groups) + ', fewer than ' + r.minGroupSize + ' views each)</td><td class="num">' + num(r.otherGroups.finished) + '</td><td class="num">' + num(r.otherGroups.mbGiven) + '</td><td class="num">' + euros(r.otherGroups.revenueCents) + '</td></tr>' : '') +
-        (r.groups.length || r.otherGroups.finished ? '' : '<tr><td colspan="6" class="muted">No views in this period.</td></tr>') +
+        (r.otherGroups.finished ? '<tr><td colspan="3">Other groups (' + num(r.otherGroups.groups) + ', fewer than ' + r.minGroupSize + ' ' + unit + ' each)</td><td class="num">' + num(r.otherGroups.finished) + '</td><td class="num">' + num(r.otherGroups.mbGiven) + '</td><td class="num">' + euros(r.otherGroups.revenueCents) + '</td></tr>' : '') +
+        (r.groups.length || r.otherGroups.finished ? '' : '<tr><td colspan="6" class="muted">No ' + unit + ' in this period.</td></tr>') +
         '</tbody></table></div>' +
         '<h3>Per day</h3><div class="scroll"><table><thead><tr><th>Day</th><th class="num">Started</th><th class="num">Finished</th><th class="num">Owed</th></tr></thead><tbody>' +
         r.days.map(function (d) { return '<tr><td class="mono">' + esc(d.day) + '</td><td class="num">' + num(d.started) + '</td><td class="num">' + num(d.finished) + '</td><td class="num">' + euros(d.revenueCents) + '</td></tr>'; }).join('') +

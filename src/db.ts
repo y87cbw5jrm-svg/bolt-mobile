@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS members (
   recovery_idx         TEXT,
   bucket_mb            INTEGER NOT NULL DEFAULT 0 CHECK (bucket_mb >= 0),
   bucket_updated_at    TEXT NOT NULL,
-  applied_profile      TEXT CHECK (applied_profile IN ('LIFELINE_128K', 'FREE_1M', 'PREMIUM_MAX')),
+  applied_profile      TEXT CHECK (applied_profile IN ('LIFELINE_128K', 'FREE_1M', 'SPONSORED_MAX', 'PREMIUM_MAX')),
   created_at           TEXT NOT NULL,
   -- Set when the member deleted their account. The row stays, emptied of personal data,
   -- so the payment records the tax rules require us to keep still have something to point at.
@@ -93,7 +93,7 @@ CREATE TABLE IF NOT EXISTS payment_events (
 CREATE TABLE IF NOT EXISTS credits (
   transaction_id TEXT PRIMARY KEY,
   member_id      TEXT NOT NULL REFERENCES members(id),
-  source         TEXT NOT NULL CHECK (source IN ('welcome', 'courtesy', 'admob', 'direct')),
+  source         TEXT NOT NULL CHECK (source IN ('welcome', 'courtesy', 'admob', 'direct', 'sponsor_month')),
   outcome        TEXT NOT NULL CHECK (outcome IN ('credited', 'daily_cap', 'not_eligible')),
   mb             INTEGER NOT NULL CHECK (mb >= 0),
   local_day      TEXT NOT NULL,
@@ -122,8 +122,22 @@ CREATE TABLE IF NOT EXISTS campaigns (
   target_countries TEXT,
   target_genders   TEXT,
   -- The sponsor login allowed to see this campaign's report.
-  sponsor_account_id TEXT REFERENCES sponsor_accounts(id)
+  sponsor_account_id TEXT REFERENCES sponsor_accounts(id),
+  -- 'views': paid per 1,000 finished messages. 'month': a sponsored month, paid per member who joins.
+  kind         TEXT NOT NULL DEFAULT 'views' CHECK (kind IN ('views', 'month')),
+  month_mb     INTEGER,
+  month_price_cents INTEGER
 );
+
+-- A member's sponsored month: a brand paid for their data, which runs at full speed until ends_at.
+CREATE TABLE IF NOT EXISTS sponsored_months (
+  id          TEXT PRIMARY KEY,
+  member_id   TEXT NOT NULL REFERENCES members(id),
+  campaign_id TEXT NOT NULL REFERENCES campaigns(id),
+  starts_at   TEXT NOT NULL,
+  ends_at     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS sponsored_months_member ON sponsored_months(member_id, ends_at);
 
 -- Logins for advertisers. They see their own campaigns' totals and nothing else.
 CREATE TABLE IF NOT EXISTS sponsor_accounts (
@@ -190,7 +204,7 @@ CREATE TABLE IF NOT EXISTS events (
 `;
 
 /** Bump when SCHEMA changes in a way CREATE TABLE IF NOT EXISTS can't apply to an existing file. */
-const SCHEMA_VERSION = 9;
+const SCHEMA_VERSION = 10;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);

@@ -90,7 +90,7 @@ describe('retention', () => {
     await h.app.inject({ method: 'POST', url: '/v1/me/esim-order', headers: unpaid.auth }); // started, never paid
     await h.app.inject({ method: 'POST', url: '/v1/login/start', payload: { boltNumber: paid.esim.msisdn, via: 'bolt' } });
 
-    assert.deepEqual(h.privacy.runRetention(), { challenges: 0, views: 0, events: 0, abandonedSignups: 0 });
+    assert.deepEqual(h.privacy.runRetention(), { challenges: 0, views: 0, sponsoredMonths: 0, events: 0, abandonedSignups: 0 });
 
     h.clock.advance(31 * DAY);
     const month = h.privacy.runRetention();

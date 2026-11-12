@@ -1,0 +1,272 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import { SMS } from '../src/core/messages.js';
+import { harness, HOUR, STAFF } from './helpers.js';
+
+type H = ReturnType<typeof harness>;
+type Member = Awaited<ReturnType<H['join']>>;
+const DAY = 24 * HOUR;
+
+/** A sponsored month: 5 GB at full speed for €3 per member who joins. */
+async function monthCampaign(h: H, extra: Record<string, unknown> = {}) {
+  const res = await h.app.inject({
+    method: 'POST',
+    url: '/admin/api/campaigns',
+    headers: STAFF,
+    payload: {
+      sponsor: 'Snack brand (example)',
+      creativeUrl: 'https://cdn.example.invalid/month.mp4',
+      durationSec: 20,
+      category: 'food',
+      kind: 'month',
+      monthMb: 5000,
+      monthPriceCents: 300,
+      ...extra,
+    },
+  });
+  assert.equal(res.statusCode, 201, res.body);
+  return res.json().id as string;
+}
+
+const offers = async (h: H, m: Member) => (await h.app.inject({ method: 'GET', url: '/v1/me/offers', headers: m.auth })).json() as { id: string; mb: number; days: number }[];
+
+/** Join a sponsored month: claim, watch the whole message, complete. */
+async function joinMonth(h: H, m: Member, campaignId: string) {
+  const claim = await h.app.inject({ method: 'POST', url: `/v1/me/offers/${campaignId}/claim`, headers: m.auth });
+  assert.equal(claim.statusCode, 201, claim.body);
+  const view = claim.json();
+  h.clock.advance(view.campaign.durationSec * 1000);
+  return h.app.inject({ method: 'POST', url: `/v1/me/views/${view.viewId}/complete`, headers: m.auth, payload: { viewToken: view.viewToken } });
+}
+
+describe('sponsored months', () => {
+  it('a brand pays for the month: the member watches once and gets 5 GB at full speed for 30 days', async () => {
+    const h = harness();
+    const id = await monthCampaign(h);
+    const m = await h.join(20);
+    const before = (await h.app.inject({ method: 'GET', url: '/v1/me', headers: m.auth })).json();
+    assert.equal(before.sponsoredMonth, null);
+
+    assert.deepEqual(await offers(h, m), [{ id, sponsor: 'Snack brand (example)', mb: 5000, days: 30, durationSec: 20 }]);
+
+    // The message has to play to the end first.
+    const claim = (await h.app.inject({ method: 'POST', url: `/v1/me/offers/${id}/claim`, headers: m.auth })).json();
+    assert.equal(claim.rewardMb, 5000);
+    h.clock.advance(5_000);
+    const early = await h.app.inject({ method: 'POST', url: `/v1/me/views/${claim.viewId}/complete`, headers: m.auth, payload: { viewToken: claim.viewToken } });
+    assert.equal(early.statusCode, 409);
+    h.clock.advance(15_000);
+    const done = (await h.app.inject({ method: 'POST', url: `/v1/me/views/${claim.viewId}/complete`, headers: m.auth, payload: { viewToken: claim.viewToken } })).json();
+
+    assert.equal(done.outcome, 'credited');
+    assert.equal(done.mb, 5000);
+    assert.equal(done.status.profile, 'SPONSORED_MAX');
+    assert.equal(done.status.bucketMb, before.bucketMb + 5000);
+    assert.deepEqual(done.status.sponsoredMonth, { sponsor: 'Snack brand (example)', endsAt: new Date(h.clock.now().getTime() + 30 * DAY).toISOString() });
+    assert.equal(h.network.profiles.get(m.esim.simId), 'SPONSORED_MAX');
+    assert.equal(h.network.buckets.get(m.esim.simId), before.bucketMb + 5000);
+
+    // It doesn't use up the day's sponsored messages.
+    assert.equal(done.status.messagesLeftToday, before.messagesLeftToday);
+
+    // After 30 days: back to 1 Mbit/s, and the data that's left stays.
+    h.clock.advance(30 * DAY + HOUR);
+    await h.bolt.tick();
+    const after = (await h.app.inject({ method: 'GET', url: '/v1/me', headers: m.auth })).json();
+    assert.equal(after.sponsoredMonth, null);
+    assert.equal(after.profile, 'FREE_1M');
+    assert.equal(h.network.profiles.get(m.esim.simId), 'FREE_1M');
+    // The same brand's month is offered once per member.
+    assert.deepEqual(await offers(h, m), []);
+  });
+
+  it('is never a way to cut someone off: when the data runs out the line drops to 128 kbit/s', async () => {
+    const h = harness();
+    const id = await monthCampaign(h);
+    const m = await h.join(20);
+    await joinMonth(h, m, id);
+    const res = await h.balance(m.esim.simId, 0);
+    assert.equal(res.json().status.profile, 'LIFELINE_128K');
+    assert.deepEqual(h.network.sms, [{ simId: m.esim.simId, text: SMS.bucketEmpty }]);
+
+    // Data earned from messages during the month also runs at full speed.
+    const v = (await h.app.inject({ method: 'POST', url: '/v1/me/views', headers: m.auth })).json();
+    h.clock.advance(v.campaign.durationSec * 1000);
+    const earned = (await h.app.inject({ method: 'POST', url: `/v1/me/views/${v.viewId}/complete`, headers: m.auth, payload: { viewToken: v.viewToken } })).json();
+    assert.equal(earned.status.profile, 'SPONSORED_MAX');
+  });
+
+  it('one month at a time, and only one of two quick claims counts', async () => {
+    const h = harness();
+    const first = await monthCampaign(h);
+    const second = await monthCampaign(h, { sponsor: 'Phone case brand (example)' });
+    const m = await h.join(20);
+    assert.equal((await offers(h, m)).length, 2);
+
+    // Two claims of the same offer before either finishes: only one month starts, and the sponsor pays once.
+    const a = (await h.app.inject({ method: 'POST', url: `/v1/me/offers/${first}/claim`, headers: m.auth })).json();
+    const b = (await h.app.inject({ method: 'POST', url: `/v1/me/offers/${first}/claim`, headers: m.auth })).json();
+    h.clock.advance(20_000);
+    const ra = (await h.app.inject({ method: 'POST', url: `/v1/me/views/${a.viewId}/complete`, headers: m.auth, payload: { viewToken: a.viewToken } })).json();
+    const rb = (await h.app.inject({ method: 'POST', url: `/v1/me/views/${b.viewId}/complete`, headers: m.auth, payload: { viewToken: b.viewToken } })).json();
+    assert.equal(ra.outcome, 'credited');
+    assert.deepEqual([rb.outcome, rb.mb], ['not_eligible', 0]);
+    assert.equal(h.campaigns.get(first).finished, 1);
+    assert.equal(h.campaigns.get(first).revenueCents, 300);
+
+    // While a month runs, no other month is offered or can be claimed.
+    assert.deepEqual(await offers(h, m), []);
+    const other = await h.app.inject({ method: 'POST', url: `/v1/me/offers/${second}/claim`, headers: m.auth });
+    assert.equal(other.statusCode, 409);
+    assert.equal(other.json().error, 'offer_unavailable');
+
+    // Once it ends, the other brand's month is offered.
+    h.clock.advance(31 * DAY);
+    assert.deepEqual((await offers(h, m)).map((o) => o.id), [second]);
+  });
+
+  it('is not offered before the eSIM, to premium members, or outside the targeting', async () => {
+    const h = harness();
+    const id = await monthCampaign(h);
+    await monthCampaign(h, { sponsor: 'Beer (example)', category: 'alcohol', minAge: 18 });
+    await monthCampaign(h, { sponsor: 'Women only (example)', genders: ['female'] });
+    await monthCampaign(h, { sponsor: 'Belgium only (example)', countries: ['BE'] });
+
+    const unpaid = await h.signup(20);
+    const noEsim = await h.app.inject({ method: 'GET', url: '/v1/me/offers', headers: unpaid.auth });
+    assert.deepEqual(noEsim.json(), []);
+    assert.equal((await h.app.inject({ method: 'POST', url: `/v1/me/offers/${id}/claim`, headers: unpaid.auth })).statusCode, 409);
+
+    // A 16-year-old girl: no alcohol, and no gender targeting for minors.
+    const teen = await h.join(16, { gender: 'female' });
+    assert.deepEqual((await offers(h, teen)).map((o) => o.id), [id]);
+    const woman = await h.join(25, { gender: 'female' });
+    assert.equal((await offers(h, woman)).length, 3);
+
+    const premium = await h.join(20);
+    await h.payment(premium.memberId, 'pay-1', 'payment.succeeded', '2026-12-11T09:00:00Z');
+    assert.deepEqual(await offers(h, premium), []);
+    assert.equal((await h.app.inject({ method: 'POST', url: `/v1/me/offers/${id}/claim`, headers: premium.auth })).statusCode, 409);
+  });
+
+  it('premium starting during the claim means no month and no charge to the sponsor', async () => {
+    const h = harness();
+    const id = await monthCampaign(h);
+    const m = await h.join(20);
+    const claim = (await h.app.inject({ method: 'POST', url: `/v1/me/offers/${id}/claim`, headers: m.auth })).json();
+    await h.payment(m.memberId, 'pay-1', 'payment.succeeded', '2026-12-11T09:00:00Z');
+    h.clock.advance(20_000);
+    const done = (await h.app.inject({ method: 'POST', url: `/v1/me/views/${claim.viewId}/complete`, headers: m.auth, payload: { viewToken: claim.viewToken } })).json();
+    assert.equal(done.outcome, 'not_eligible');
+    assert.equal(done.status.sponsoredMonth, null);
+    assert.equal(h.campaigns.get(id).finished, 0);
+  });
+
+  it('the budget is a number of members', async () => {
+    const h = harness();
+    const id = await monthCampaign(h, { maxViews: 2 });
+    for (let i = 0; i < 2; i++) await joinMonth(h, await h.join(20), id);
+    assert.equal(h.campaigns.get(id).state, 'budget_used');
+    assert.deepEqual(await offers(h, await h.join(20)), []);
+  });
+
+  it("is never served as an ordinary message, and the brand's own messages come first during the month", async () => {
+    const h = harness();
+    const acme = (await h.app.inject({ method: 'POST', url: '/admin/api/sponsors', headers: STAFF, payload: { name: 'Acme' } })).json();
+    const month = await monthCampaign(h, { sponsorAccountId: acme.id });
+    const acmeAd = (
+      await h.app.inject({
+        method: 'POST',
+        url: '/admin/api/campaigns',
+        headers: STAFF,
+        payload: { sponsor: 'Acme message', sponsorAccountId: acme.id, creativeUrl: 'https://cdn.example.invalid/acme.mp4', durationSec: 15, category: 'food' },
+      })
+    ).json().id as string;
+    const m = await h.join(20);
+
+    const shown = async () => {
+      const v = (await h.app.inject({ method: 'POST', url: '/v1/me/views', headers: m.auth })).json();
+      h.clock.advance(v.campaign.durationSec * 1000);
+      await h.app.inject({ method: 'POST', url: `/v1/me/views/${v.viewId}/complete`, headers: m.auth, payload: { viewToken: v.viewToken } });
+      return v.campaign.id as string;
+    };
+    const before = [await shown(), await shown(), await shown()];
+    assert.ok(!before.includes(month));
+    assert.equal(new Set(before).size, 3); // rotation as usual
+
+    await joinMonth(h, m, month);
+    assert.deepEqual([await shown(), await shown()], [acmeAd, acmeAd]);
+  });
+
+  it('bills the sponsor per member and shows only totals by age group, gender and country', async () => {
+    const h = harness();
+    const acme = (await h.app.inject({ method: 'POST', url: '/admin/api/sponsors', headers: STAFF, payload: { name: 'Acme' } })).json();
+    const id = await monthCampaign(h, { sponsorAccountId: acme.id });
+    for (let i = 0; i < 10; i++) await joinMonth(h, await h.join(20, { gender: 'female' }), id);
+    for (let i = 0; i < 2; i++) await joinMonth(h, await h.join(30, { gender: 'male' }), id);
+
+    const auth = { authorization: `Bearer ${acme.token}` };
+    const report = (await h.app.inject({ method: 'GET', url: `/sponsor/api/campaigns/${id}/report`, headers: auth })).json();
+    assert.equal(report.campaign.kind, 'month');
+    assert.equal(report.campaign.monthMb, 5000);
+    assert.equal(report.campaign.owedCents, 12 * 300);
+    assert.deepEqual(report.groups, [{ ageBand: '18-24', gender: 'female', country: 'NL', finished: 10, mbGiven: 50_000, revenueCents: 3000 }]);
+    assert.deepEqual(report.otherGroups, { groups: 1, finished: 2, mbGiven: 10_000, revenueCents: 600 });
+    assert.equal(report.totals.revenueCents, 3600);
+
+    const csv = (await h.app.inject({ method: 'GET', url: `/sponsor/api/campaigns/${id}/report.csv`, headers: auth })).body;
+    assert.match(csv, /^age_band,gender,country,members_joined,mb_given,amount_eur\n/);
+    assert.match(csv, /other groups \(fewer than 10 members each\),,,2,10000,6\.00/);
+
+    const dash = (await h.app.inject({ method: 'GET', url: '/admin/api/dashboard', headers: STAFF })).json();
+    assert.equal(dash.sponsors.sponsoredMonthsJoined, 12);
+    assert.equal(dash.sponsors.sponsoredMonthsActive, 12);
+    assert.equal(dash.sponsors.sponsoredMonthRevenueCents, 3600);
+  });
+
+  it('checks the month settings, and a campaign cannot switch kind', async () => {
+    const h = harness();
+    const bad = await h.app.inject({
+      method: 'POST',
+      url: '/admin/api/campaigns',
+      headers: STAFF,
+      payload: { sponsor: 'X', creativeUrl: 'https://cdn.example.invalid/x.mp4', durationSec: 20, category: 'food', kind: 'month', monthMb: 5000 },
+    });
+    assert.equal(bad.statusCode, 400);
+    assert.equal(bad.json().error, 'invalid_month');
+
+    const id = await monthCampaign(h);
+    const sw = await h.app.inject({ method: 'PATCH', url: `/admin/api/campaigns/${id}`, headers: STAFF, payload: { kind: 'views' } });
+    assert.equal(sw.statusCode, 400);
+    const price = await h.app.inject({ method: 'PATCH', url: `/admin/api/campaigns/${id}`, headers: STAFF, payload: { monthPriceCents: 250 } });
+    assert.equal(price.json().monthPriceCents, 250);
+    // Ordinary message campaigns have no month settings.
+    const ad = await h.app.inject({ method: 'PATCH', url: '/admin/api/campaigns/cmp_bikes', headers: STAFF, payload: { monthMb: 5000 } });
+    assert.equal(ad.json().monthMb, null);
+  });
+
+  it('is in the data export, is deleted with the account, and the link is removed 90 days after the month', async () => {
+    const h = harness();
+    const id = await monthCampaign(h);
+    const m = await h.join(20);
+    await joinMonth(h, m, id);
+
+    const exported = (await h.app.inject({ method: 'GET', url: '/v1/me/export', headers: m.auth })).json();
+    assert.equal(exported.sponsoredMonths.length, 1);
+    assert.equal(exported.sponsoredMonths[0].sponsor, 'Snack brand (example)');
+
+    const other = await h.join(20);
+    await joinMonth(h, other, id);
+    assert.equal((await h.app.inject({ method: 'DELETE', url: '/v1/me', headers: m.auth, payload: { confirm: 'DELETE' } })).statusCode, 200);
+    const left = () => (h.db.prepare('SELECT member_id FROM sponsored_months').all() as { member_id: string }[]).map((r) => r.member_id);
+    assert.deepEqual(left(), [other.memberId]);
+
+    h.clock.advance(30 * DAY + 89 * DAY);
+    assert.equal(h.privacy.runRetention().sponsoredMonths, 0);
+    h.clock.advance(2 * DAY);
+    assert.equal(h.privacy.runRetention().sponsoredMonths, 1);
+    assert.deepEqual(left(), []);
+    // The sponsor's totals stay: they hold no member.
+    assert.equal(h.campaigns.get(id).finished, 2);
+  });
+});

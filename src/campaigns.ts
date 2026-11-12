@@ -1,9 +1,9 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { BoltError, toCampaign, type Bolt, type CampaignInput, type CampaignRow } from './bolt.js';
 import {
+  campaignRevenueCents,
   campaignState,
   MIN_GROUP_SIZE,
-  revenueCents,
   type CampaignState,
   type Gender,
 } from './core/campaigns.js';
@@ -17,6 +17,10 @@ import { hashToken, newId, newToken } from './core/tokens.js';
  * only holds counts per campaign, day, age group, gender and country. Groups
  * with fewer than MIN_GROUP_SIZE finished views are folded together, so a
  * small group can't point at one person.
+ *
+ * For a sponsored month, a "finished view" is a member who joined: they
+ * watched the brand's message once and their month started. The sponsor pays
+ * per member, so the same counts and the same folding apply.
  */
 
 export interface CampaignSummary {
@@ -27,7 +31,12 @@ export interface CampaignSummary {
   creativeUrl: string;
   durationSec: number;
   targeting: { minAge: number; maxAge: number | null; countries: string[] | null; genders: Gender[] | null };
+  /** 'views': paid per 1,000 finished messages. 'month': a sponsored month, paid per member who joins. */
+  kind: 'views' | 'month';
   cpmCents: number;
+  /** Sponsored month: data per member (MB) and price per member (cents). */
+  monthMb: number | null;
+  monthPriceCents: number | null;
   startsAt: string | null;
   endsAt: string | null;
   maxViews: number | null;
@@ -104,7 +113,10 @@ export class Campaigns {
         creativeUrl: c.creativeUrl,
         durationSec: c.durationSec,
         targeting: { minAge: c.minAge, maxAge: c.maxAge, countries: c.countries, genders: c.genders },
+        kind: c.kind,
         cpmCents: c.cpmCents,
+        monthMb: c.monthMb,
+        monthPriceCents: c.monthPriceCents,
         startsAt: c.startsAt,
         endsAt: c.endsAt,
         maxViews: c.maxViews,
@@ -112,7 +124,7 @@ export class Campaigns {
         state: campaignState(c, finished, this.now()),
         started: n?.started ?? 0,
         finished,
-        revenueCents: revenueCents(finished, c.cpmCents),
+        revenueCents: campaignRevenueCents(c, finished),
       };
     });
   }
@@ -126,12 +138,17 @@ export class Campaigns {
 
   create(input: CampaignInput) {
     this.checkInput(input.startsAt ?? null, input.endsAt ?? null, input.minAge ?? 0, input.maxAge ?? null, input.sponsorAccountId ?? null);
+    this.checkMonth(input.kind ?? 'views', input.monthMb ?? null, input.monthPriceCents ?? null);
     return this.deps.bolt.addCampaign(input);
   }
 
   update(id: string, patch: CampaignPatch) {
-    const current = this.db.prepare('SELECT * FROM campaigns WHERE id = ?').get(id) as CampaignRow | undefined;
+    const current = this.db.prepare('SELECT * FROM campaigns WHERE id = ?').get(id) as unknown as CampaignRow | undefined;
     if (!current) throw new BoltError('unknown_campaign', 404, 'Campaign not found.');
+    // The kind is fixed: switching would change what members were promised and what the sponsor was billed for.
+    if (patch.kind !== undefined && patch.kind !== current.kind) {
+      throw new BoltError('kind_fixed', 400, 'A campaign cannot change between messages and sponsored months. Create a new one.');
+    }
     const pick = <T>(value: T | undefined, fallback: T): T => (value !== undefined ? value : fallback);
     const next = {
       sponsor: pick(patch.sponsor, current.sponsor),
@@ -149,12 +166,16 @@ export class Campaigns {
       target_genders: patch.genders !== undefined ? (patch.genders?.length ? JSON.stringify(patch.genders) : null) : current.target_genders,
       sponsor_account_id: pick(patch.sponsorAccountId, current.sponsor_account_id),
       active: patch.active !== undefined ? (patch.active ? 1 : 0) : current.active,
+      month_mb: current.kind === 'month' ? pick(patch.monthMb, current.month_mb) : null,
+      month_price_cents: current.kind === 'month' ? pick(patch.monthPriceCents, current.month_price_cents) : null,
     };
     this.checkInput(next.starts_at, next.ends_at, next.min_age, next.max_age, next.sponsor_account_id);
+    this.checkMonth(current.kind, next.month_mb, next.month_price_cents);
     this.db
       .prepare(
         `UPDATE campaigns SET sponsor = ?, creative_url = ?, duration_sec = ?, category = ?, min_age = ?, max_age = ?, cpm_cents = ?,
-           starts_at = ?, ends_at = ?, max_views = ?, target_countries = ?, target_genders = ?, sponsor_account_id = ?, active = ? WHERE id = ?`,
+           starts_at = ?, ends_at = ?, max_views = ?, target_countries = ?, target_genders = ?, sponsor_account_id = ?, active = ?,
+           month_mb = ?, month_price_cents = ? WHERE id = ?`,
       )
       .run(
         next.sponsor,
@@ -171,6 +192,8 @@ export class Campaigns {
         next.target_genders,
         next.sponsor_account_id,
         next.active,
+        next.month_mb,
+        next.month_price_cents,
         id,
       );
     return this.get(id);
@@ -182,7 +205,7 @@ export class Campaigns {
     const campaign = this.get(id, { sponsorAccountId: opts.sponsorAccountId });
     const lo = opts.from ?? '0000-01-01';
     const hi = opts.to ?? '9999-12-31';
-    const cpm = campaign.cpmCents;
+    const revenue = (finished: number) => campaignRevenueCents(campaign, finished);
 
     const days = (
       this.db
@@ -191,7 +214,7 @@ export class Campaigns {
            WHERE campaign_id = ? AND day BETWEEN ? AND ? GROUP BY day ORDER BY day`,
         )
         .all(id, lo, hi) as { day: string; started: number; finished: number }[]
-    ).map((d) => ({ day: d.day, started: d.started, finished: d.finished, revenueCents: revenueCents(d.finished, cpm) }));
+    ).map((d) => ({ day: d.day, started: d.started, finished: d.finished, revenueCents: revenue(d.finished) }));
 
     const all = this.db
       .prepare(
@@ -205,14 +228,14 @@ export class Campaigns {
     const otherGroups = { groups: 0, finished: 0, mbGiven: 0, revenueCents: 0 };
     for (const g of all) {
       if (g.finished >= MIN_GROUP_SIZE) {
-        groups.push({ ageBand: g.age_band, gender: g.gender, country: g.country, finished: g.finished, mbGiven: g.mb, revenueCents: revenueCents(g.finished, cpm) });
+        groups.push({ ageBand: g.age_band, gender: g.gender, country: g.country, finished: g.finished, mbGiven: g.mb, revenueCents: revenue(g.finished) });
       } else {
         otherGroups.groups++;
         otherGroups.finished += g.finished;
         otherGroups.mbGiven += g.mb;
       }
     }
-    otherGroups.revenueCents = revenueCents(otherGroups.finished, cpm);
+    otherGroups.revenueCents = revenue(otherGroups.finished);
 
     const finished = days.reduce((n, d) => n + d.finished, 0);
     return {
@@ -228,7 +251,7 @@ export class Campaigns {
         finished,
         mbGiven: all.reduce((n, g) => n + g.mb, 0),
         // From the total, so rounding per row doesn't add up to a different invoice.
-        revenueCents: revenueCents(finished, cpm),
+        revenueCents: revenue(finished),
       },
     };
   }
@@ -236,10 +259,11 @@ export class Campaigns {
   reportCsv(id: string, opts: { from?: string; to?: string; sponsorAccountId?: string } = {}): string {
     const r = this.report(id, opts);
     const euros = (cents: number) => (cents / 100).toFixed(2);
+    const counted = r.campaign.kind === 'month' ? 'members_joined' : 'finished_views';
     const lines = [
-      'age_band,gender,country,finished_views,mb_given,amount_eur',
+      `age_band,gender,country,${counted},mb_given,amount_eur`,
       ...r.groups.map((g) => [g.ageBand, g.gender, g.country, g.finished, g.mbGiven, euros(g.revenueCents)].join(',')),
-      [`other groups (fewer than ${r.minGroupSize} views each)`, '', '', r.otherGroups.finished, r.otherGroups.mbGiven, euros(r.otherGroups.revenueCents)].join(','),
+      [`other groups (fewer than ${r.minGroupSize} ${r.campaign.kind === 'month' ? 'members' : 'views'} each)`, '', '', r.otherGroups.finished, r.otherGroups.mbGiven, euros(r.otherGroups.revenueCents)].join(','),
       ['total', '', '', r.totals.finished, r.totals.mbGiven, euros(r.totals.revenueCents)].join(','),
     ];
     return `${lines.join('\n')}\n`;
@@ -291,6 +315,16 @@ export class Campaigns {
     if (maxAge !== null && maxAge < minAge) throw new BoltError('invalid_ages', 400, 'The maximum age must be at least the minimum age.');
     if (sponsorAccountId && !this.db.prepare('SELECT 1 FROM sponsor_accounts WHERE id = ?').get(sponsorAccountId)) {
       throw new BoltError('unknown_sponsor', 400, 'That sponsor login does not exist.');
+    }
+  }
+
+  private checkMonth(kind: 'views' | 'month', monthMb: number | null, monthPriceCents: number | null) {
+    if (kind !== 'month') return;
+    if (monthMb === null || !Number.isInteger(monthMb) || monthMb < 100) {
+      throw new BoltError('invalid_month', 400, 'A sponsored month needs data per member: at least 100 MB.');
+    }
+    if (monthPriceCents === null || !Number.isInteger(monthPriceCents) || monthPriceCents < 1) {
+      throw new BoltError('invalid_month', 400, 'A sponsored month needs a price per member.');
     }
   }
 

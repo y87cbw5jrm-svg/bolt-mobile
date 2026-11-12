@@ -192,6 +192,15 @@ export function buildApp(
 
   app.post('/v1/me/views', async (req, reply) => reply.status(201).send(bolt.startView(member(req))));
 
+  // Sponsored months: a brand pays for a member's month of data. Joining starts a view of the brand's message;
+  // completing it (POST /v1/me/views/:viewId/complete) starts the month.
+  app.get('/v1/me/offers', async (req) => bolt.offers(member(req)));
+  app.post(
+    '/v1/me/offers/:campaignId/claim',
+    { schema: { params: { type: 'object', required: ['campaignId'], properties: { campaignId: { type: 'string', maxLength: 60 } } } } },
+    async (req, reply) => reply.status(201).send(bolt.claimOffer(member(req), (req.params as { campaignId: string }).campaignId)),
+  );
+
   app.post(
     '/v1/me/views/:viewId/complete',
     {
@@ -362,6 +371,9 @@ export function buildApp(
       countries: { type: ['array', 'null'], items: { type: 'string', pattern: '^[A-Za-z]{2}$' }, maxItems: 50 },
       genders: { type: ['array', 'null'], items: { type: 'string', enum: [...TARGETABLE_GENDERS] }, maxItems: 3 },
       cpmCents: { type: 'integer', minimum: 0, maximum: 1_000_000 },
+      kind: { type: 'string', enum: ['views', 'month'] },
+      monthMb: { type: ['integer', 'null'], minimum: 100, maximum: 1_000_000 },
+      monthPriceCents: { type: ['integer', 'null'], minimum: 1, maximum: 100_000 },
       startsAt: nullableDate,
       endsAt: nullableDate,
       maxViews: { type: ['integer', 'null'], minimum: 1 },
@@ -528,7 +540,10 @@ function forSponsor(c: import('./campaigns.js').CampaignSummary) {
     category: c.category,
     targeting: c.targeting,
     durationSec: c.durationSec,
+    kind: c.kind,
     cpmCents: c.cpmCents,
+    monthMb: c.monthMb,
+    monthPriceCents: c.monthPriceCents,
     startsAt: c.startsAt,
     endsAt: c.endsAt,
     maxViews: c.maxViews,
