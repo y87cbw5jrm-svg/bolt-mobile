@@ -2,6 +2,8 @@
 
 Backend for the BOLT mobile pilot in the Netherlands: free mobile data funded by sponsored messages, a €20 premium plan, and a promise that nobody gets cut off.
 
+The member app (iPhone and Android) lives in [`app/`](app/README.md).
+
 This first version covers the two parts that make BOLT different:
 
 1. **The never-cut-off rule.** A SIM is always on one of three speed profiles. Running out of data or missing a payment changes the speed, never the connection.
@@ -118,6 +120,7 @@ src/
   db.ts        SQLite schema
   server.ts    entry point and 30-second tick
 test/          unit and end-to-end tests
+app/           the member app (Expo)
 ```
 
 ## What's next
@@ -125,6 +128,6 @@ test/          unit and end-to-end tests
 - **MVNE adapter.** Implement `NetworkGateway` for the chosen MVNE: eSIM ordering, profile switching, bucket credits and service SMS. Translate its usage notifications into `/internal/network-events`.
 - **Mollie chargebacks.** A SEPA debit can be reversed weeks later. Mollie reports it as a chargeback on a paid payment; BOLT doesn't act on those yet.
 - **Device attestation** (Play Integrity, App Attest) on view completion, and one free SIM per verified person.
-- **The member app**: sign-up and consent, eSIM install, data meter, sponsored messages, upgrade.
+- **Account recovery**: a one-time code by SMS to the member's BOLT number, so a new phone can log back in.
 - **Campaign manager** for sponsors, with reporting on finished views.
 - **Postgres** once the pilot outgrows a single SQLite file.

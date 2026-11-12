@@ -8,6 +8,20 @@ import type { MolliePayments } from './gateways/mollie.js';
 export function buildApp(bolt: Bolt, config: Config, opts: { logger?: boolean; mollie?: MolliePayments } = {}): FastifyInstance {
   const app = Fastify({ logger: opts.logger ?? false });
 
+  if (config.corsOrigins.length > 0) {
+    app.addHook('onRequest', async (req, reply) => {
+      const origin = req.headers.origin;
+      if (!origin || !config.corsOrigins.includes(origin)) return;
+      reply
+        .header('access-control-allow-origin', origin)
+        .header('vary', 'origin')
+        .header('access-control-allow-headers', 'authorization, content-type')
+        .header('access-control-allow-methods', 'GET, POST, DELETE, OPTIONS');
+      if (req.method === 'OPTIONS') return reply.status(204).send();
+    });
+    app.options('/*', async (_req, reply) => reply.status(204).send());
+  }
+
   // Mollie posts webhooks as form fields.
   app.addContentTypeParser('application/x-www-form-urlencoded', { parseAs: 'string' }, (_req, body, done) => {
     done(null, Object.fromEntries(new URLSearchParams(body as string)));

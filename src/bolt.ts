@@ -43,6 +43,8 @@ export interface MemberStatus {
   subscription: SubscriptionStatus | null;
   isMinor: boolean;
   messagesLeftToday: number;
+  /** Data one finished sponsored message adds, for the app's button. */
+  rewardMbPerMessage: number;
 }
 
 type CreditSource = 'welcome' | 'courtesy' | 'admob' | 'direct';
@@ -182,6 +184,7 @@ export class Bolt {
       subscription: sub?.status ?? null,
       isMinor: ageOn(m.birth_date, this.today()) < ADULT_AGE,
       messagesLeftToday: premium ? 0 : Math.max(0, this.config.dailyMessageCap - this.adCreditsToday(memberId)),
+      rewardMbPerMessage: this.config.mbPerMessage,
     };
   }
 

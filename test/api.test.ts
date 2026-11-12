@@ -16,6 +16,7 @@ describe('joining', () => {
     assert.equal(me.plan, 'free');
     assert.equal(me.profile, 'FREE_1M');
     assert.equal(me.bucketMb, 50);
+    assert.equal(me.rewardMbPerMessage, 50);
     assert.equal(me.networkSynced, true);
     assert.equal(h.network.profiles.get(m.esim.simId), 'FREE_1M');
     assert.equal(h.network.buckets.get(m.esim.simId), 50);
@@ -294,6 +295,17 @@ describe('premium', () => {
       url: `/v1/rewards/admob?${signAdmobQuery({ ad_unit: ADMOB_UNIT, transaction_id: 'tx-p', user_id: m.memberId }, h.privateKey)}`,
     });
     assert.deepEqual(res.json(), { outcome: 'not_eligible', mb: 0 });
+  });
+});
+
+describe('browser access', () => {
+  it('answers CORS preflights only for configured origins', async () => {
+    const h = harness({ corsOrigins: ['http://localhost:8081'] });
+    const ok = await h.app.inject({ method: 'OPTIONS', url: '/v1/me', headers: { origin: 'http://localhost:8081' } });
+    assert.equal(ok.statusCode, 204);
+    assert.equal(ok.headers['access-control-allow-origin'], 'http://localhost:8081');
+    const other = await h.app.inject({ method: 'GET', url: '/health', headers: { origin: 'https://evil.example' } });
+    assert.equal(other.headers['access-control-allow-origin'], undefined);
   });
 });
 

@@ -28,6 +28,8 @@ export interface Config {
   mollieApiKey: string;
   /** Where Mollie sends the payer after checkout: a page or app link that reopens the BOLT app. */
   premiumReturnUrl: string;
+  /** Browser origins allowed to call the API, e.g. the app's web preview. The phone apps don't need this. */
+  corsOrigins: string[];
 }
 
 function int(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
@@ -73,5 +75,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     publicBaseUrl: (env.PUBLIC_BASE_URL || 'http://127.0.0.1:3000').replace(/\/+$/, ''),
     mollieApiKey: env.MOLLIE_API_KEY ?? '',
     premiumReturnUrl: env.PREMIUM_RETURN_URL || 'https://boltmobile.example/premium/done',
+    corsOrigins: list(env, 'CORS_ORIGINS', []),
   };
 }
