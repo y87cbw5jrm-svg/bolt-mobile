@@ -30,8 +30,16 @@ export interface BoltDeps {
   now?: () => Date;
 }
 
+export type EsimState = 'unpaid' | 'provisioning' | 'ready';
+
 export interface MemberStatus {
   memberId: string;
+  esim: {
+    /** unpaid: waiting for the one-time payment. provisioning: paid, eSIM being created. ready: can be installed. */
+    state: EsimState;
+    priceCents: number;
+    activationCode: string | null;
+  };
   plan: 'premium' | 'free';
   profile: Profile;
   /** False while the network hasn't confirmed the latest profile or data credits. The next tick retries. */
@@ -55,8 +63,8 @@ interface MemberRow {
   birth_date: string;
   parental_consent_ref: string | null;
   token_hash: string;
-  sim_id: string;
-  activation_code: string;
+  sim_id: string | null;
+  activation_code: string | null;
   bucket_mb: number;
   bucket_updated_at: string;
   applied_profile: Profile | null;
@@ -126,40 +134,94 @@ export class Bolt {
     }
 
     const memberId = newId('mbr');
-    let esim: { simId: string; activationCode: string };
-    try {
-      esim = await this.deps.network.provisionEsim(memberId);
-    } catch {
-      throw new BoltError('esim_unavailable', 503, 'We could not create your eSIM right now. Try again in a few minutes.');
-    }
-
     const token = newToken();
     const now = this.now();
-    transaction(this.db, () => {
-      this.db
-        .prepare(
-          `INSERT INTO members (id, birth_date, parental_consent_ref, token_hash, sim_id, activation_code, bucket_mb, bucket_updated_at, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        )
-        .run(
-          memberId,
-          input.birthDate,
-          decision.age < 16 ? (input.parentalConsentRef ?? null) : null,
-          hashToken(token),
-          esim.simId,
-          esim.activationCode,
-          this.config.welcomeBucketMb,
-          now.toISOString(),
-          now.toISOString(),
-        );
-      if (this.config.welcomeBucketMb > 0) {
-        this.insertCredit(memberId, `welcome:${memberId}`, 'welcome', 'credited', this.config.welcomeBucketMb, now);
-      }
-      this.logEvent(memberId, 'member.created', { isMinor: decision.isMinor });
-    });
+    this.db
+      .prepare(
+        `INSERT INTO members (id, birth_date, parental_consent_ref, token_hash, bucket_mb, bucket_updated_at, created_at)
+         VALUES (?, ?, ?, ?, 0, ?, ?)`,
+      )
+      .run(
+        memberId,
+        input.birthDate,
+        decision.age < 16 ? (input.parentalConsentRef ?? null) : null,
+        hashToken(token),
+        now.toISOString(),
+        now.toISOString(),
+      );
+    this.logEvent(memberId, 'member.created', { isMinor: decision.isMinor });
 
-    await this.reconcile(memberId);
+    // A free eSIM is created straight away; a paid one once the order is paid (see applyOrderEvent).
+    if (this.config.esimPriceCents === 0 && !(await this.provisionEsim(memberId))) {
+      throw new BoltError('esim_unavailable', 503, 'We could not create your eSIM right now. Try again in a few minutes.');
+    }
+    const m = this.member(memberId);
+    const esim = m.sim_id && m.activation_code ? { simId: m.sim_id, activationCode: m.activation_code } : null;
     return { memberId, token, esim, status: this.status(memberId) };
+  }
+
+  // -------------------------------------------------------------- eSIM order
+
+  /** Start paying the one-time eSIM price. Returns the checkout link (for the member or a parent). */
+  async orderEsim(memberId: string) {
+    const m = this.member(memberId);
+    if (m.sim_id || this.hasPaidOrder(memberId) || this.config.esimPriceCents === 0) {
+      throw new BoltError('already_ordered', 409, 'Your eSIM is already paid for.');
+    }
+    const orderId = newId('ord');
+    const amountCents = this.config.esimPriceCents;
+    this.db
+      .prepare("INSERT INTO esim_orders (id, member_id, amount_cents, status, created_at) VALUES (?, ?, ?, 'open', ?)")
+      .run(orderId, memberId, amountCents, this.now().toISOString());
+    try {
+      const { checkoutUrl } = await this.deps.payments.createOneOffPayment({ memberId, orderId, amountCents, description: 'BOLT eSIM' });
+      return { orderId, checkoutUrl, amountCents };
+    } catch {
+      this.db.prepare("UPDATE esim_orders SET status = 'failed' WHERE id = ?").run(orderId);
+      throw new BoltError('payments_unavailable', 503, "We couldn't reach the payment provider. Try again in a few minutes.");
+    }
+  }
+
+  /**
+   * Apply an eSIM payment result. A paid order creates the eSIM (retried on the
+   * next tick if the network is down). A second paid order for the same member
+   * is marked for a refund instead of creating another eSIM.
+   */
+  async applyOrderEvent(input: { eventId: string; orderId: string; type: 'order.paid' | 'order.failed' }) {
+    const order = this.db.prepare('SELECT * FROM esim_orders WHERE id = ?').get(input.orderId) as
+      | { id: string; member_id: string; status: string }
+      | undefined;
+    if (!order) throw new BoltError('unknown_order', 404, 'Order not found.');
+    const now = this.now().toISOString();
+
+    const newlyPaid = transaction(this.db, () => {
+      if (this.db.prepare('SELECT 1 FROM payment_events WHERE event_id = ?').get(input.eventId)) return null;
+      this.db
+        .prepare('INSERT INTO payment_events (event_id, member_id, type, received_at) VALUES (?, ?, ?, ?)')
+        .run(input.eventId, order.member_id, input.type, now);
+      if (input.type === 'order.failed') {
+        this.db.prepare("UPDATE esim_orders SET status = 'failed' WHERE id = ? AND status = 'open'").run(order.id);
+        return false;
+      }
+      const current = this.db.prepare('SELECT status FROM esim_orders WHERE id = ?').get(order.id) as { status: string };
+      if (current.status === 'paid' || current.status === 'refund_due') return false;
+      const member = this.member(order.member_id);
+      if (member.sim_id || this.hasPaidOrder(order.member_id)) {
+        this.db.prepare("UPDATE esim_orders SET status = 'refund_due', paid_at = ? WHERE id = ?").run(now, order.id);
+        this.logEvent(order.member_id, 'order.refund_due', { orderId: order.id });
+        return false;
+      }
+      this.db.prepare("UPDATE esim_orders SET status = 'paid', paid_at = ? WHERE id = ?").run(now, order.id);
+      this.logEvent(order.member_id, 'order.paid', { orderId: order.id });
+      return true;
+    });
+    if (newlyPaid === null) return { duplicate: true, status: this.status(order.member_id) };
+    if (newlyPaid) await this.reconcile(order.member_id);
+    return { duplicate: false, status: this.status(order.member_id) };
+  }
+
+  pricing() {
+    return { currency: 'EUR', esimPriceCents: this.config.esimPriceCents, premiumPriceCents: this.config.premiumPriceCents };
   }
 
   /** Member id for an app token, or null. */
@@ -173,17 +235,23 @@ export class Bolt {
     const sub = this.subscription(memberId);
     const profile = decideProfile({ premiumUntil: this.premiumEnds(sub), bucketMb: m.bucket_mb }, this.now());
     const premium = profile === 'PREMIUM_MAX';
+    const hasSim = m.sim_id !== null;
     return {
       memberId,
+      esim: {
+        state: hasSim ? 'ready' : this.hasPaidOrder(memberId) ? 'provisioning' : 'unpaid',
+        priceCents: this.config.esimPriceCents,
+        activationCode: m.activation_code,
+      },
       plan: premium ? 'premium' : 'free',
       profile,
-      networkSynced: m.applied_profile === profile && this.unpushedCredits(memberId).length === 0,
+      networkSynced: !hasSim || (m.applied_profile === profile && this.unpushedCredits(memberId).length === 0),
       bucketMb: m.bucket_mb,
       premiumUntil: premium ? (sub?.paidThrough ?? null) : null,
       renewalPending: premium && sub?.paidThrough != null && Date.parse(sub.paidThrough) <= this.now().getTime(),
       subscription: sub?.status ?? null,
       isMinor: ageOn(m.birth_date, this.today()) < ADULT_AGE,
-      messagesLeftToday: premium ? 0 : Math.max(0, this.config.dailyMessageCap - this.adCreditsToday(memberId)),
+      messagesLeftToday: premium || !hasSim ? 0 : Math.max(0, this.config.dailyMessageCap - this.adCreditsToday(memberId)),
       rewardMbPerMessage: this.config.mbPerMessage,
     };
   }
@@ -193,6 +261,7 @@ export class Bolt {
   /** Start a direct-sold sponsored message. The app plays it, then calls completeView with the token. */
   startView(memberId: string) {
     const m = this.member(memberId);
+    if (!m.sim_id) throw new BoltError('no_esim', 409, 'Your eSIM is not ready yet.');
     const st = this.status(memberId);
     if (st.plan === 'premium') throw new BoltError('premium_member', 409, "Premium members don't get sponsored messages.");
     if (st.messagesLeftToday <= 0) {
@@ -305,16 +374,21 @@ export class Bolt {
    */
   async reconcile(memberId: string): Promise<boolean> {
     const m = this.member(memberId);
+    if (!m.sim_id) {
+      // Not paid: nothing on the network yet. Paid but not created (the network was down): try now.
+      return this.hasPaidOrder(memberId) ? this.provisionEsim(memberId) : true;
+    }
+    const simId = m.sim_id;
     try {
       for (const credit of this.unpushedCredits(memberId)) {
-        await this.deps.network.creditBucket(m.sim_id, credit.mb, credit.transaction_id);
+        await this.deps.network.creditBucket(simId, credit.mb, credit.transaction_id);
         this.db.prepare('UPDATE credits SET pushed_at = ? WHERE transaction_id = ?').run(this.now().toISOString(), credit.transaction_id);
       }
       const current = this.member(memberId);
       const premiumUntil = this.premiumEnds(this.subscription(memberId));
       const desired = decideProfile({ premiumUntil, bucketMb: current.bucket_mb }, this.now());
       if (current.applied_profile !== desired) {
-        await this.deps.network.setProfile(m.sim_id, desired);
+        await this.deps.network.setProfile(simId, desired);
         this.db.prepare('UPDATE members SET applied_profile = ? WHERE id = ?').run(desired, memberId);
         this.logEvent(memberId, 'profile.applied', { from: current.applied_profile, to: desired });
       }
@@ -335,6 +409,7 @@ export class Bolt {
   // ---------------------------------------------------------------- premium
 
   async startPremium(memberId: string): Promise<{ checkoutUrl: string; payer: Payer; amountCents: number }> {
+    if (!this.member(memberId).sim_id) throw new BoltError('no_esim', 409, 'Get your eSIM first.');
     const st = this.status(memberId);
     if (st.plan === 'premium') throw new BoltError('already_premium', 409, "You're already on BOLT premium.");
     // Under-18s can't take on a monthly contract themselves: a parent pays.
@@ -456,10 +531,13 @@ export class Bolt {
       if (this.db.prepare('SELECT 1 FROM credits WHERE transaction_id = ?').get(transactionId)) {
         return { outcome: 'duplicate' as const, mb: 0 };
       }
-      this.member(memberId);
+      const member = this.member(memberId);
       let outcome: CreditOutcome = 'credited';
       let mb = this.config.mbPerMessage;
-      if (isPremium(this.premiumEnds(this.subscription(memberId)), now)) {
+      if (!member.sim_id) {
+        outcome = 'not_eligible';
+        mb = 0;
+      } else if (isPremium(this.premiumEnds(this.subscription(memberId)), now)) {
         outcome = 'not_eligible';
         mb = 0;
       } else if (this.adCreditsToday(memberId) >= this.config.dailyMessageCap) {
@@ -476,6 +554,34 @@ export class Bolt {
     });
     if (result.mb > 0) await this.reconcile(memberId);
     return { ...result, status: this.status(memberId) };
+  }
+
+  /** Create the member's eSIM and give the welcome data. Safe to repeat. Returns false if the network failed. */
+  private async provisionEsim(memberId: string): Promise<boolean> {
+    if (this.member(memberId).sim_id) return true;
+    let esim: { simId: string; activationCode: string };
+    try {
+      esim = await this.deps.network.provisionEsim(memberId);
+    } catch (err) {
+      this.logEvent(memberId, 'esim.provision_failed', { error: String(err) });
+      return false;
+    }
+    const now = this.now();
+    transaction(this.db, () => {
+      this.db
+        .prepare('UPDATE members SET sim_id = ?, activation_code = ?, bucket_mb = bucket_mb + ?, bucket_updated_at = ? WHERE id = ? AND sim_id IS NULL')
+        .run(esim.simId, esim.activationCode, this.config.welcomeBucketMb, now.toISOString(), memberId);
+      if (this.config.welcomeBucketMb > 0) {
+        this.insertCredit(memberId, `welcome:${memberId}`, 'welcome', 'credited', this.config.welcomeBucketMb, now);
+      }
+      this.logEvent(memberId, 'esim.provisioned', { simId: esim.simId });
+    });
+    await this.reconcile(memberId);
+    return true;
+  }
+
+  private hasPaidOrder(memberId: string): boolean {
+    return Boolean(this.db.prepare("SELECT 1 FROM esim_orders WHERE member_id = ? AND status = 'paid'").get(memberId));
   }
 
   private premiumEnds(sub: Subscription | null): string | null {
@@ -551,6 +657,7 @@ export class Bolt {
   }
 
   private async sendSms(m: MemberRow, text: string) {
+    if (!m.sim_id) return;
     try {
       await this.deps.network.sendServiceSms(m.sim_id, text);
       this.logEvent(m.id, 'sms.sent', { text });

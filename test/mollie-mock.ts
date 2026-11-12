@@ -101,7 +101,8 @@ export class MollieMock {
     }
     if (method === 'POST' && path === '/payments') {
       const id = this.id('tr');
-      const first = body.sequenceType === 'first';
+      // Recurring payments charge a mandate; every other payment needs the customer at a checkout.
+      const first = body.sequenceType !== 'recurring';
       const payment: Payment = {
         id,
         status: first ? 'open' : 'pending',

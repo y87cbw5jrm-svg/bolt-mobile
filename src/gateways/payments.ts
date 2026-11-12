@@ -13,6 +13,8 @@ export interface PaymentProvider {
   chargeRecurring(input: { memberId: string; amountCents: number; idempotencyKey: string }): Promise<void>;
   /** Stop future monthly charges. Succeeds if there is nothing to stop. */
   cancelSubscription(memberId: string): Promise<void>;
+  /** A single payment, such as the eSIM. The result arrives as an order event (POST /internal/order-events). */
+  createOneOffPayment(input: { memberId: string; orderId: string; amountCents: number; description: string }): Promise<{ checkoutUrl: string }>;
 }
 
 /** Records calls instead of charging anyone. For development and tests. */
@@ -20,6 +22,7 @@ export class FakePayments implements PaymentProvider {
   readonly checkouts: { memberId: string; amountCents: number; payer: Payer }[] = [];
   readonly charges: { memberId: string; amountCents: number; idempotencyKey: string }[] = [];
   readonly cancellations: string[] = [];
+  readonly oneOffs: { memberId: string; orderId: string; amountCents: number; description: string }[] = [];
 
   async createFirstPayment(input: { memberId: string; amountCents: number; payer: Payer }) {
     this.checkouts.push(input);
@@ -33,5 +36,10 @@ export class FakePayments implements PaymentProvider {
 
   async cancelSubscription(memberId: string) {
     this.cancellations.push(memberId);
+  }
+
+  async createOneOffPayment(input: { memberId: string; orderId: string; amountCents: number; description: string }) {
+    this.oneOffs.push(input);
+    return { checkoutUrl: `https://pay.example.invalid/order/${input.orderId}` };
   }
 }

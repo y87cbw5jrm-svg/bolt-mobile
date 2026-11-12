@@ -12,6 +12,8 @@ export interface Config {
   courtesyBucketMb: number;
   dailyMessageCap: number;
   premiumPriceCents: number;
+  /** One-time price of the eSIM, including VAT. 0 gives the eSIM away at sign-up. */
+  esimPriceCents: number;
   /** Delay before each payment retry. After the last one the subscription lapses to BOLT free. */
   retryDelaysHours: number[];
   /** How long premium stays on past the paid period while a renewal settles (SEPA takes days). */
@@ -66,6 +68,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     courtesyBucketMb: int(env, 'COURTESY_BUCKET_MB', 50),
     dailyMessageCap: int(env, 'DAILY_MESSAGE_CAP', 6),
     premiumPriceCents: int(env, 'PREMIUM_PRICE_CENTS', 2000),
+    esimPriceCents: int(env, 'ESIM_PRICE_CENTS', 500),
     retryDelaysHours,
     renewalGraceHours: int(env, 'RENEWAL_GRACE_HOURS', 240),
     viewTokenTtlSec: int(env, 'VIEW_TOKEN_TTL_SEC', 600),

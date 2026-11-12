@@ -56,6 +56,8 @@ export function buildApp(bolt: Bolt, config: Config, opts: { logger?: boolean; m
 
   app.get('/health', async () => ({ ok: true }));
 
+  app.get('/v1/pricing', async () => bolt.pricing());
+
   // ------------------------------------------------------------- member app
 
   app.post(
@@ -103,6 +105,8 @@ export function buildApp(bolt: Bolt, config: Config, opts: { logger?: boolean; m
     },
   );
 
+  app.post('/v1/me/esim-order', async (req, reply) => reply.status(201).send(await bolt.orderEsim(member(req))));
+
   app.post('/v1/me/premium', async (req, reply) => reply.status(201).send(await bolt.startPremium(member(req))));
 
   app.delete('/v1/me/premium', async (req) => bolt.cancelPremium(member(req)));
@@ -123,7 +127,8 @@ export function buildApp(bolt: Bolt, config: Config, opts: { logger?: boolean; m
     app.post('/v1/webhooks/mollie', async (req, reply) => {
       const id = (req.body as { id?: unknown } | undefined)?.id;
       const found = typeof id === 'string' ? await mollie.eventForWebhook(id) : null;
-      if (found) await bolt.applyPaymentEvent(found);
+      if (found?.kind === 'subscription') await bolt.applyPaymentEvent(found);
+      if (found?.kind === 'order') await bolt.applyOrderEvent(found);
       // 200 for unknown ids too, so the endpoint reveals nothing about which payments exist.
       return reply.status(200).send();
     });
@@ -159,6 +164,28 @@ export function buildApp(bolt: Bolt, config: Config, opts: { logger?: boolean; m
         event = { type: body.type };
       }
       return bolt.applyPaymentEvent({ eventId: body.eventId, memberId: body.memberId, event });
+    },
+  );
+
+  app.post(
+    '/internal/order-events',
+    {
+      schema: {
+        body: {
+          type: 'object',
+          required: ['eventId', 'orderId', 'type'],
+          additionalProperties: false,
+          properties: {
+            eventId: { type: 'string', minLength: 1 },
+            orderId: { type: 'string', minLength: 1 },
+            type: { type: 'string', enum: ['order.paid', 'order.failed'] },
+          },
+        },
+      },
+    },
+    async (req) => {
+      internal(req);
+      return bolt.applyOrderEvent(req.body as { eventId: string; orderId: string; type: 'order.paid' | 'order.failed' });
     },
   );
 

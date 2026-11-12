@@ -243,13 +243,18 @@ describe('never cut off', () => {
     assert.equal(done.json().status.networkSynced, false);
     assert.equal(h.network.buckets.get(m.esim.simId), 50);
 
-    const signup = await h.app.inject({ method: 'POST', url: '/v1/members', payload: { birthDate: '2000-01-01' } });
-    assert.equal(signup.statusCode, 503);
+    // Someone pays for an eSIM while the network is down: the payment is kept, the eSIM follows.
+    const late = await h.signup(30);
+    await h.payOrder(late.auth);
+    assert.equal((await h.app.inject({ method: 'GET', url: '/v1/me', headers: late.auth })).json().esim.state, 'provisioning');
 
     h.network.down = false;
-    assert.deepEqual(await h.bolt.tick(), { retries: 0, checked: 1, failed: 0 });
+    assert.deepEqual(await h.bolt.tick(), { retries: 0, checked: 2, failed: 0 });
     assert.equal(h.network.buckets.get(m.esim.simId), 100);
     assert.equal((await h.app.inject({ method: 'GET', url: '/v1/me', headers: m.auth })).json().networkSynced, true);
+    const lateStatus = (await h.app.inject({ method: 'GET', url: '/v1/me', headers: late.auth })).json();
+    assert.equal(lateStatus.esim.state, 'ready');
+    assert.equal(lateStatus.profile, 'FREE_1M');
   });
 });
 

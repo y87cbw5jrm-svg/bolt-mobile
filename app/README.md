@@ -6,7 +6,8 @@ The iPhone and Android app for BOLT members, built with Expo (SDK 58) and Expo R
 
 | Screen | What the member does |
 | --- | --- |
-| Welcome | Reads the promise, enters their date of birth, gets a free BOLT eSIM. Under the pilot's minimum age they're told so. |
+| Welcome | Reads the promise and the prices, enters their date of birth. Under the pilot's minimum age they're told so. |
+| Order your eSIM | Pays the one-time eSIM price on Mollie's payment page, or (under 18) shares the payment link with a parent. Moves on by itself once the payment is in. |
 | Install your eSIM | Installs the eSIM: one tap on iPhone (iOS 17.4+), the SM-DP+ address and activation code to copy on this phone, or a QR code to scan from another screen. |
 | Home | Sees their speed (1 Mbit/s, 128 kbit/s lifeline, or full speed), data left, messages left today, and any payment notice. |
 | Sponsored message | Watches a message full screen. When it ends, the server checks it and adds the data. |

@@ -3,12 +3,12 @@ import { useRef, useState, type ComponentRef } from 'react';
 import { StyleSheet, TextInput, View } from 'react-native';
 import { Button, Logo, Notice, Row, Screen, Txt } from '../components/ui';
 import { ApiError } from '../lib/api';
-import { toIsoDate } from '../lib/format';
+import { formatEuros, toIsoDate } from '../lib/format';
 import { useSession } from '../lib/session';
 import { fonts, usePalette } from '../lib/theme';
 
 export default function Welcome() {
-  const { t, signup } = useSession();
+  const { t, lang, pricing, signup } = useSession();
   const { colors } = usePalette();
   const [day, setDay] = useState('');
   const [month, setMonth] = useState('');
@@ -25,7 +25,8 @@ export default function Welcome() {
     setBusy(true);
     try {
       await signup(birthDate);
-      router.replace('/esim');
+      // Paid eSIM: order it first. Free eSIM (price 0): it already exists.
+      router.replace(pricing.esimPriceCents > 0 ? '/order' : '/esim');
     } catch (err) {
       setError(messageFor(err));
     } finally {
@@ -60,7 +61,7 @@ export default function Welcome() {
       </View>
       <Txt variant="display">{t.welcome.title}</Txt>
       <View style={{ gap: 10 }}>
-        {t.welcome.points.map((point) => (
+        {t.welcome.points(formatEuros(pricing.esimPriceCents, lang), formatEuros(pricing.premiumPriceCents, lang)).map((point) => (
           <Row key={point} style={{ alignItems: 'flex-start' }}>
             <View style={[styles.dot, { backgroundColor: colors.volt }]} />
             <Txt style={{ flex: 1 }}>{point}</Txt>

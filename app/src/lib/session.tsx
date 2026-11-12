@@ -1,7 +1,7 @@
 import { useLocales } from 'expo-localization';
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import { AppState } from 'react-native';
-import { createApi, type Api, type MemberStatus } from './api';
+import { createApi, type Api, type MemberStatus, type Pricing } from './api';
 import { COPY, langFor, type Copy } from './copy';
 import type { Lang } from './format';
 import { load, save } from './storage';
@@ -9,15 +9,19 @@ import { load, save } from './storage';
 const STORAGE_KEY = 'bolt.session.v1';
 export const API_URL = process.env.EXPO_PUBLIC_API_URL ?? 'http://127.0.0.1:3000';
 
-// One member per install, so the token and the client live at module level.
-const auth = { token: null as string | null };
+// One member per install, so the token, the saved session and the client live at module level.
+const auth = { token: null as string | null, session: null as StoredSession | null };
 const api = createApi(API_URL, () => auth.token);
+
+/** Shown until the server's prices arrive; the backend's defaults. */
+const DEFAULT_PRICING: Pricing = { currency: 'EUR', esimPriceCents: 500, premiumPriceCents: 2000 };
 
 /** What the app keeps on the phone between launches. */
 export interface StoredSession {
   token: string;
   memberId: string;
-  activationCode: string;
+  /** Set once the eSIM exists (after the one-time payment). */
+  activationCode: string | null;
   esimInstalled: boolean;
 }
 
@@ -25,6 +29,7 @@ interface SessionValue {
   ready: boolean;
   session: StoredSession | null;
   status: MemberStatus | null;
+  pricing: Pricing;
   api: Api;
   lang: Lang;
   t: Copy;
@@ -40,11 +45,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
   const [session, setSession] = useState<StoredSession | null>(null);
   const [status, setStatus] = useState<MemberStatus | null>(null);
+  const [pricing, setPricing] = useState<Pricing>(DEFAULT_PRICING);
   const [locale] = useLocales();
   const lang = langFor(locale?.languageCode);
 
   const persist = useCallback(async (next: StoredSession) => {
     auth.token = next.token;
+    auth.session = next;
     setSession(next);
     await save(STORAGE_KEY, JSON.stringify(next));
   }, []);
@@ -52,11 +59,15 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const refresh = useCallback(async () => {
     if (!auth.token) return;
     try {
-      setStatus(await api.me());
+      const fresh = await api.me();
+      setStatus(fresh);
+      // The activation code appears once the paid eSIM exists: keep it on the phone.
+      const code = fresh.esim.activationCode;
+      if (code && auth.session && auth.session.activationCode !== code) await persist({ ...auth.session, activationCode: code });
     } catch {
       // Keep the last known status; screens show their own errors on actions.
     }
-  }, []);
+  }, [persist]);
 
   useEffect(() => {
     void (async () => {
@@ -65,6 +76,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         try {
           const stored = JSON.parse(raw) as StoredSession;
           auth.token = stored.token;
+          auth.session = stored;
           setSession(stored);
         } catch {
           // Unreadable session: start over as a new member.
@@ -72,6 +84,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       }
       setReady(true);
     })();
+    api
+      .pricing()
+      .then(setPricing)
+      .catch(() => {
+        // Offline: keep the defaults. The checkout page always shows the real amount.
+      });
   }, []);
 
   // Coming back to the app (after data ran out, or after paying in the browser) shows fresh numbers.
@@ -86,7 +104,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const signup = useCallback(
     async (birthDate: string) => {
       const result = await api.signup(birthDate);
-      await persist({ token: result.token, memberId: result.memberId, activationCode: result.esim.activationCode, esimInstalled: false });
+      await persist({ token: result.token, memberId: result.memberId, activationCode: result.esim?.activationCode ?? null, esimInstalled: false });
       setStatus(result.status);
     },
     [persist],
@@ -100,6 +118,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     ready,
     session,
     status,
+    pricing,
     api,
     lang,
     t: COPY[lang],

@@ -1,0 +1,130 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { describe, it } from 'node:test';
+import { openDatabase } from '../src/db.js';
+import { ADMOB_UNIT, harness, INTERNAL, signAdmobQuery } from './helpers.js';
+
+describe('buying the eSIM', () => {
+  it('publishes the prices', async () => {
+    const h = harness();
+    assert.deepEqual((await h.app.inject({ method: 'GET', url: '/v1/pricing' })).json(), {
+      currency: 'EUR',
+      esimPriceCents: 500,
+      premiumPriceCents: 2000,
+    });
+  });
+
+  it('a new member has no eSIM, no data and no network line until they pay', async () => {
+    const h = harness();
+    const m = await h.signup(17);
+    assert.equal(m.esim, null);
+
+    const me = (await h.app.inject({ method: 'GET', url: '/v1/me', headers: m.auth })).json();
+    assert.deepEqual(me.esim, { state: 'unpaid', priceCents: 500, activationCode: null });
+    assert.equal(me.bucketMb, 0);
+    assert.equal(me.messagesLeftToday, 0);
+    assert.equal(h.network.provisioned.size, 0);
+
+    assert.equal((await h.app.inject({ method: 'POST', url: '/v1/me/views', headers: m.auth })).json().error, 'no_esim');
+    assert.equal((await h.app.inject({ method: 'POST', url: '/v1/me/premium', headers: m.auth })).json().error, 'no_esim');
+    const ad = await h.app.inject({
+      method: 'GET',
+      url: `/v1/rewards/admob?${signAdmobQuery({ ad_unit: ADMOB_UNIT, transaction_id: 'tx-u', user_id: m.memberId }, h.privateKey)}`,
+    });
+    assert.deepEqual(ad.json(), { outcome: 'not_eligible', mb: 0 });
+  });
+
+  it('a failed payment changes nothing; a paid one creates the eSIM with welcome data', async () => {
+    const h = harness();
+    const m = await h.signup(17);
+
+    const order = (await h.app.inject({ method: 'POST', url: '/v1/me/esim-order', headers: m.auth })).json();
+    assert.equal(order.amountCents, 500);
+    assert.match(order.checkoutUrl, /^https:\/\//);
+    assert.deepEqual(h.payments.oneOffs.at(-1), { memberId: m.memberId, orderId: order.orderId, amountCents: 500, description: 'BOLT eSIM' });
+
+    await h.app.inject({ method: 'POST', url: '/internal/order-events', headers: INTERNAL, payload: { eventId: 'e1', orderId: order.orderId, type: 'order.failed' } });
+    assert.equal((await h.app.inject({ method: 'GET', url: '/v1/me', headers: m.auth })).json().esim.state, 'unpaid');
+
+    await h.payOrder(m.auth);
+    const me = (await h.app.inject({ method: 'GET', url: '/v1/me', headers: m.auth })).json();
+    assert.equal(me.esim.state, 'ready');
+    assert.match(me.esim.activationCode, /^LPA:1\$/);
+    assert.equal(me.bucketMb, 50);
+    assert.equal(me.profile, 'FREE_1M');
+    const sim = h.network.provisioned.get(m.memberId)!.simId;
+    assert.equal(h.network.profiles.get(sim), 'FREE_1M');
+    assert.equal(h.network.buckets.get(sim), 50);
+  });
+
+  it('a member who pays twice gets one eSIM, and the second payment is marked for a refund', async () => {
+    const h = harness();
+    const m = await h.signup(25);
+    const a = (await h.app.inject({ method: 'POST', url: '/v1/me/esim-order', headers: m.auth })).json();
+    const b = (await h.app.inject({ method: 'POST', url: '/v1/me/esim-order', headers: m.auth })).json();
+    const paid = (orderId: string, eventId: string) =>
+      h.app.inject({ method: 'POST', url: '/internal/order-events', headers: INTERNAL, payload: { eventId, orderId, type: 'order.paid' } });
+
+    await paid(a.orderId, 'pa');
+    assert.equal((await paid(a.orderId, 'pa')).json().duplicate, true);
+    await paid(b.orderId, 'pb');
+
+    assert.equal(h.network.provisioned.size, 1);
+    const statuses = h.db.prepare('SELECT id, status FROM esim_orders ORDER BY created_at, id').all() as { id: string; status: string }[];
+    assert.deepEqual(new Map(statuses.map((r) => [r.id, r.status])), new Map([[a.orderId, 'paid'], [b.orderId, 'refund_due']]));
+    assert.equal((await h.app.inject({ method: 'POST', url: '/v1/me/esim-order', headers: m.auth })).json().error, 'already_ordered');
+  });
+
+  it('gives the eSIM away at sign-up when the price is set to 0', async () => {
+    const h = harness({ esimPriceCents: 0 });
+    const m = await h.signup(20);
+    assert.ok(m.esim);
+    assert.equal((await h.app.inject({ method: 'POST', url: '/v1/me/esim-order', headers: m.auth })).json().error, 'already_ordered');
+  });
+
+  it('works end to end through Mollie, and an abandoned checkout leaves the order unpaid', async () => {
+    const h = harness({}, { mollie: true });
+    const m = await h.signup(16);
+    const me = async () => (await h.app.inject({ method: 'GET', url: '/v1/me', headers: m.auth })).json();
+
+    const abandoned = (await h.app.inject({ method: 'POST', url: '/v1/me/esim-order', headers: m.auth })).json();
+    const first = h.mollieMock.lastPayment();
+    assert.equal(abandoned.checkoutUrl, first._links?.checkout?.href);
+    assert.equal(first.sequenceType, 'oneoff');
+    assert.deepEqual(first.amount, { currency: 'EUR', value: '5.00' });
+    assert.deepEqual(first.metadata, { memberId: m.memberId, orderId: abandoned.orderId, kind: 'esim_order' });
+    h.mollieMock.setStatus(first.id, 'expired');
+    await h.mollieWebhook(first.id);
+    assert.equal((await me()).esim.state, 'unpaid');
+
+    await h.app.inject({ method: 'POST', url: '/v1/me/esim-order', headers: m.auth });
+    const second = h.mollieMock.lastPayment();
+    await h.mollieWebhook(second.id); // still open
+    assert.equal((await me()).esim.state, 'unpaid');
+    h.mollieMock.setStatus(second.id, 'paid');
+    await h.mollieWebhook(second.id);
+    assert.equal((await me()).esim.state, 'ready');
+    assert.equal(h.mollieMock.customers.size, 1);
+  });
+});
+
+describe('database file', () => {
+  it('refuses a development database made by an older version instead of misreading it', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bolt-db-'));
+    const path = join(dir, 'old.db');
+    const old = new DatabaseSync(path);
+    old.exec('CREATE TABLE members (id TEXT PRIMARY KEY, sim_id TEXT NOT NULL)');
+    old.close();
+    try {
+      assert.throws(() => openDatabase(path), /older version of BOLT/);
+      const fresh = join(dir, 'new.db');
+      openDatabase(fresh).close();
+      openDatabase(fresh).close(); // reopening a current database is fine
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

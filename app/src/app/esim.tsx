@@ -11,7 +11,9 @@ import { usePalette } from '../lib/theme';
 export default function Esim() {
   const { t, session, markEsimInstalled } = useSession();
   if (!session) return <Redirect href="/welcome" />;
-  const lpa = parseLpa(session.activationCode);
+  if (!session.activationCode) return <Redirect href="/order" />;
+  const code = session.activationCode;
+  const lpa = parseLpa(code);
 
   async function done() {
     await markEsimInstalled();
@@ -24,7 +26,7 @@ export default function Esim() {
       <Txt>{t.esim.intro}</Txt>
 
       {Platform.OS === 'ios' ? (
-        <Button label={t.esim.installOnIphone} kind="volt" onPress={() => void Linking.openURL(appleEsimInstallUrl(session.activationCode))} />
+        <Button label={t.esim.installOnIphone} kind="volt" onPress={() => void Linking.openURL(appleEsimInstallUrl(code))} />
       ) : null}
 
       <Card>
@@ -38,7 +40,7 @@ export default function Esim() {
             <CopyField label={t.esim.codeLabel} value={lpa.matchingId} />
           </View>
         ) : (
-          <CopyField label={t.esim.codeLabel} value={session.activationCode} />
+          <CopyField label={t.esim.codeLabel} value={code} />
         )}
       </Card>
 
@@ -47,7 +49,7 @@ export default function Esim() {
           {t.esim.qrTitle}
         </Txt>
         <View style={{ borderRadius: 12, overflow: 'hidden', marginVertical: 8 }}>
-          <QrCode value={session.activationCode} size={220} />
+          <QrCode value={code} size={220} />
         </View>
         <Txt variant="small" tone="muted">
           {t.esim.qrHint}

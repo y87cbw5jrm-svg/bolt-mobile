@@ -5,12 +5,12 @@ import { useState } from 'react';
 import { Pressable, Share, View } from 'react-native';
 import { Button, Card, Notice, Row, Screen, Txt } from '../components/ui';
 import { ApiError, type PremiumStart } from '../lib/api';
-import { formatDay } from '../lib/format';
+import { formatDay, formatEuros } from '../lib/format';
 import { useSession } from '../lib/session';
 import { usePalette } from '../lib/theme';
 
 export default function Premium() {
-  const { t, lang, api, status, refresh, setStatus } = useSession();
+  const { t, lang, api, status, pricing, refresh, setStatus } = useSession();
   const { colors } = usePalette();
   const [busy, setBusy] = useState(false);
   const [waiting, setWaiting] = useState(false);
@@ -21,6 +21,7 @@ export default function Premium() {
 
   const premium = status?.plan === 'premium';
   const until = status?.premiumUntil ? formatDay(status.premiumUntil, lang) : null;
+  const price = formatEuros(pricing.premiumPriceCents, lang);
 
   async function pay() {
     setBusy(true);
@@ -102,7 +103,7 @@ export default function Premium() {
       ) : (
         <>
           {status?.subscription === 'past_due' ? <Notice tone="bad">{t.premium.pastDue}</Notice> : null}
-          <Txt variant="title">{t.premium.price}</Txt>
+          <Txt variant="title">{t.premium.price(price)}</Txt>
           <View style={{ gap: 10 }}>
             {t.premium.points.map((point) => (
               <Row key={point} style={{ alignItems: 'flex-start' }}>
@@ -119,7 +120,7 @@ export default function Premium() {
               <Txt variant="mono" selectable>
                 {parentLink.checkoutUrl}
               </Txt>
-              <Button label={t.premium.share} kind="volt" onPress={() => void Share.share({ message: t.premium.shareMessage(parentLink.checkoutUrl) })} />
+              <Button label={t.premium.share} kind="volt" onPress={() => void Share.share({ message: t.premium.shareMessage(price, parentLink.checkoutUrl) })} />
               <Button
                 label={copied ? t.premium.copied : t.premium.copyLink}
                 kind="ghost"

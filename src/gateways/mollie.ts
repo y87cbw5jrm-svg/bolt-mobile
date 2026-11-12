@@ -36,7 +36,7 @@ interface MolliePayment {
   subscriptionId?: string;
   createdAt: string;
   amount: { currency: string; value: string };
-  metadata?: { memberId?: string } | null;
+  metadata?: { memberId?: string; orderId?: string; kind?: string } | null;
   _links?: { checkout?: { href: string } };
 }
 
@@ -46,6 +46,11 @@ interface AccountRow {
   subscription_id: string | null;
   first_payment_id: string | null;
 }
+
+/** What a Mollie webhook means for BOLT: a premium payment result, or an eSIM order result. */
+export type MollieWebhookResult =
+  | { kind: 'subscription'; eventId: string; memberId: string; event: PaymentEvent }
+  | { kind: 'order'; eventId: string; orderId: string; type: 'order.paid' | 'order.failed' };
 
 export class MollieError extends Error {
   constructor(
@@ -106,6 +111,27 @@ export class MolliePayments implements PaymentProvider {
     );
   }
 
+  async createOneOffPayment(input: { memberId: string; orderId: string; amountCents: number; description: string }) {
+    const customerId = await this.customerFor(input.memberId);
+    const payment = await this.request<MolliePayment>(
+      'POST',
+      '/payments',
+      {
+        amount: euros(input.amountCents),
+        description: input.description,
+        redirectUrl: this.o.redirectUrl,
+        webhookUrl: this.o.webhookUrl,
+        customerId,
+        sequenceType: 'oneoff',
+        metadata: { memberId: input.memberId, orderId: input.orderId, kind: 'esim_order' },
+      },
+      `order:${input.orderId}`,
+    );
+    const checkoutUrl = payment._links?.checkout?.href;
+    if (!checkoutUrl) throw new MollieError(502, 'Mollie returned no checkout link');
+    return { checkoutUrl };
+  }
+
   async cancelSubscription(memberId: string) {
     const account = this.account(memberId);
     if (!account?.subscription_id) return;
@@ -124,7 +150,7 @@ export class MolliePayments implements PaymentProvider {
    * forged webhook can't fake a payment. Returns null when there is nothing to
    * apply: unknown ids, payments still in progress, abandoned checkouts.
    */
-  async eventForWebhook(paymentId: string): Promise<{ eventId: string; memberId: string; event: PaymentEvent } | null> {
+  async eventForWebhook(paymentId: string): Promise<MollieWebhookResult | null> {
     if (!/^tr_[A-Za-z0-9]+$/.test(paymentId)) return null;
     let payment: MolliePayment;
     try {
@@ -133,6 +159,15 @@ export class MolliePayments implements PaymentProvider {
       if (err instanceof MollieError && err.status === 404) return null;
       throw err;
     }
+    if (payment.metadata?.kind === 'esim_order' && payment.metadata.orderId) {
+      const orderId = payment.metadata.orderId;
+      if (payment.status === 'paid') return { kind: 'order', eventId: `mollie:${payment.id}:paid`, orderId, type: 'order.paid' };
+      if (['failed', 'expired', 'canceled'].includes(payment.status)) {
+        return { kind: 'order', eventId: `mollie:${payment.id}:${payment.status}`, orderId, type: 'order.failed' };
+      }
+      return null;
+    }
+
     const memberId = this.memberFor(payment);
     if (!memberId) return null;
 
@@ -140,14 +175,14 @@ export class MolliePayments implements PaymentProvider {
       case 'paid': {
         const paidThrough = addOneMonth(payment.createdAt);
         if (payment.sequenceType === 'first') await this.startSubscription(memberId, payment, paidThrough);
-        return { eventId: `mollie:${payment.id}:paid`, memberId, event: { type: 'payment.succeeded', paidThrough } };
+        return { kind: 'subscription', eventId: `mollie:${payment.id}:paid`, memberId, event: { type: 'payment.succeeded', paidThrough } };
       }
       case 'failed':
       case 'expired':
       case 'canceled':
         // An abandoned or failed checkout isn't a missed monthly charge. Only charges on the mandate count.
         if (payment.sequenceType === 'first') return null;
-        return { eventId: `mollie:${payment.id}:${payment.status}`, memberId, event: { type: 'payment.failed' } };
+        return { kind: 'subscription', eventId: `mollie:${payment.id}:${payment.status}`, memberId, event: { type: 'payment.failed' } };
       default:
         // open, pending, authorized: wait for the final status. SEPA debits sit in pending for days.
         return null;

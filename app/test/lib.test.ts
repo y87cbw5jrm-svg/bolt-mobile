@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { ApiError, createApi } from '../src/lib/api';
 import { COPY, langFor, type Copy } from '../src/lib/copy';
-import { formatMb, toIsoDate } from '../src/lib/format';
+import { formatEuros, formatMb, toIsoDate } from '../src/lib/format';
 import { appleEsimInstallUrl, parseLpa } from '../src/lib/lpa';
 
 describe('eSIM activation codes', () => {
@@ -38,6 +38,15 @@ describe('formatting', () => {
     assert.equal(formatMb(48, 'en'), '48 MB');
     assert.equal(formatMb(1250, 'en'), '1.3 GB');
     assert.equal(formatMb(1250, 'nl'), '1,3 GB');
+  });
+});
+
+describe('prices', () => {
+  it('shows whole euros without cents, and cents in the local style', () => {
+    assert.equal(formatEuros(500, 'en'), '€5');
+    assert.equal(formatEuros(750, 'en'), '€7.50');
+    assert.equal(formatEuros(750, 'nl'), '€7,50');
+    assert.equal(formatEuros(2000, 'nl'), '€20');
   });
 });
 

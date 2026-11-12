@@ -23,6 +23,13 @@ There is no "barred" profile in the code. `decideProfile` in `src/core/policy.ts
 
 ## Rules the code enforces
 
+**The eSIM costs a one-time fee** (`Bolt.orderEsim`, `Bolt.applyOrderEvent`)
+- A new member pays `ESIM_PRICE_CENTS` once (€5.00 by default, including VAT) before their eSIM is created. Set it anywhere from 0 to what covers your costs; 0 gives the eSIM away at sign-up.
+- Until it's paid there is no eSIM, no data and nothing on the network: sponsored messages, ads and premium all answer `no_esim`.
+- A paid order creates the eSIM and gives the welcome data. If the network is down at that moment, the next tick creates it.
+- A second payment for the same member never creates a second eSIM. The extra order is marked `refund_due` for a manual refund.
+- Through Mollie it is a normal one-off payment, so no direct-debit mandate is set up. Teens can pay with their own iDEAL, or the app shares the payment link with a parent.
+
 **Payments** (`src/core/subscription.ts`, `Bolt.applyPaymentEvent`)
 - Premium speed depends only on when the paid period ends (`premiumEndsAt`). A missed webhook or a failed payment can only fall back to free.
 - A SEPA debit takes several business days to settle, so a subscription in good standing keeps premium for a grace period (10 days by default) past its paid month. A failed payment or a cancellation ends the grace at once.
@@ -65,7 +72,9 @@ Member app (header `Authorization: Bearer <token from signup>`):
 
 | Method | Path | What it does |
 | --- | --- | --- |
-| `POST` | `/v1/members` | Sign up with `{ birthDate, parentalConsentRef? }`. Returns the member token, eSIM activation code and status |
+| `GET` | `/v1/pricing` | eSIM and premium prices, no login needed |
+| `POST` | `/v1/members` | Sign up with `{ birthDate, parentalConsentRef? }`. Returns the member token and status (and the eSIM, only if it's free) |
+| `POST` | `/v1/me/esim-order` | Start the one-time eSIM payment. Returns a checkout URL |
 | `GET` | `/v1/me` | Plan, speed profile, data left, messages left today |
 | `POST` | `/v1/me/views` | Start a sponsored message. Returns the campaign and a view token |
 | `POST` | `/v1/me/views/:viewId/complete` | `{ viewToken }` after the message has played. Credits data |
@@ -88,6 +97,7 @@ Internal (header `Authorization: Bearer $INTERNAL_TOKEN`), for adapters and admi
 
 | Method | Path | Body |
 | --- | --- | --- |
+| `POST` | `/internal/order-events` | `{ eventId, orderId, type: order.paid \| order.failed }` |
 | `POST` | `/internal/payment-events` | `{ eventId, memberId, type: payment.succeeded \| payment.failed \| subscription.cancelled, paidThrough? }` |
 | `POST` | `/internal/network-events` | `{ simId, remainingMb, observedAt }` |
 | `POST` | `/internal/campaigns` | `{ sponsor, creativeUrl, durationSec, category, minAge? }` |
@@ -108,6 +118,8 @@ To try real payments, set `MOLLIE_API_KEY` to a Mollie **test** key and `PUBLIC_
 
 The server refuses to start with `NODE_ENV=production` until a real MVNE adapter replaces the fake network.
 
+There are no database migrations yet because there's no production data. If the schema changes, the server refuses an old development database with a clear message: delete the file and start again.
+
 ## Layout
 
 ```
@@ -126,6 +138,7 @@ app/           the member app (Expo)
 ## What's next
 
 - **MVNE adapter.** Implement `NetworkGateway` for the chosen MVNE: eSIM ordering, profile switching, bucket credits and service SMS. Translate its usage notifications into `/internal/network-events`.
+- **Refunds** for orders marked `refund_due` are manual for now.
 - **Mollie chargebacks.** A SEPA debit can be reversed weeks later. Mollie reports it as a chargeback on a paid payment; BOLT doesn't act on those yet.
 - **Device attestation** (Play Integrity, App Attest) on view completion, and one free SIM per verified person.
 - **Account recovery**: a one-time code by SMS to the member's BOLT number, so a new phone can log back in.

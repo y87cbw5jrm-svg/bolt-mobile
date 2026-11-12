@@ -5,6 +5,12 @@ export type SubscriptionStatus = 'active' | 'past_due' | 'lapsed' | 'cancelled';
 
 export interface MemberStatus {
   memberId: string;
+  esim: {
+    /** unpaid: waiting for the one-time payment. provisioning: paid, being created. ready: can be installed. */
+    state: 'unpaid' | 'provisioning' | 'ready';
+    priceCents: number;
+    activationCode: string | null;
+  };
   plan: 'premium' | 'free';
   profile: Profile;
   networkSynced: boolean;
@@ -20,8 +26,21 @@ export interface MemberStatus {
 export interface SignupResult {
   memberId: string;
   token: string;
-  esim: { simId: string; activationCode: string };
+  /** Only set when the eSIM is free; otherwise it follows the paid order. */
+  esim: { simId: string; activationCode: string } | null;
   status: MemberStatus;
+}
+
+export interface Pricing {
+  currency: 'EUR';
+  esimPriceCents: number;
+  premiumPriceCents: number;
+}
+
+export interface EsimOrder {
+  orderId: string;
+  checkoutUrl: string;
+  amountCents: number;
 }
 
 export interface ViewStart {
@@ -79,7 +98,9 @@ export function createApi(baseUrl: string, getToken: () => string | null, fetchI
   }
 
   return {
+    pricing: () => call<Pricing>('GET', '/v1/pricing'),
     signup: (birthDate: string) => call<SignupResult>('POST', '/v1/members', { birthDate }),
+    orderEsim: () => call<EsimOrder>('POST', '/v1/me/esim-order'),
     me: () => call<MemberStatus>('GET', '/v1/me'),
     startView: () => call<ViewStart>('POST', '/v1/me/views'),
     completeView: (viewId: string, viewToken: string) =>

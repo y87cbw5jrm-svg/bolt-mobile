@@ -6,8 +6,8 @@ CREATE TABLE IF NOT EXISTS members (
   birth_date           TEXT NOT NULL,
   parental_consent_ref TEXT,
   token_hash           TEXT NOT NULL UNIQUE,
-  sim_id               TEXT NOT NULL UNIQUE,
-  activation_code      TEXT NOT NULL,
+  sim_id               TEXT UNIQUE,
+  activation_code      TEXT,
   bucket_mb            INTEGER NOT NULL DEFAULT 0 CHECK (bucket_mb >= 0),
   bucket_updated_at    TEXT NOT NULL,
   applied_profile      TEXT CHECK (applied_profile IN ('LIFELINE_128K', 'FREE_1M', 'PREMIUM_MAX')),
@@ -22,6 +22,16 @@ CREATE TABLE IF NOT EXISTS subscriptions (
   next_retry_at   TEXT,
   updated_at      TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS esim_orders (
+  id           TEXT PRIMARY KEY,
+  member_id    TEXT NOT NULL REFERENCES members(id),
+  amount_cents INTEGER NOT NULL,
+  status       TEXT NOT NULL CHECK (status IN ('open', 'paid', 'failed', 'refund_due')),
+  created_at   TEXT NOT NULL,
+  paid_at      TEXT
+);
+CREATE INDEX IF NOT EXISTS esim_orders_member ON esim_orders(member_id);
 
 CREATE TABLE IF NOT EXISTS payment_accounts (
   member_id        TEXT PRIMARY KEY REFERENCES members(id),
@@ -80,11 +90,22 @@ CREATE TABLE IF NOT EXISTS events (
 );
 `;
 
+/** Bump when SCHEMA changes in a way CREATE TABLE IF NOT EXISTS can't apply to an existing file. */
+const SCHEMA_VERSION = 2;
+
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);
   db.exec('PRAGMA foreign_keys = ON;');
   if (path !== ':memory:') db.exec('PRAGMA journal_mode = WAL;');
+  const { user_version: version } = db.prepare('PRAGMA user_version').get() as { user_version: number };
+  const existing = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'members'").get();
+  if (existing && version !== SCHEMA_VERSION) {
+    db.close();
+    // There is no production data yet, so there are no migrations: an old development database is simply replaced.
+    throw new Error(`${path} was created by an older version of BOLT (schema ${version}, need ${SCHEMA_VERSION}). Delete it and start again.`);
+  }
   db.exec(SCHEMA);
+  db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
   return db;
 }
 

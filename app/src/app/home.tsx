@@ -2,12 +2,12 @@ import { Redirect, router, useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { View } from 'react-native';
 import { Button, Card, Logo, Meter, Notice, Row, Screen, Txt } from '../components/ui';
-import { formatMb } from '../lib/format';
+import { formatEuros, formatMb } from '../lib/format';
 import { useSession } from '../lib/session';
 import { usePalette } from '../lib/theme';
 
 export default function Home() {
-  const { t, lang, session, status, refresh } = useSession();
+  const { t, lang, session, status, pricing, refresh } = useSession();
   const { colors } = usePalette();
   const [refreshing, setRefreshing] = useState(false);
 
@@ -24,6 +24,7 @@ export default function Home() {
   }, [refresh]);
 
   if (!session) return <Redirect href="/welcome" />;
+  if (!session.activationCode) return <Redirect href="/order" />;
 
   const premium = status?.plan === 'premium';
   const profile = status ? t.home.profiles[status.profile] : null;
@@ -94,7 +95,7 @@ export default function Home() {
         </View>
       ) : null}
 
-      <Button label={premium ? t.home.managePremium : t.home.goPremium} kind="ghost" onPress={() => router.push('/premium')} />
+      <Button label={premium ? t.home.managePremium : t.home.goPremium(formatEuros(pricing.premiumPriceCents, lang))} kind="ghost" onPress={() => router.push('/premium')} />
 
       <Txt variant="small" tone="muted">
         {t.home.promise}

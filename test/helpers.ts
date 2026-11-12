@@ -68,11 +68,35 @@ export function harness(overrides: Partial<Config> = {}, opts: { mollie?: boolea
   bolt.addCampaign({ id: 'cmp_bikes', sponsor: 'Bike repair (example)', creativeUrl: 'https://cdn.example.invalid/a.mp4', durationSec: 15, category: 'retail' });
   bolt.addCampaign({ id: 'cmp_beer', sponsor: 'Brewery (example)', creativeUrl: 'https://cdn.example.invalid/b.mp4', durationSec: 15, category: 'alcohol', minAge: 18 });
 
-  async function join(age: number, extra: Record<string, string> = {}) {
+  /** Sign up only: no eSIM until the order is paid (unless the eSIM is free). */
+  async function signup(age: number, extra: Record<string, string> = {}) {
     const res = await app.inject({ method: 'POST', url: '/v1/members', payload: { birthDate: bornYearsAgo(age), ...extra } });
     if (res.statusCode !== 201) throw new Error(`signup failed: ${res.statusCode} ${res.body}`);
-    const body = res.json() as { memberId: string; token: string; esim: { simId: string; activationCode: string } };
+    const body = res.json() as { memberId: string; token: string; esim: { simId: string; activationCode: string } | null };
     return { ...body, auth: { authorization: `Bearer ${body.token}` } };
+  }
+
+  /** Pay the eSIM order as the payment provider would report it. */
+  async function payOrder(auth: Record<string, string>, outcome: 'order.paid' | 'order.failed' = 'order.paid') {
+    const order = await app.inject({ method: 'POST', url: '/v1/me/esim-order', headers: auth });
+    if (order.statusCode !== 201) throw new Error(`order failed: ${order.statusCode} ${order.body}`);
+    const { orderId } = order.json() as { orderId: string };
+    const res = await app.inject({
+      method: 'POST',
+      url: '/internal/order-events',
+      headers: INTERNAL,
+      payload: { eventId: `evt-${orderId}-${outcome}`, orderId, type: outcome },
+    });
+    return { orderId, res };
+  }
+
+  /** A member with a paid, installed eSIM. */
+  async function join(age: number, extra: Record<string, string> = {}) {
+    const m = await signup(age, extra);
+    if (!m.esim) await payOrder(m.auth);
+    const esim = network.provisioned.get(m.memberId);
+    if (!esim) throw new Error('eSIM was not created');
+    return { ...m, esim };
   }
 
   async function payment(memberId: string, eventId: string, type: string, paidThrough?: string) {
@@ -98,5 +122,5 @@ export function harness(overrides: Partial<Config> = {}, opts: { mollie?: boolea
     });
   }
 
-  return { clock, config, db, network, payments, mollieMock, bolt, app, privateKey, join, payment, balance, mollieWebhook };
+  return { clock, config, db, network, payments, mollieMock, bolt, app, privateKey, signup, payOrder, join, payment, balance, mollieWebhook };
 }

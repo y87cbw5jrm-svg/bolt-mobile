@@ -9,6 +9,13 @@ export function formatMb(mb: number, lang: Lang): string {
   return `${gb} GB`;
 }
 
+/** "€5", "€7.50" (Dutch: "€7,50"). */
+export function formatEuros(cents: number, lang: Lang): string {
+  if (cents % 100 === 0) return `€${cents / 100}`;
+  const value = (cents / 100).toFixed(2);
+  return `€${lang === 'nl' ? value.replace('.', ',') : value}`;
+}
+
 /** "11 December" in Amsterdam time. */
 export function formatDay(iso: string, lang: Lang): string {
   return new Intl.DateTimeFormat(lang === 'nl' ? 'nl-NL' : 'en-GB', { day: 'numeric', month: 'long', timeZone: TIME_ZONE }).format(
