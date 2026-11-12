@@ -15,6 +15,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # Known vulnerabilities in what the server runs fail the build.
+      - run: npm audit --omit=dev --audit-level=moderate
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
@@ -34,6 +36,9 @@ jobs:
           cache: npm
           cache-dependency-path: app/package-lock.json
       - run: npm ci
+      # High or critical issues in the app's dependencies fail the build. (Expo's build tooling
+      # currently carries moderate advisories with no fix released yet.)
+      - run: npm audit --omit=dev --audit-level=high
       - run: npm run typecheck
       - run: npm test
       - run: npx expo lint

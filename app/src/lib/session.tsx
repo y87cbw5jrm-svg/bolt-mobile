@@ -9,6 +9,12 @@ import { load, remove, save } from './storage';
 const STORAGE_KEY = 'bolt.session.v1';
 export const API_URL = process.env.EXPO_PUBLIC_API_URL ?? 'http://127.0.0.1:3000';
 
+// Release builds talk to BOLT over HTTPS only. Plain HTTP is for a computer on the local network during development.
+const LOCAL_HTTP = /^http:\/\/(localhost|127\.0\.0\.1|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+)(:\d+)?(\/|$)/;
+if (!__DEV__ && !API_URL.startsWith('https://') && !LOCAL_HTTP.test(API_URL)) {
+  throw new Error('EXPO_PUBLIC_API_URL must use https:// in release builds.');
+}
+
 // One member per install, so the token, the saved session and the client live at module level.
 const auth = { token: null as string | null, session: null as StoredSession | null };
 const api = createApi(API_URL, () => auth.token);

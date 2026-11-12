@@ -11,6 +11,7 @@ import type { MolliePayments } from './gateways/mollie.js';
 import type { Privacy } from './privacy.js';
 import type { StaffAccounts } from './staff.js';
 import { LIMITS, registerRateLimits, type RateLimiter } from './rate-limit.js';
+import { pageCsp, registerSecurityHeaders } from './security-headers.js';
 
 export function buildApp(
   bolt: Bolt,
@@ -28,7 +29,9 @@ export function buildApp(
   const proxy = config.trustProxy;
   // A number means "trust this many proxy hops", given to Fastify as a trust function.
   const trustProxy = typeof proxy === 'number' ? (_address: string, hop: number) => hop < proxy : proxy;
-  const app = Fastify({ logger: opts.logger ?? false, trustProxy });
+  // Nothing BOLT accepts is bigger than a few kilobytes.
+  const app = Fastify({ logger: opts.logger ?? false, trustProxy, bodyLimit: 64 * 1024 });
+  registerSecurityHeaders(app);
   registerRateLimits(app, opts.limiter);
 
   if (config.corsOrigins.length > 0) {
@@ -365,7 +368,8 @@ export function buildApp(
     } as const;
 
     // The page is public; everything it shows comes from /admin/api with the staff token.
-    app.get('/admin', async (_req, reply) => reply.header('cache-control', 'no-store').type('text/html; charset=utf-8').send(staffPage));
+    const staffCsp = pageCsp(staffPage);
+    app.get('/admin', async (_req, reply) => reply.header('content-security-policy', staffCsp).type('text/html; charset=utf-8').send(staffPage));
 
     app.get('/admin/api/me', async (req) => {
       const { name } = staff(req);
@@ -489,7 +493,8 @@ export function buildApp(
     };
     const sponsorPage = page('./sponsor/index.html');
 
-    app.get('/sponsor', async (_req, reply) => reply.header('cache-control', 'no-store').type('text/html; charset=utf-8').send(sponsorPage));
+    const sponsorCsp = pageCsp(sponsorPage);
+    app.get('/sponsor', async (_req, reply) => reply.header('content-security-policy', sponsorCsp).type('text/html; charset=utf-8').send(sponsorPage));
 
     app.get('/sponsor/api/me', async (req) => {
       const { name } = sponsor(req);
