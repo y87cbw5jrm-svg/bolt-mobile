@@ -6,7 +6,6 @@ export type Lang = 'en' | 'nl';
 
 export type Notice =
   | { kind: 'bucketEmpty' }
-  | { kind: 'fallbackEmpty' }
   | { kind: 'paymentFailed' }
   | { kind: 'paymentRecovered' }
   | { kind: 'replacementRequested'; when: string }
@@ -16,9 +15,10 @@ const TEXT: Record<Lang, (n: Notice) => { title: string; body: string }> = {
   en: (n) => {
     switch (n.kind) {
       case 'bucketEmpty':
-        return { title: 'Your data is used up', body: "You're still online at 128 kbit/s. Open BOLT to get more." };
-      case 'fallbackEmpty':
-        return { title: "You're on 32 kbit/s now", body: 'Messages and notifications still get through. Answer a quick poll or watch a message in BOLT to get back up to speed.' };
+        return {
+          title: 'Your data is used up',
+          body: "You're still online at 32 kbit/s: messages and notifications get through. Answer a quick poll in BOLT to get data again.",
+        };
       case 'paymentFailed':
         return { title: "Your payment didn't go through", body: "You're on BOLT free until it does. No fees, and you stay online." };
       case 'paymentRecovered':
@@ -35,9 +35,10 @@ const TEXT: Record<Lang, (n: Notice) => { title: string; body: string }> = {
   nl: (n) => {
     switch (n.kind) {
       case 'bucketEmpty':
-        return { title: 'Je data is op', body: 'Je bent nog online met 128 kbit/s. Open BOLT voor meer.' };
-      case 'fallbackEmpty':
-        return { title: 'Je zit nu op 32 kbit/s', body: 'Berichten en meldingen komen nog door. Beantwoord een korte poll of kijk een bericht in BOLT om weer op snelheid te komen.' };
+        return {
+          title: 'Je data is op',
+          body: 'Je bent nog online met 32 kbit/s: berichten en meldingen komen door. Beantwoord een korte poll in BOLT voor nieuwe data.',
+        };
       case 'paymentFailed':
         return { title: 'Je betaling is niet gelukt', body: 'Tot die binnen is zit je op BOLT free. Zonder extra kosten, en je blijft online.' };
       case 'paymentRecovered':

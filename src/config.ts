@@ -24,10 +24,8 @@ export interface Config {
    * so set the same floor on BOLT's ad units in AdMob.
    */
   admobFloorEcpmCents: number;
-  /** What the free plan costs BOLT, the margin it keeps and the fallback share. See src/core/economics.ts. */
+  /** What the free plan costs BOLT, and the margin it keeps. See src/core/economics.ts. */
   costs: CostModel;
-  /** Fallback data (128 kbit/s) every new eSIM starts with, paid by the eSIM fee. */
-  fallbackStartMb: number;
   /** One-off data given when a premium payment fails and the member has no bucket left. 0 turns it off. */
   courtesyBucketMb: number;
   dailyMessageCap: number;
@@ -149,10 +147,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       esimCents: int(env, 'ESIM_COST_CENTS', 100),
       lineCentsPerMonth: int(env, 'LINE_COST_CENTS_PER_MONTH', 0),
       vatPercent: int(env, 'VAT_PERCENT', 21),
-      marginPercent: percent(env, 'FREE_MARGIN_PERCENT', 10),
-      fallbackPercent: percent(env, 'FALLBACK_PERCENT', 20),
+      marginPercent: percent(env, 'FREE_MARGIN_PERCENT', 30),
     },
-    fallbackStartMb: int(env, 'FALLBACK_START_MB', 100),
     courtesyBucketMb: int(env, 'COURTESY_BUCKET_MB', 50),
     dailyMessageCap: int(env, 'DAILY_MESSAGE_CAP', 6),
     premiumPriceCents: int(env, 'PREMIUM_PRICE_CENTS', 2000),
@@ -180,8 +176,5 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     dataIndexKey: env.DATA_INDEX_KEY ?? '',
     trustProxy: proxySetting(env.TRUST_PROXY),
   };
-  if (config.costs.marginPercent + config.costs.fallbackPercent > MAX_MARGIN_PERCENT) {
-    throw new Error(`FREE_MARGIN_PERCENT and FALLBACK_PERCENT together can be at most ${MAX_MARGIN_PERCENT}`);
-  }
   return config;
 }

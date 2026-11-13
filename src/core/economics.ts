@@ -19,57 +19,33 @@ export interface CostModel {
   /**
    * Share of every sponsor euro BOLT keeps back, in percent, for the costs no
    * single action pays for: line fees, eSIMs beyond their fee, and data used at
-   * the floor speed that members haven't paid back yet. Raised automatically
-   * when those costs need more.
+   * 32 kbit/s that members haven't paid back yet. The rest buys the member's
+   * data. Raised automatically when those costs need more.
    */
   marginPercent: number;
-  /**
-   * Share of every sponsor euro, in percent, that buys fallback data (128 kbit/s)
-   * for the member who earned it. What's left after the margin and this share
-   * buys their full data.
-   */
-  fallbackPercent: number;
 }
 
-/**
- * The margin and the fallback share together never go above this: members always
- * get data for watching.
- */
+/** The margin never goes above this: members always get data for watching. */
 export const MAX_MARGIN_PERCENT = 90;
-
-/** The highest margin in force: what's left of MAX_MARGIN_PERCENT after the fallback share. */
-export const maxMargin = (costs: CostModel): number => MAX_MARGIN_PERCENT - costs.fallbackPercent;
-
-/** Share of a sponsor payment, in percent, that buys the member's data at full speed. */
-const dataShare = (marginPercent: number, costs: CostModel): number => 100 - marginPercent - costs.fallbackPercent;
 
 export const MC_PER_CENT = 1000;
 
 /** What `mb` of data costs, in millicents. */
 export const dataCostMc = (mb: number, costs: CostModel): number => mb * costs.dataCentsPerGb;
 
+/** What `kb` of data costs, in millicents (1 MB = 1,000 kB). */
+export const kbCostMc = (kb: number, costs: CostModel): number => (kb * costs.dataCentsPerGb) / 1000;
+
 /** A member price without its VAT, in cents (rounded down: never overstate what BOLT keeps). */
 export const netOfVatCents = (cents: number, vatPercent: number): number => Math.floor((cents * 100) / (100 + vatPercent));
 
-/** How much data a payment may buy once the margin and the fallback share are kept back. */
+/** How much data a payment may buy once the margin is kept back. */
 export function fundedMb(revenueMc: number, marginPercent: number, costs: CostModel): number {
   if (revenueMc <= 0) return 0;
   if (costs.dataCentsPerGb <= 0) return Number.MAX_SAFE_INTEGER;
-  return Math.floor((revenueMc * dataShare(marginPercent, costs)) / (100 * costs.dataCentsPerGb));
+  return Math.floor((revenueMc * (100 - marginPercent)) / (100 * costs.dataCentsPerGb));
 }
 
-/**
- * Fallback data a payment buys for the member who earned it, in kB (1 MB = 1,000 kB):
- * kB because one ad's share is often less than a megabyte.
- */
-export function fallbackKb(revenueMc: number, costs: CostModel): number {
-  if (revenueMc <= 0 || costs.fallbackPercent <= 0) return 0;
-  if (costs.dataCentsPerGb <= 0) return Number.MAX_SAFE_INTEGER;
-  return Math.floor((revenueMc * costs.fallbackPercent * 1000) / (100 * costs.dataCentsPerGb));
-}
-
-/** What `kb` of data costs, in millicents. */
-export const kbCostMc = (kb: number, costs: CostModel): number => (kb * costs.dataCentsPerGb) / 1000;
 
 /**
  * Data for one finished message: what the sponsor's price per 1,000 views pays
@@ -81,12 +57,12 @@ export function messageRewardMb(cpmCents: number, marginPercent: number, capMb: 
 
 /** The lowest price per 1,000 views, in cents, that pays for `mb` of data per message. */
 export function minCpmCents(mb: number, marginPercent: number, costs: CostModel): number {
-  return Math.ceil((mb * costs.dataCentsPerGb * 100) / dataShare(marginPercent, costs));
+  return Math.ceil((mb * costs.dataCentsPerGb * 100) / (100 - marginPercent));
 }
 
 /** The lowest price per member, in cents, that pays for a sponsored month of `mb`. */
 export function minMonthPriceCents(mb: number, marginPercent: number, costs: CostModel): number {
-  return Math.ceil((dataCostMc(mb, costs) * 100) / dataShare(marginPercent, costs) / MC_PER_CENT);
+  return Math.ceil((dataCostMc(mb, costs) * 100) / (100 - marginPercent) / MC_PER_CENT);
 }
 
 /** Free-plan money over a period, in millicents. Premium money and premium costs are not in it. */
@@ -105,13 +81,11 @@ export interface FreeLedger {
   costMonthData: number;
   /** Data members earned by answering polls. */
   costPollData: number;
-  /** The welcome data (and starting fallback budget) that comes with a new eSIM. */
+  /** The welcome data that comes with a new eSIM. */
   costWelcome: number;
-  /** Fallback data members earned with their share of sponsor payments. */
-  costFallback: number;
   /** eSIM profiles, new and replacement. */
   costEsim: number;
-  /** Data used at the floor speed beyond members' fallback budgets, less what they've paid back since. */
+  /** Data used at 32 kbit/s, less what members have paid back from data they earned since. */
   costFloor: number;
   /** Monthly line fees for free lines, if the network charges them. */
   costLines: number;
@@ -126,7 +100,6 @@ export const EMPTY_LEDGER: FreeLedger = {
   costMonthData: 0,
   costPollData: 0,
   costWelcome: 0,
-  costFallback: 0,
   costEsim: 0,
   costFloor: 0,
   costLines: 0,
@@ -153,10 +126,9 @@ export function coveringMargin(l: FreeLedger, costs: CostModel): { marginPercent
   // Messages and polls are sized at the margin in force, so they're what it can adjust.
   const adjustable = l.revMessages + l.revPolls;
   if (rest <= (adjustable * configured) / 100) return { marginPercent: configured, covered: true };
-  const most = maxMargin(costs);
-  if (adjustable <= 0) return { marginPercent: most, covered: false };
+  if (adjustable <= 0) return { marginPercent: MAX_MARGIN_PERCENT, covered: false };
   const needed = Math.ceil((100 * rest) / adjustable);
-  return { marginPercent: Math.min(most, Math.max(configured, needed)), covered: needed <= most };
+  return { marginPercent: Math.min(MAX_MARGIN_PERCENT, Math.max(configured, needed)), covered: needed <= MAX_MARGIN_PERCENT };
 }
 
 /** Revenue minus costs, in millicents. Negative means the free plan cost more than it brought in. */
@@ -166,6 +138,6 @@ export function balanceMc(l: FreeLedger): number {
     l.revMonths +
     l.revPolls +
     l.revEsim -
-    (l.costMessageData + l.costMonthData + l.costPollData + l.costWelcome + l.costFallback + l.costEsim + l.costFloor + l.costLines)
+    (l.costMessageData + l.costMonthData + l.costPollData + l.costWelcome + l.costEsim + l.costFloor + l.costLines)
   );
 }

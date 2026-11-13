@@ -4,12 +4,13 @@ import { Pressable, View } from 'react-native';
 import { Button, Choice, Notice, Row, Screen, Txt } from '../components/ui';
 import { ApiError, type PollStart } from '../lib/api';
 import { formatMb } from '../lib/format';
+import { useLowData } from '../lib/lowdata';
 import { useSession } from '../lib/session';
 
 type Phase =
   | { kind: 'loading' }
   | { kind: 'answering'; poll: PollStart; startedAt: number }
-  | { kind: 'done'; mb: number }
+  | { kind: 'done'; mb: number; paidBackMb: number }
   | { kind: 'error'; text: string };
 
 /**
@@ -18,7 +19,8 @@ type Phase =
  * the member's name, number or other answers.
  */
 export default function Poll() {
-  const { t, lang, api, setStatus } = useSession();
+  const { t, lang, api, status, setStatus } = useSession();
+  const lowData = useLowData();
   const { id } = useLocalSearchParams<{ id: string }>();
   const [phase, setPhase] = useState<Phase>({ kind: 'loading' });
   const [answers, setAnswers] = useState<(number | null)[]>([]);
@@ -64,9 +66,21 @@ export default function Poll() {
     setSending(true);
     for (let attempt = 0; attempt < 4; attempt++) {
       try {
-        const result = await api.answerPoll(phase.poll.viewId, phase.poll.viewToken, answers as number[]);
-        setStatus(result.status);
-        setPhase(result.outcome === 'credited' ? { kind: 'done', mb: result.mb } : { kind: 'error', text: t.poll.notCredited });
+        const { viewId, viewToken } = phase.poll;
+        let outcome: string;
+        let mb: number;
+        let paidBackMb: number;
+        if (lowData && status) {
+          // At 32 kbit/s: only what changed comes back, not the whole status.
+          const brief = await api.answerPollBrief(viewId, viewToken, answers as number[]);
+          ({ outcome, mb, paidBackMb } = brief);
+          setStatus({ ...status, profile: brief.profile, bucketMb: brief.bucketMb, floorOwedMb: brief.floorOwedMb });
+        } else {
+          const result = await api.answerPoll(viewId, viewToken, answers as number[]);
+          ({ outcome, mb, paidBackMb } = result);
+          setStatus(result.status);
+        }
+        setPhase(outcome === 'credited' ? { kind: 'done', mb, paidBackMb } : { kind: 'error', text: t.poll.notCredited });
         break;
       } catch (err) {
         // The phone's clock and the server's can differ by a moment.
@@ -79,7 +93,7 @@ export default function Poll() {
       }
     }
     setSending(false);
-  }, [phase, answers, api, setStatus, t, errorText]);
+  }, [phase, answers, api, status, setStatus, t, errorText, lowData]);
 
   const sponsor = phase.kind === 'answering' ? phase.poll.sponsor : null;
   const waitSec = phase.kind === 'answering' ? Math.max(0, Math.ceil(phase.poll.minSeconds - (now - phase.startedAt) / 1000)) : 0;
@@ -134,6 +148,11 @@ export default function Poll() {
           <Txt variant="big" style={{ textAlign: 'center' }}>
             {t.poll.credited(formatMb(phase.mb, lang))}
           </Txt>
+          {phase.paidBackMb > 0 ? (
+            <Txt tone="muted" style={{ textAlign: 'center' }}>
+              {t.poll.paidBack(formatMb(phase.paidBackMb, lang))}
+            </Txt>
+          ) : null}
           <Txt tone="muted" style={{ textAlign: 'center' }}>
             {t.poll.thanks}
           </Txt>

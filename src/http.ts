@@ -225,6 +225,8 @@ export function buildApp(
     {
       schema: {
         params: { type: 'object', required: ['viewId'], properties: { viewId: { type: 'string', maxLength: 60 } } },
+        // brief=1: just what changed, without the full status. For phones on the 32 kbit/s floor, where every byte counts.
+        querystring: { type: 'object', properties: { brief: { type: 'boolean' } } },
         body: {
           type: 'object',
           required: ['viewToken', 'answers'],
@@ -239,7 +241,10 @@ export function buildApp(
     async (req) => {
       const { viewId } = req.params as { viewId: string };
       const { viewToken, answers } = req.body as { viewToken: string; answers: number[] };
-      return bolt.answerPoll(member(req), viewId, viewToken, answers);
+      const result = await bolt.answerPoll(member(req), viewId, viewToken, answers);
+      if (!(req.query as { brief?: boolean }).brief) return result;
+      const { status } = result;
+      return { outcome: result.outcome, mb: result.mb, paidBackMb: result.paidBackMb, profile: status.profile, bucketMb: status.bucketMb, floorOwedMb: status.floorOwedMb };
     },
   );
   app.post(
@@ -371,15 +376,15 @@ export function buildApp(
             simId: { type: 'string', minLength: 1 },
             remainingMb: { type: 'integer', minimum: 0 },
             observedAt: { type: 'string' },
-            // MB used at lifeline speed since the previous report: counted as a free-plan cost.
-            lifelineMb: { type: 'integer', minimum: 0 },
+            // kB used at the 32 kbit/s floor since the previous report: owed, and paid back from the member's next earned data.
+            floorKb: { type: 'integer', minimum: 0 },
           },
         },
       },
     },
     async (req) => {
       internal(req);
-      return bolt.applyNetworkBalance(req.body as { simId: string; remainingMb: number; observedAt: string; lifelineMb?: number });
+      return bolt.applyNetworkBalance(req.body as { simId: string; remainingMb: number; observedAt: string; floorKb?: number });
     },
   );
 

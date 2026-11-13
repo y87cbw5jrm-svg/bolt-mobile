@@ -5,6 +5,7 @@ import { Pressable, View } from 'react-native';
 import { Button, Card, Logo, Meter, Notice, Row, Screen, Txt } from '../components/ui';
 import { adsAvailable, showRewardedAd } from '../lib/ads';
 import { formatDay, formatDayTime, formatEuros, formatMb } from '../lib/format';
+import { useLowData } from '../lib/lowdata';
 import { useSession } from '../lib/session';
 import { usePalette } from '../lib/theme';
 
@@ -18,19 +19,29 @@ export default function Home() {
   const [adNote, setAdNote] = useState<string | null>(null);
 
   const signedIn = Boolean(session?.activationCode);
+  // At 32 kbit/s on mobile data: polls only, nothing heavy.
+  const lowData = useLowData();
+  const statusLoaded = status !== null;
   const loadOffers = useCallback(async () => {
     if (!signedIn) return;
-    // Offers and polls are a bonus: if they don't load, the next visit tries again.
-    const [o, p] = await Promise.allSettled([api.offers(), api.polls()]);
+    // Offers and polls are a bonus: if they don't load, the next visit tries again. Offers (sponsored
+    // months) need a video, so they aren't even fetched in low-data mode.
+    const [o, p] = await Promise.allSettled([lowData ? Promise.resolve([]) : api.offers(), api.polls()]);
     if (o.status === 'fulfilled') setOffers(o.value);
     if (p.status === 'fulfilled') setPolls(p.value);
-  }, [api, signedIn]);
+  }, [api, signedIn, lowData]);
 
+  // Every visit: fresh numbers. Offers and polls wait until the status is known, so that at 32 kbit/s
+  // nothing is fetched that low-data mode would skip; they reload when low-data mode turns on or off.
   useFocusEffect(
     useCallback(() => {
       void refresh();
-      void loadOffers();
-    }, [refresh, loadOffers]),
+    }, [refresh]),
+  );
+  useFocusEffect(
+    useCallback(() => {
+      if (statusLoaded) void loadOffers();
+    }, [statusLoaded, loadOffers]),
   );
 
   // Once the eSIM is in, ask for notifications (data used up, payments, a new eSIM requested). Once per launch.
@@ -154,18 +165,15 @@ export default function Home() {
             <Txt variant="mono">{formatMb(status.bucketMb, lang)}</Txt>
           </Row>
           <Meter value={status.bucketMb} max={Math.max(status.bucketMb, 200)} />
-          <Row style={{ justifyContent: 'space-between' }}>
+          {status.floorOwedMb > 0 ? (
             <Txt variant="small" tone="muted">
-              {t.home.fallbackLeft}
+              {t.home.floorOwed(formatMb(status.floorOwedMb, lang))}
             </Txt>
-            <Txt variant="mono" tone="muted">
-              {formatMb(status.fallbackMb, lang)}
-            </Txt>
-          </Row>
+          ) : null}
         </View>
       ) : null}
 
-      {status && !premium && !month
+      {status && !premium && !month && !lowData
         ? offers.slice(0, 2).map((offer) => (
             <View key={offer.id} style={{ borderWidth: 2, borderColor: colors.volt, borderRadius: 20, padding: 18, gap: 10 }}>
               <Txt variant="label" tone="muted">
@@ -187,6 +195,7 @@ export default function Home() {
           <Txt variant="label" tone="muted">
             {t.home.pollsTitle}
           </Txt>
+          {lowData ? <Txt variant="small">{t.home.lowDataPolls}</Txt> : null}
           {polls.leftToday > 0 ? (
             polls.polls.slice(0, 3).map((poll) => (
               <Card key={poll.id}>
@@ -209,7 +218,9 @@ export default function Home() {
         </View>
       ) : null}
 
-      {status && !premium ? (
+      {status && !premium && lowData ? <Notice>{t.home.videosPaused}</Notice> : null}
+
+      {status && !premium && !lowData ? (
         <View style={{ gap: 8 }}>
           <Button
             label={reward > 0 ? t.home.watch(reward) : t.home.watchPlain}

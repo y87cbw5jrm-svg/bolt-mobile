@@ -15,7 +15,6 @@ import {
 } from './core/campaigns.js';
 import { noticeText, type Lang, type Notice } from './core/messages.js';
 import { decideProfile, isPremium, type LineState, type Profile } from './core/policy.js';
-import { MC_PER_CENT } from './core/economics.js';
 import { FreePlan } from './free-plan.js';
 import { applyPaymentEvent, premiumEndsAt, type PaymentEvent, type Subscription, type SubscriptionStatus } from './core/subscription.js';
 import { hashToken, newId, newToken, safeEqual } from './core/tokens.js';
@@ -66,8 +65,8 @@ export interface MemberStatus {
   /** False while the network hasn't confirmed the latest profile or data credits. The next tick retries. */
   networkSynced: boolean;
   bucketMb: number;
-  /** Fallback data left (128 kbit/s) that the member's own ads paid for, in MB. At 0 the line runs at the 32 kbit/s floor. */
-  fallbackMb: number;
+  /** Data used at the 32 kbit/s floor that the next data the member earns pays back first, in MB. */
+  floorOwedMb: number;
   /** End of the paid period. Premium can run a few days past it while a renewal settles. */
   premiumUntil: string | null;
   renewalPending: boolean;
@@ -101,7 +100,7 @@ interface StoredMember {
   push_token_enc: string | null;
   push_lang: string | null;
   bucket_mb: number;
-  fallback_kb: number;
+  floor_owed_kb: number;
   bucket_updated_at: string;
   applied_profile: Profile | null;
   created_at: string;
@@ -121,7 +120,7 @@ interface MemberRow {
   push_token: string | null;
   push_lang: Lang;
   bucket_mb: number;
-  fallback_kb: number;
+  floor_owed_kb: number;
   bucket_updated_at: string;
   applied_profile: Profile | null;
   created_at: string;
@@ -517,7 +516,7 @@ export class Bolt {
       profile,
       networkSynced: !hasSim || (m.applied_profile === profile && this.unpushedCredits(memberId).length === 0),
       bucketMb: m.bucket_mb,
-      fallbackMb: Math.max(0, Math.floor(m.fallback_kb / 1000)),
+      floorOwedMb: Math.ceil(m.floor_owed_kb / 1000),
       premiumUntil: premium ? (sub?.paidThrough ?? null) : null,
       renewalPending: premium && sub?.paidThrough != null && Date.parse(sub.paidThrough) <= this.now().getTime(),
       subscription: sub?.status ?? null,
@@ -655,12 +654,14 @@ export class Bolt {
 
       const eligible = Boolean(member.sim_id) && !isPremium(this.premiumEnds(this.subscription(memberId)), now);
       const mb = eligible ? view.reward_mb : 0;
-      this.insertCredit(memberId, `poll:${viewId}`, 'poll', eligible ? 'credited' : 'not_eligible', mb, now);
-      if (mb > 0) this.db.prepare('UPDATE members SET bucket_mb = bucket_mb + ?, bucket_updated_at = ? WHERE id = ?').run(mb, now.toISOString(), memberId);
+      // Floor data the member used is paid back first; they get the rest.
+      const paidBackMb = mb > 0 ? this.payBackFloor(memberId, mb) : 0;
+      const added = mb - paidBackMb;
+      this.insertCredit(memberId, `poll:${viewId}`, 'poll', eligible ? 'credited' : 'not_eligible', added, now);
+      if (added > 0) this.db.prepare('UPDATE members SET bucket_mb = bucket_mb + ?, bucket_updated_at = ? WHERE id = ?').run(added, now.toISOString(), memberId);
       this.countForSponsor(campaign.id, viewer, { started: 0, finished: 1, mb });
       this.freePlan.pollAnswered(campaign.pollPriceCents ?? 0, mb);
-      if (eligible) this.addFallback(memberId, (campaign.pollPriceCents ?? 0) * MC_PER_CENT);
-      return { outcome: eligible ? ('credited' as const) : ('not_eligible' as const), mb };
+      return { outcome: eligible ? ('credited' as const) : ('not_eligible' as const), mb: added, paidBackMb };
     });
     if (result.mb > 0) await this.reconcile(memberId);
     return { ...result, status: this.status(memberId) };
@@ -705,18 +706,19 @@ export class Bolt {
       const member = this.member(memberId);
       if (!member.sim_id || this.activeSponsoredMonth(memberId) || isPremium(this.premiumEnds(this.subscription(memberId)), now)) {
         this.insertCredit(memberId, `month:${viewId}`, 'sponsor_month', 'not_eligible', 0, now);
-        return { outcome: 'not_eligible' as const, mb: 0 };
+        return { outcome: 'not_eligible' as const, mb: 0, paidBackMb: 0 };
       }
       const mb = campaign.monthMb ?? 0;
       this.db
         .prepare('INSERT INTO sponsored_months (id, member_id, campaign_id, starts_at, ends_at) VALUES (?, ?, ?, ?, ?)')
         .run(newId('spm'), memberId, campaign.id, now.toISOString(), new Date(now.getTime() + SPONSORED_MONTH_DAYS * 86_400_000).toISOString());
-      this.insertCredit(memberId, `month:${viewId}`, 'sponsor_month', 'credited', mb, now);
-      this.db.prepare('UPDATE members SET bucket_mb = bucket_mb + ?, bucket_updated_at = ? WHERE id = ?').run(mb, now.toISOString(), memberId);
+      const paidBackMb = mb > 0 ? this.payBackFloor(memberId, mb) : 0;
+      const added = mb - paidBackMb;
+      this.insertCredit(memberId, `month:${viewId}`, 'sponsor_month', 'credited', added, now);
+      this.db.prepare('UPDATE members SET bucket_mb = bucket_mb + ?, bucket_updated_at = ? WHERE id = ?').run(added, now.toISOString(), memberId);
       this.freePlan.monthJoined(campaign.monthPriceCents ?? 0, mb);
-      this.addFallback(memberId, (campaign.monthPriceCents ?? 0) * MC_PER_CENT);
       this.logEvent(memberId, 'sponsored_month.started', { campaignId: campaign.id });
-      return { outcome: 'credited' as const, mb };
+      return { outcome: 'credited' as const, mb: added, paidBackMb };
     });
     if (result.mb > 0) await this.reconcile(memberId);
     return { ...result, status: this.status(memberId) };
@@ -785,10 +787,11 @@ export class Bolt {
     const result =
       campaign.kind === 'month'
         ? await this.startSponsoredMonth(memberId, campaign, viewId)
-        : await this.creditAd(memberId, 'direct', `view:${viewId}`, view.reward_mb, campaign.cpmCents);
+        : await this.creditAd(memberId, 'direct', `view:${viewId}`, view.reward_mb);
     // A sponsored month counts as finished (and billed) only when the month actually started.
     if (result.outcome === 'credited' || campaign.kind === 'views') {
-      this.countForSponsor(view.campaign_id, this.viewer(this.member(memberId)), { started: 0, finished: 1, mb: result.mb });
+      // The sponsor paid for all of it: what the member got plus the floor data it paid back.
+      this.countForSponsor(view.campaign_id, this.viewer(this.member(memberId)), { started: 0, finished: 1, mb: result.mb + result.paidBackMb });
     }
     // The sponsor pays for every finished message, whether or not it added data.
     if (campaign.kind === 'views') this.freePlan.messageEarned(campaign.cpmCents);
@@ -811,7 +814,7 @@ export class Bolt {
       throw new BoltError('unknown_ad_unit', 403, 'This ad unit does not belong to BOLT.');
     }
     // Sized from the floor BOLT sets in AdMob, so what AdMob pays always covers the data.
-    const result = await this.creditAd(reward.userId, 'admob', `admob:${reward.transactionId}`, this.freePlan.admobReward(), this.config.admobFloorEcpmCents);
+    const result = await this.creditAd(reward.userId, 'admob', `admob:${reward.transactionId}`, this.freePlan.admobReward());
     if (result.outcome !== 'duplicate') this.freePlan.messageEarned(this.config.admobFloorEcpmCents);
     return { outcome: result.outcome, mb: result.mb };
   }
@@ -821,9 +824,9 @@ export class Bolt {
   /**
    * Apply a balance report from the MVNE. Reports older than BOLT's last change
    * to the bucket are ignored. When the bucket runs out the member drops to
-   * LIFELINE_128K and gets a service text; they are never disconnected.
+   * the 32 kbit/s floor and gets a notification; they are never disconnected.
    */
-  async applyNetworkBalance(input: { simId: string; remainingMb: number; observedAt: string; lifelineMb?: number }) {
+  async applyNetworkBalance(input: { simId: string; remainingMb: number; observedAt: string; floorKb?: number }) {
     const stored = this.db.prepare('SELECT * FROM members WHERE sim_id = ? AND deleted_at IS NULL').get(input.simId) as StoredMember | undefined;
     const m = stored ? this.open(stored) : undefined;
     if (!m) throw new BoltError('unknown_sim', 404, 'No member has that SIM.');
@@ -833,15 +836,11 @@ export class Bolt {
     const line = this.lineState(m);
     const before = decideProfile(line, now);
 
-    // Data used at fallback or floor speed since the last report comes out of the fallback budget the
-    // member's ads paid for. Past zero it's floor data: a debt their next earnings pay back first.
-    let fallbackKb = m.fallback_kb;
-    if (input.lifelineMb && input.lifelineMb > 0) {
-      const used = input.lifelineMb * 1000;
-      const floorKb = Math.max(0, used - Math.max(0, fallbackKb));
-      fallbackKb -= used;
-      this.db.prepare('UPDATE members SET fallback_kb = ? WHERE id = ?').run(fallbackKb, m.id);
-      if (floorKb > 0) this.freePlan.floorUsed(floorKb);
+    // Data used at the 32 kbit/s floor since the last report is owed: the next data the member earns
+    // pays it back first, so their own ads pay for it.
+    if (input.floorKb && input.floorKb > 0) {
+      this.db.prepare('UPDATE members SET floor_owed_kb = floor_owed_kb + ? WHERE id = ?').run(input.floorKb, m.id);
+      this.freePlan.floorUsed(input.floorKb);
     }
     if (observed < Date.parse(m.bucket_updated_at)) {
       await this.reconcile(m.id);
@@ -854,11 +853,10 @@ export class Bolt {
     this.db
       .prepare('UPDATE members SET bucket_mb = ?, bucket_updated_at = ? WHERE id = ?')
       .run(bucketMb, new Date(observed).toISOString(), m.id);
-    const after = decideProfile({ ...line, bucketMb, fallbackKb }, now);
+    const after = decideProfile({ ...line, bucketMb }, now);
 
     await this.reconcile(m.id);
-    if (after === 'FLOOR_32K' && before !== 'FLOOR_32K') await this.notify(m, { kind: 'fallbackEmpty' });
-    else if ((before === 'FREE_1M' || before === 'SPONSORED_MAX') && after === 'LIFELINE_128K') await this.notify(m, { kind: 'bucketEmpty' });
+    if (after === 'FLOOR_32K' && before !== 'FLOOR_32K' && before !== 'PREMIUM_MAX') await this.notify(m, { kind: 'bucketEmpty' });
     return { applied: true, status: this.status(m.id) };
   }
 
@@ -1052,11 +1050,11 @@ export class Bolt {
 
   // ---------------------------------------------------------------- helpers
 
-  private async creditAd(memberId: string, source: 'admob' | 'direct', transactionId: string, rewardMb: number, revenueMc: number) {
+  private async creditAd(memberId: string, source: 'admob' | 'direct', transactionId: string, rewardMb: number) {
     const now = this.now();
     const result = transaction(this.db, () => {
       if (this.db.prepare('SELECT 1 FROM credits WHERE transaction_id = ?').get(transactionId)) {
-        return { outcome: 'duplicate' as const, mb: 0 };
+        return { outcome: 'duplicate' as const, mb: 0, paidBackMb: 0 };
       }
       const member = this.member(memberId);
       let outcome: CreditOutcome = 'credited';
@@ -1071,15 +1069,17 @@ export class Bolt {
         outcome = 'daily_cap';
         mb = 0;
       }
-      this.insertCredit(memberId, transactionId, source, outcome, mb, now);
-      if (mb > 0) {
+      // Floor data the member used is paid back first; they get the rest.
+      const paidBackMb = mb > 0 ? this.payBackFloor(memberId, mb) : 0;
+      const added = mb - paidBackMb;
+      this.insertCredit(memberId, transactionId, source, outcome, added, now);
+      if (added > 0) {
         this.db
           .prepare('UPDATE members SET bucket_mb = bucket_mb + ?, bucket_updated_at = ? WHERE id = ?')
-          .run(mb, now.toISOString(), memberId);
-        this.freePlan.messageData(mb);
+          .run(added, now.toISOString(), memberId);
       }
-      if (outcome === 'credited') this.addFallback(memberId, revenueMc);
-      return { outcome, mb };
+      if (mb > 0) this.freePlan.messageData(mb);
+      return { outcome, mb: added, paidBackMb };
     });
     if (result.mb > 0) await this.reconcile(memberId);
     return { ...result, status: this.status(memberId) };
@@ -1099,8 +1099,8 @@ export class Bolt {
     transaction(this.db, () => {
       const set = this.db
         .prepare(
-          `UPDATE members SET sim_id = ?, msisdn_enc = ?, msisdn_idx = ?, activation_code_enc = ?, bucket_mb = bucket_mb + ?, bucket_updated_at = ?,
-             fallback_kb = fallback_kb + ? WHERE id = ? AND sim_id IS NULL`,
+          `UPDATE members SET sim_id = ?, msisdn_enc = ?, msisdn_idx = ?, activation_code_enc = ?, bucket_mb = bucket_mb + ?, bucket_updated_at = ?
+           WHERE id = ? AND sim_id IS NULL`,
         )
         .run(
           esim.simId,
@@ -1109,15 +1109,13 @@ export class Bolt {
           this.vault.seal('activation_code', esim.activationCode),
           this.config.welcomeBucketMb,
           now.toISOString(),
-          // A starting fallback budget, paid by the eSIM fee like the welcome data.
-          this.config.fallbackStartMb * 1000,
           memberId,
         );
       if (Number(set.changes) !== 1) return;
       if (this.config.welcomeBucketMb > 0) {
         this.insertCredit(memberId, `welcome:${memberId}`, 'welcome', 'credited', this.config.welcomeBucketMb, now);
       }
-      this.freePlan.esimCreated(this.config.welcomeBucketMb + this.config.fallbackStartMb);
+      this.freePlan.esimCreated(this.config.welcomeBucketMb);
       this.logEvent(memberId, 'esim.provisioned', { simId: esim.simId });
     });
     await this.reconcile(memberId);
@@ -1159,17 +1157,17 @@ export class Bolt {
   }
 
   /**
-   * Give a member the fallback data their share of a sponsor payment buys. If they owe floor data,
-   * this pays it back first. Call inside the transaction that credits the action.
+   * Pay back floor data the member owes out of `mb` they just earned. Returns how many MB went to
+   * that (rounded up to whole MB); the member gets the rest. Call inside the crediting transaction.
    */
-  private addFallback(memberId: string, revenueMc: number) {
-    const kb = this.freePlan.fallbackFor(revenueMc);
-    if (kb <= 0) return;
-    const { fallback_kb: before } = this.db.prepare('SELECT fallback_kb FROM members WHERE id = ?').get(memberId) as { fallback_kb: number };
-    this.db.prepare('UPDATE members SET fallback_kb = fallback_kb + ? WHERE id = ?').run(kb, memberId);
-    this.freePlan.fallbackEarned(kb);
-    const repaid = Math.min(kb, Math.max(0, -before));
-    if (repaid > 0) this.freePlan.floorUsed(-repaid);
+  private payBackFloor(memberId: string, mb: number): number {
+    const { floor_owed_kb: owed } = this.db.prepare('SELECT floor_owed_kb FROM members WHERE id = ?').get(memberId) as { floor_owed_kb: number };
+    if (owed <= 0) return 0;
+    const paidBackMb = Math.min(mb, Math.ceil(owed / 1000));
+    const settledKb = Math.min(owed, paidBackMb * 1000);
+    this.db.prepare('UPDATE members SET floor_owed_kb = floor_owed_kb - ? WHERE id = ?').run(settledKb, memberId);
+    this.freePlan.floorUsed(-settledKb);
+    return paidBackMb;
   }
 
   /** Everything the speed profile depends on. */
@@ -1178,7 +1176,6 @@ export class Bolt {
       premiumUntil: this.premiumEnds(this.subscription(m.id)),
       sponsoredUntil: this.activeSponsoredMonth(m.id)?.endsAt ?? null,
       bucketMb: m.bucket_mb,
-      fallbackKb: m.fallback_kb,
     };
   }
 
@@ -1217,7 +1214,7 @@ export class Bolt {
       push_token: v.open('push_token', row.push_token_enc),
       push_lang: row.push_lang === 'nl' ? 'nl' : 'en',
       bucket_mb: row.bucket_mb,
-      fallback_kb: row.fallback_kb,
+      floor_owed_kb: row.floor_owed_kb,
       bucket_updated_at: row.bucket_updated_at,
       applied_profile: row.applied_profile,
       created_at: row.created_at,

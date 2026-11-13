@@ -16,7 +16,7 @@ import { fundingProblems } from '../src/free-plan.js';
 import { harness, HOUR, INTERNAL, STAFF } from './helpers.js';
 
 type H = ReturnType<typeof harness>;
-const COSTS: CostModel = { dataCentsPerGb: 150, esimCents: 100, lineCentsPerMonth: 0, vatPercent: 21, marginPercent: 30, fallbackPercent: 0 };
+const COSTS: CostModel = { dataCentsPerGb: 150, esimCents: 100, lineCentsPerMonth: 0, vatPercent: 21, marginPercent: 30 };
 
 describe('free plan rules', () => {
   it('never lets a message give more data than its price pays for, after the margin', () => {
@@ -67,8 +67,6 @@ describe('free plan rules', () => {
     assert.match(fundingProblems(loadConfig({ ADMOB_AD_UNITS: 'x', ADMOB_FLOOR_ECPM_CENTS: '200' })).join(), /ADMOB_FLOOR_ECPM_CENTS/);
     assert.deepEqual(fundingProblems(loadConfig({ ADMOB_AD_UNITS: 'x' })), []);
     assert.throws(() => loadConfig({ FREE_MARGIN_PERCENT: '95' }), /at most 90/);
-    assert.throws(() => loadConfig({ FREE_MARGIN_PERCENT: '80', FALLBACK_PERCENT: '20' }), /together/);
-    assert.match(fundingProblems(loadConfig({ FALLBACK_START_MB: '3000' })).join(), /starting fallback/);
   });
 });
 
@@ -137,26 +135,25 @@ describe('free plan pays for itself', () => {
 
   it('gives less data per message when floor data owed needs more of the margin, and says when even that is not enough', async () => {
     const h = harness({ esimPriceCents: 500 });
-    await only(h, { cpmCents: 3000 }); // 14 MB per message: 70% of 3 cents, after the 10% margin and the 20% fallback share
+    await only(h, { cpmCents: 3000 }); // 14 MB per message: 70% of 3 cents, after the 30% margin
     const members = [];
     for (let i = 0; i < 3; i++) members.push(await h.join(20));
     for (const m of members) for (let k = 0; k < 6; k++) await watch(h, m.auth);
-    assert.equal((await report(h)).marginPercent, 10);
+    assert.equal((await report(h)).marginPercent, 30);
 
-    // 12 GB used at low speed: the first 124 MB is the member's own fallback budget (100 MB from the eSIM fee,
-    // 4 MB from each of their 6 messages). The rest is floor data they owe, far more than what's left of the
-    // eSIM fees and what messages kept back.
+    // 12 GB used at 32 kbit/s and not paid back (yet): far more than what's left of the eSIM fees and what
+    // messages kept back.
     const r1 = await h.app.inject({
       method: 'POST',
       url: '/internal/network-events',
       headers: INTERNAL,
-      payload: { simId: members[0]!.esim.simId, remainingMb: 0, observedAt: h.clock.now().toISOString(), lifelineMb: 12_000 },
+      payload: { simId: members[0]!.esim.simId, remainingMb: 0, observedAt: h.clock.now().toISOString(), floorKb: 12_000_000 },
     });
     assert.equal(r1.statusCode, 200);
     const r = await report(h);
-    assert.equal(r.marginPercent, 70, 'the highest margin next to the 20% fallback share');
+    assert.equal(r.marginPercent, 90);
     assert.equal(r.covered, false);
-    assert.equal(r.units.mbFloor, 12_000 - 124);
+    assert.equal(r.units.mbFloor, 12_000);
     // Messages still pay for something, just less: 10% of 3 cents buys 2 MB.
     h.clock.advance(24 * HOUR);
     const next = await h.join(20);
@@ -164,7 +161,7 @@ describe('free plan pays for itself', () => {
 
     // Thirty days later those costs have left the window and the margin is back.
     h.clock.advance(31 * 24 * HOUR);
-    assert.equal((await report(h)).marginPercent, 10);
+    assert.equal((await report(h)).marginPercent, 30);
   });
 
   it('stops showing a campaign whose price pays for no data at the margin in force', async () => {

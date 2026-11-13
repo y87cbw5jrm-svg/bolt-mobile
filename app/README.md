@@ -9,7 +9,7 @@ The iPhone and Android app for BOLT members, built with Expo (SDK 58) and Expo R
 | Welcome | Reads the promise and the prices, enters their date of birth. Under the pilot's minimum age they're told so. |
 | Order your eSIM | Pays the one-time eSIM price on Mollie's payment page, or (under 18) shares the payment link with a parent. Moves on by itself once the payment is in. |
 | Install your eSIM | Installs the eSIM: one tap on iPhone (iOS 17.4+), the SM-DP+ address and activation code to copy on this phone, or a QR code to scan from another screen. |
-| Home | Sees their speed (1 Mbit/s, 128 kbit/s lifeline, or full speed), data left, messages left today, and any payment notice. Sees sponsored months they can join, or which brand is paying for their current month and until when. |
+| Home | Sees their speed (full speed, 1 Mbit/s, or the 32 kbit/s floor), data left, messages left today, and any payment notice. Sees sponsored months they can join, or which brand is paying for their current month and until when. |
 | Sponsored message | Watches a message full screen (BOLT's own sponsors), or an AdMob rewarded ad when there's none. When it ends, the server checks it and adds the data. Joining a sponsored month plays the brand's message the same way; when it ends the month starts. |
 | Log in | Logs back in on a new or reset phone with their passkey (Face ID, fingerprint or PIN) or the recovery code they saved at sign-up. No texts. |
 | Account | Adds a passkey, gets a new recovery code, turns on notifications, gets a new eSIM after losing their phone (or stops one they didn't ask for), gets a copy of their data, deletes their account. |
@@ -52,6 +52,8 @@ Passkeys, notifications and AdMob use native code, so they need a development bu
 - **AdMob**: replace the app ids in the `react-native-google-mobile-ads` plugin (Google's test ids now) with your own, and set `EXPO_PUBLIC_ADMOB_REWARDED_IOS` / `EXPO_PUBLIC_ADMOB_REWARDED_ANDROID` to your rewarded ad units. Development builds use Google's test ad. In AdMob, turn on server-side verification with the backend's `/v1/rewards/admob` as callback URL, set an eCPM floor equal to the backend's `ADMOB_FLOOR_ECPM_CENTS`, and add mediation networks (AppLovin, Unity, etc.) there for higher prices. Ads are non-personalised, flagged for under-18s, and limited to content rating T. Google's consent form shows where the law requires it.
 
 The web preview logs in with the browser's passkeys, gets no notifications, and plays only BOLT's own sponsored messages.
+
+**Low-data mode.** When a member's data is used up the line runs at 32 kbit/s. On mobile data the app then shows only quick polls (a few kilobytes each) to get data again: no videos, no sponsored-month offers, nothing fetched that it won't show, and poll answers come back in brief. On Wi-Fi (detected with `expo-network`) everything works as usual.
 
 ## Not done yet
 

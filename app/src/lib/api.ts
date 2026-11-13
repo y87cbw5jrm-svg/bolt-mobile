@@ -1,6 +1,6 @@
 /** Typed client for the BOLT backend (see ../../../README.md for the API). */
 
-export type Profile = 'FLOOR_32K' | 'LIFELINE_128K' | 'FREE_1M' | 'SPONSORED_MAX' | 'PREMIUM_MAX';
+export type Profile = 'FLOOR_32K' | 'FREE_1M' | 'SPONSORED_MAX' | 'PREMIUM_MAX';
 export type SubscriptionStatus = 'active' | 'past_due' | 'lapsed' | 'cancelled';
 export type Gender = 'female' | 'male' | 'other' | 'undisclosed';
 
@@ -25,8 +25,8 @@ export interface MemberStatus {
   profile: Profile;
   networkSynced: boolean;
   bucketMb: number;
-  /** Fallback data (128 kbit/s) the member's ads paid for, in MB. At 0 the line runs at 32 kbit/s. */
-  fallbackMb: number;
+  /** Data used at the 32 kbit/s floor, paid back first from the next data the member earns. In MB. */
+  floorOwedMb: number;
   premiumUntil: string | null;
   renewalPending: boolean;
   subscription: SubscriptionStatus | null;
@@ -139,7 +139,9 @@ export interface PollStart {
 
 export interface CreditResult {
   outcome: 'credited' | 'daily_cap' | 'not_eligible' | 'duplicate';
+  /** Data added. Floor data owed was paid back first (paidBackMb). */
   mb: number;
+  paidBackMb: number;
   status: MemberStatus;
 }
 
@@ -212,6 +214,13 @@ export function createApi(baseUrl: string, getToken: () => string | null, fetchI
     /** One answer per question: the index of the chosen option. */
     answerPoll: (viewId: string, viewToken: string, answers: number[]) =>
       call<CreditResult>('POST', `/v1/me/views/${encodeURIComponent(viewId)}/answers`, { viewToken, answers }),
+    /** The same, answered with only what changed: for the 32 kbit/s floor, where every byte counts. */
+    answerPollBrief: (viewId: string, viewToken: string, answers: number[]) =>
+      call<Omit<CreditResult, 'status'> & Pick<MemberStatus, 'profile' | 'bucketMb' | 'floorOwedMb'>>(
+        'POST',
+        `/v1/me/views/${encodeURIComponent(viewId)}/answers?brief=true`,
+        { viewToken, answers },
+      ),
     completeView: (viewId: string, viewToken: string) =>
       call<CreditResult>('POST', `/v1/me/views/${encodeURIComponent(viewId)}/complete`, { viewToken }),
     startPremium: () => call<PremiumStart>('POST', '/v1/me/premium'),

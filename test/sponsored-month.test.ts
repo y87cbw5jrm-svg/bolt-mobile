@@ -80,13 +80,13 @@ describe('sponsored months', () => {
     assert.deepEqual(await offers(h, m), []);
   });
 
-  it('is never a way to cut someone off: when the data runs out the line drops to 128 kbit/s', async () => {
+  it('is never a way to cut someone off: when the data runs out the line drops to 32 kbit/s', async () => {
     const h = harness();
     const id = await monthCampaign(h);
     const m = await h.join(20);
     await joinMonth(h, m, id);
     const res = await h.balance(m.esim.simId, 0);
-    assert.equal(res.json().status.profile, 'LIFELINE_128K');
+    assert.equal(res.json().status.profile, 'FLOOR_32K');
     assert.deepEqual(h.push.sent, [{ token: m.pushToken, ...noticeText({ kind: 'bucketEmpty' }, 'en') }]);
 
     // Data earned from messages during the month also runs at full speed.

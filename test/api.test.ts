@@ -146,12 +146,12 @@ describe('AdMob rewarded ads', () => {
 });
 
 describe('never cut off', () => {
-  it('drops to 128 kbit/s when data runs out and sends a service text with no sponsor in it', async () => {
+  it('drops to 32 kbit/s when data runs out and sends a notification with no sponsor in it', async () => {
     const h = harness();
     const m = await h.join(20);
     const res = await h.balance(m.esim.simId, 0);
-    assert.equal(res.json().status.profile, 'LIFELINE_128K');
-    assert.equal(h.network.profiles.get(m.esim.simId), 'LIFELINE_128K');
+    assert.equal(res.json().status.profile, 'FLOOR_32K');
+    assert.equal(h.network.profiles.get(m.esim.simId), 'FLOOR_32K');
     assert.deepEqual(h.push.sent, [{ token: m.pushToken, ...noticeText({ kind: 'bucketEmpty' }, 'en') }]);
   });
 
