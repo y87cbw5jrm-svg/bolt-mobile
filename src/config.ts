@@ -136,11 +136,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     minAge,
     welcomeBucketMb: int(env, 'WELCOME_BUCKET_MB', 50),
     mbPerMessage: int(env, 'MB_PER_MESSAGE', 50),
-    minMbPerMessage: int(env, 'MIN_MB_PER_MESSAGE', 5),
+    minMbPerMessage: int(env, 'MIN_MB_PER_MESSAGE', 2),
     pollMaxMb: int(env, 'POLL_MAX_MB', 500),
     minMbPerPoll: int(env, 'MIN_MB_PER_POLL', 50),
     dailyPollCap: int(env, 'DAILY_POLL_CAP', 3),
-    admobFloorEcpmCents: int(env, 'ADMOB_FLOOR_ECPM_CENTS', 1500),
+    // About what rewarded video earns in Western Europe (roughly $3–9 per 1,000). Set your real floor.
+    admobFloorEcpmCents: int(env, 'ADMOB_FLOOR_ECPM_CENTS', 500),
     costs: {
       dataCentsPerGb: int(env, 'DATA_COST_CENTS_PER_GB', 150),
       esimCents: int(env, 'ESIM_COST_CENTS', 100),

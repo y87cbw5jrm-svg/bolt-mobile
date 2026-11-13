@@ -77,6 +77,8 @@ export interface MemberStatus {
   messagesLeftToday: number;
   /** Data one finished sponsored message adds, for the app's button. */
   rewardMbPerMessage: number;
+  /** Data one ad-network (AdMob) rewarded ad adds now. 0 when AdMob isn't set up. */
+  adRewardMb: number;
 }
 
 type CreditSource = 'welcome' | 'courtesy' | 'admob' | 'direct' | 'sponsor_month' | 'poll';
@@ -519,6 +521,7 @@ export class Bolt {
       messagesLeftToday: premium || !hasSim ? 0 : Math.max(0, this.config.dailyMessageCap - this.adCreditsToday(memberId)),
       // What the next message would give: it depends on what its sponsor pays.
       rewardMbPerMessage: premium || !hasSim ? 0 : (this.nextMessage(m)?.rewardMb ?? 0),
+      adRewardMb: premium || !hasSim || this.config.admobAdUnits.length === 0 ? 0 : this.freePlan.admobReward(),
     };
   }
 

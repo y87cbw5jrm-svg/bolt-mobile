@@ -64,7 +64,7 @@ describe('free plan rules', () => {
     assert.deepEqual(fundingProblems(loadConfig({})), []);
     assert.match(fundingProblems(loadConfig({ ESIM_PRICE_CENTS: '0' })).join(), /ESIM_PRICE_CENTS/);
     assert.match(fundingProblems(loadConfig({ ESIM_REPLACEMENT_PRICE_CENTS: '0' })).join(), /ESIM_REPLACEMENT_PRICE_CENTS/);
-    assert.match(fundingProblems(loadConfig({ ADMOB_AD_UNITS: 'x', ADMOB_FLOOR_ECPM_CENTS: '500' })).join(), /ADMOB_FLOOR_ECPM_CENTS/);
+    assert.match(fundingProblems(loadConfig({ ADMOB_AD_UNITS: 'x', ADMOB_FLOOR_ECPM_CENTS: '200' })).join(), /ADMOB_FLOOR_ECPM_CENTS/);
     assert.deepEqual(fundingProblems(loadConfig({ ADMOB_AD_UNITS: 'x' })), []);
     assert.throws(() => loadConfig({ FREE_MARGIN_PERCENT: '95' }), /at most 90/);
   });
@@ -117,17 +117,17 @@ describe('free plan pays for itself', () => {
 
   it('refuses campaign prices that do not pay for the data, but still lets staff pause them', async () => {
     const h = harness();
-    const low = await campaign(h, { cpmCents: 1000 });
+    const low = await campaign(h, { cpmCents: 400 });
     assert.equal(low.statusCode, 400);
     assert.equal(low.json().error, 'price_too_low');
-    assert.match(low.json().message, /€10\.72 per 1,000/);
+    assert.match(low.json().message, /€4\.29 per 1,000/);
 
     const month = await campaign(h, { kind: 'month', monthMb: 5000, monthPriceCents: 300 });
     assert.equal(month.json().error, 'price_too_low');
     assert.match(month.json().message, /€10\.72 per member/);
 
     const id = (await campaign(h, { cpmCents: 1500 })).json().id;
-    const cut = await h.app.inject({ method: 'PATCH', url: `/admin/api/campaigns/${id}`, headers: STAFF, payload: { cpmCents: 900 } });
+    const cut = await h.app.inject({ method: 'PATCH', url: `/admin/api/campaigns/${id}`, headers: STAFF, payload: { cpmCents: 300 } });
     assert.equal(cut.json().error, 'price_too_low');
     const pause = await h.app.inject({ method: 'PATCH', url: `/admin/api/campaigns/${id}`, headers: STAFF, payload: { active: false } });
     assert.equal(pause.statusCode, 200);
@@ -173,9 +173,14 @@ describe('free plan pays for itself', () => {
     assert.equal((await h.app.inject({ method: 'GET', url: '/v1/me', headers: m.auth })).json().rewardMbPerMessage, 0);
   });
 
-  it('sizes ad-network rewards from the floor set in AdMob', async () => {
-    const h = harness({ admobFloorEcpmCents: 1500 });
-    assert.equal(h.bolt.freePlan.admobReward(), 7);
+  it('sizes ad-network rewards from the floor set in AdMob, and tells the app', async () => {
+    const h = harness({ admobFloorEcpmCents: 500 });
+    assert.equal(h.bolt.freePlan.admobReward(), 2, '€5 per 1,000 at €1.50/GB and a 30% margin');
+    const m = await h.join(20);
+    assert.equal((await h.app.inject({ method: 'GET', url: '/v1/me', headers: m.auth })).json().adRewardMb, 2);
+    const noAdmob = harness({ admobAdUnits: [] });
+    const other = await noAdmob.join(20);
+    assert.equal(noAdmob.bolt.status(other.memberId).adRewardMb, 0, 'nothing to offer without AdMob ad units');
   });
 
   it('takes back the fee of a cancelled replacement, and charges line fees once a day for free lines only', async () => {

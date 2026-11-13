@@ -3,16 +3,19 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Offer, PollList } from '../lib/api';
 import { Pressable, View } from 'react-native';
 import { Button, Card, Logo, Meter, Notice, Row, Screen, Txt } from '../components/ui';
+import { adsAvailable, showRewardedAd } from '../lib/ads';
 import { formatDay, formatDayTime, formatEuros, formatMb } from '../lib/format';
 import { useSession } from '../lib/session';
 import { usePalette } from '../lib/theme';
 
 export default function Home() {
-  const { t, lang, session, status, pricing, refresh, api, enableNotifications } = useSession();
+  const { t, lang, session, status, pricing, refresh, api, enableNotifications, setStatus } = useSession();
   const { colors } = usePalette();
   const [refreshing, setRefreshing] = useState(false);
   const [offers, setOffers] = useState<Offer[]>([]);
   const [polls, setPolls] = useState<PollList>({ leftToday: 0, polls: [] });
+  const [adBusy, setAdBusy] = useState(false);
+  const [adNote, setAdNote] = useState<string | null>(null);
 
   const signedIn = Boolean(session?.activationCode);
   const loadOffers = useCallback(async () => {
@@ -38,6 +41,30 @@ export default function Home() {
     void enableNotifications();
   }, [session?.esimInstalled, status, enableNotifications]);
 
+  /** Show an ad-network ad. Google tells BOLT's server when it was watched; the data follows a moment later. */
+  async function watchAd() {
+    if (!session || !status) return;
+    setAdBusy(true);
+    setAdNote(null);
+    const before = status.bucketMb;
+    const outcome = await showRewardedAd(session.memberId, status.isMinor);
+    if (outcome === 'earned') {
+      setAdNote(t.home.adPending);
+      for (let i = 0; i < 6; i++) {
+        await new Promise((r) => setTimeout(r, 2000));
+        const fresh = await api.me().catch(() => null);
+        if (fresh) setStatus(fresh);
+        if (fresh && fresh.bucketMb > before) {
+          setAdNote(t.message.credited(fresh.bucketMb - before));
+          break;
+        }
+      }
+    } else if (outcome === 'unavailable') {
+      setAdNote(t.message.noCampaign);
+    }
+    setAdBusy(false);
+  }
+
   const pull = useCallback(async () => {
     setRefreshing(true);
     await Promise.all([refresh(), loadOffers()]);
@@ -51,7 +78,10 @@ export default function Home() {
   const month = status?.sponsoredMonth ?? null;
   const profile = status ? t.home.profiles[status.profile] : null;
   // What the next message gives: it depends on what its sponsor pays. 0 when there's none right now.
-  const reward = status?.rewardMbPerMessage ?? 0;
+  // BOLT's own sponsored messages first; otherwise an ad from the ad network (AdMob), which finds the advertisers.
+  const direct = status?.rewardMbPerMessage ?? 0;
+  const useAdNetwork = direct === 0 && adsAvailable() && (status?.adRewardMb ?? 0) > 0;
+  const reward = useAdNetwork ? (status?.adRewardMb ?? 0) : direct;
 
   return (
     <Screen onRefresh={pull} refreshing={refreshing}>
@@ -177,11 +207,13 @@ export default function Home() {
             label={reward > 0 ? t.home.watch(reward) : t.home.watchPlain}
             kind="volt"
             disabled={status.messagesLeftToday <= 0}
-            onPress={() => router.push('/message')}
+            loading={adBusy}
+            onPress={() => (useAdNetwork ? void watchAd() : router.push('/message'))}
           />
           <Txt variant="small" tone="muted" style={{ textAlign: 'center' }}>
             {status.messagesLeftToday > 0 ? t.home.messagesLeft(status.messagesLeftToday) : t.home.capReached}
           </Txt>
+          {adNote ? <Notice>{adNote}</Notice> : null}
         </View>
       ) : null}
 

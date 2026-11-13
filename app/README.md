@@ -10,9 +10,9 @@ The iPhone and Android app for BOLT members, built with Expo (SDK 58) and Expo R
 | Order your eSIM | Pays the one-time eSIM price on Mollie's payment page, or (under 18) shares the payment link with a parent. Moves on by itself once the payment is in. |
 | Install your eSIM | Installs the eSIM: one tap on iPhone (iOS 17.4+), the SM-DP+ address and activation code to copy on this phone, or a QR code to scan from another screen. |
 | Home | Sees their speed (1 Mbit/s, 128 kbit/s lifeline, or full speed), data left, messages left today, and any payment notice. Sees sponsored months they can join, or which brand is paying for their current month and until when. |
-| Sponsored message | Watches a message full screen. When it ends, the server checks it and adds the data. Joining a sponsored month plays the brand's message the same way; when it ends the month starts. |
-| Log in | Logs back in on a new or reset phone with their BOLT number and a texted code, sent to the BOLT SIM or to their recovery number. |
-| Account | Sees their BOLT number, adds or changes a recovery number (confirmed with a code), gets a new eSIM after losing their phone (or stops one they didn't ask for), gets a copy of their data, deletes their account. |
+| Sponsored message | Watches a message full screen (BOLT's own sponsors), or an AdMob rewarded ad when there's none. When it ends, the server checks it and adds the data. Joining a sponsored month plays the brand's message the same way; when it ends the month starts. |
+| Log in | Logs back in on a new or reset phone with their passkey (Face ID, fingerprint or PIN) or the recovery code they saved at sign-up. No texts. |
+| Account | Adds a passkey, gets a new recovery code, turns on notifications, gets a new eSIM after losing their phone (or stops one they didn't ask for), gets a copy of their data, deletes their account. |
 | Premium | Starts premium (€20 a month) through the payment page, or, under 18, sends the payment link to a parent. Cancels premium. |
 
 English and Dutch follow the phone's language. Light and dark mode follow the phone's setting.
@@ -42,11 +42,20 @@ npm test                # API client, eSIM code parsing, dates, Dutch/English co
 npx expo lint
 ```
 
+## Phone builds
+
+Passkeys, notifications and AdMob use native code, so they need a development build (`npx expo run:ios` / `run:android`, or EAS Build), not Expo Go. Before a real build:
+
+- **App ids**: set the iOS `bundleIdentifier` and Android `package` in `app.json` (placeholders now: `example.boltmobile.app`).
+- **Passkeys**: set `ios.associatedDomains` to `webcredentials:<your domain>`, and on the backend `PASSKEY_RP_ID`, `IOS_APP_IDS` and `ANDROID_PACKAGE` / `ANDROID_CERT_SHA256` so it serves the matching `/.well-known` files.
+- **Notifications**: link the app to an EAS project (`extra.eas.projectId`) and set `PUSH=expo` on the backend.
+- **AdMob**: replace the app ids in the `react-native-google-mobile-ads` plugin (Google's test ids now) with your own, and set `EXPO_PUBLIC_ADMOB_REWARDED_IOS` / `EXPO_PUBLIC_ADMOB_REWARDED_ANDROID` to your rewarded ad units. Development builds use Google's test ad. In AdMob, turn on server-side verification with the backend's `/v1/rewards/admob` as callback URL, set an eCPM floor equal to the backend's `ADMOB_FLOOR_ECPM_CENTS`, and add mediation networks (AppLovin, Unity, etc.) there for higher prices. Ads are non-personalised, flagged for under-18s, and limited to content rating T. Google's consent form shows where the law requires it.
+
+The web preview logs in with the browser's passkeys, gets no notifications, and plays only BOLT's own sponsored messages.
+
 ## Not done yet
 
 - **Terms and privacy pages** that the welcome screen refers to.
 - **Parental consent** for 13 to 15-year-olds, if the minimum age is lowered.
-- **AdMob rewarded ads.** The backend already verifies AdMob callbacks; the app needs the AdMob SDK, which requires a development build.
 - **Physical SIM** ordering for phones without eSIM.
-- **Store builds**: set the iOS bundle identifier and Android package name in `app.json`, then build with EAS.
 - The one-tap iPhone eSIM link needs testing on a real iPhone with a real eSIM profile.

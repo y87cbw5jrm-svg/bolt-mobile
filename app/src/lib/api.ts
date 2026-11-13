@@ -35,6 +35,8 @@ export interface MemberStatus {
   isMinor: boolean;
   messagesLeftToday: number;
   rewardMbPerMessage: number;
+  /** Data one ad-network (AdMob) ad adds. 0 when there are none. */
+  adRewardMb: number;
 }
 
 export interface SignupResult {
