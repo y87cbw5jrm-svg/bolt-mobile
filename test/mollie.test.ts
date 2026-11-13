@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { SMS } from '../src/core/messages.js';
+import { noticeText } from '../src/core/messages.js';
 import { addOneMonth, euros } from '../src/gateways/mollie.js';
 import { harness, HOUR } from './helpers.js';
 
@@ -69,7 +69,7 @@ describe('premium through Mollie', () => {
     status = await me();
     assert.equal(status.plan, 'free');
     assert.equal(status.subscription, 'past_due');
-    assert.deepEqual(h.network.sms.map((s) => s.text), [SMS.paymentFailed]);
+    assert.deepEqual(h.push.sent.map((s) => s.title), [noticeText({ kind: 'paymentFailed' }, 'en').title]);
 
     // 5. BOLT retries on the mandate. The retry is idempotent and, once paid, premium is back.
     h.clock.advance(DAY);
@@ -82,7 +82,7 @@ describe('premium through Mollie', () => {
     status = await me();
     assert.equal(status.plan, 'premium');
     assert.equal(status.premiumUntil, addOneMonth(retry.createdAt));
-    assert.equal(h.network.sms.at(-1)?.text, SMS.paymentRecovered);
+    assert.equal(h.push.sent.at(-1)?.title, noticeText({ kind: 'paymentRecovered' }, 'en').title);
 
     // 6. Cancel: Mollie stops charging, premium runs to the end of the paid month.
     const cancelled = (await h.app.inject({ method: 'DELETE', url: '/v1/me/premium', headers: m.auth })).json();
@@ -106,7 +106,7 @@ describe('premium through Mollie', () => {
     const me = (await h.app.inject({ method: 'GET', url: '/v1/me', headers: m.auth })).json();
     assert.equal(me.plan, 'free');
     assert.equal(me.subscription, null, 'an abandoned checkout is not a failed payment');
-    assert.equal(h.network.sms.length, 0);
+    assert.equal(h.push.sent.length, 0);
   });
 
   it('a parent pays for an under-18, on the same Mollie customer if they try again', async () => {

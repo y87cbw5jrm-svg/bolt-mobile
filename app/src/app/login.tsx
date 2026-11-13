@@ -1,35 +1,28 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { Platform, View } from 'react-native';
-import { Button, Choice, Input, Notice, Screen, Txt } from '../components/ui';
+import { View } from 'react-native';
+import { Button, Input, Notice, Screen, Txt } from '../components/ui';
 import { ApiError } from '../lib/api';
+import { getPasskey, passkeyCancelled, passkeysSupported } from '../lib/passkey';
 import { useSession } from '../lib/session';
 
-const OTP_AUTOFILL = Platform.select({ android: 'sms-otp', default: 'one-time-code' } as const);
-
-/** Log back in with the BOLT number and a texted code (new phone, reinstalled app). */
+/** Log back in on a new phone or after reinstalling: with a passkey, or the recovery code saved at sign-up. No texts. */
 export default function Login() {
-  const { t, lang, api, login } = useSession();
-  const [number, setNumber] = useState('');
-  const [via, setVia] = useState<'bolt' | 'recovery'>('bolt');
-  const [challengeId, setChallengeId] = useState<string | null>(null);
+  const { t, api, login } = useSession();
   const [code, setCode] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<'passkey' | 'code' | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const canPasskey = passkeysSupported();
 
   function messageFor(err: unknown): string {
-    if (!(err instanceof ApiError)) return t.common.genericError;
+    if (!(err instanceof ApiError)) return t.login.passkeyFailed;
     switch (err.code) {
-      case 'invalid_phone':
-        return t.login.invalidNumber;
-      case 'too_many_codes':
-        return t.login.tooManyCodes;
-      case 'bad_code':
+      case 'bad_recovery_code':
         return t.login.badCode;
-      case 'code_expired':
-        return t.login.expired;
-      case 'too_many_attempts':
-        return t.login.tooManyAttempts;
+      case 'unknown_passkey':
+        return t.login.unknownPasskey;
+      case 'rate_limited':
+        return t.login.tooManyTries;
       case 'offline':
         return t.common.offline;
       default:
@@ -37,30 +30,30 @@ export default function Login() {
     }
   }
 
-  async function send() {
-    setBusy(true);
+  async function withPasskey() {
+    setBusy('passkey');
     setError(null);
     try {
-      const sent = await api.loginStart(number, via, lang);
-      setChallengeId(sent.challengeId);
-      setCode('');
+      const { challengeId, options } = await api.loginPasskeyOptions();
+      const answer = await getPasskey(options);
+      await login(await api.loginPasskey(challengeId, answer));
+      router.replace('/');
     } catch (err) {
-      setError(messageFor(err));
-    } finally {
-      setBusy(false);
+      if (!passkeyCancelled(err)) setError(messageFor(err));
+      setBusy(null);
     }
   }
 
-  async function verify() {
-    if (!challengeId) return;
-    setBusy(true);
+  async function withCode() {
+    setBusy('code');
     setError(null);
     try {
-      await login(await api.loginVerify(challengeId, code));
-      router.replace('/');
+      await login(await api.loginRecoveryCode(code));
+      // The code is used up: show the new one before going on.
+      router.replace({ pathname: '/recovery', params: { next: '/' } });
     } catch (err) {
       setError(messageFor(err));
-      setBusy(false);
+      setBusy(null);
     }
   }
 
@@ -69,48 +62,36 @@ export default function Login() {
       <Txt variant="display">{t.login.title}</Txt>
       <Txt>{t.login.intro}</Txt>
 
-      {challengeId === null ? (
-        <>
-          <Input
-            label={t.login.numberLabel}
-            value={number}
-            onChangeText={setNumber}
-            placeholder={t.login.numberPlaceholder}
-            keyboardType="phone-pad"
-            autoComplete="tel"
-            textContentType="telephoneNumber"
-          />
-          <View style={{ gap: 8 }}>
-            <Txt variant="label" tone="muted">
-              {t.login.sendTo}
-            </Txt>
-            <Choice title={t.login.viaBolt} hint={t.login.viaBoltHint} selected={via === 'bolt'} onPress={() => setVia('bolt')} />
-            <Choice title={t.login.viaRecovery} hint={t.login.viaRecoveryHint} selected={via === 'recovery'} onPress={() => setVia('recovery')} />
-          </View>
-          {error ? <Notice tone="bad">{error}</Notice> : null}
-          <Button label={t.login.send} kind="volt" onPress={send} loading={busy} disabled={number.trim().length < 8} />
-        </>
-      ) : (
-        <>
-          <Notice>{t.login.sent}</Notice>
-          <Input
-            label={t.login.codeLabel}
-            value={code}
-            onChangeText={(v) => setCode(v.replace(/\D/g, ''))}
-            placeholder="123456"
-            keyboardType="number-pad"
-            maxLength={6}
-            autoComplete={OTP_AUTOFILL}
-            textContentType="oneTimeCode"
-            onSubmitEditing={verify}
-            style={{ letterSpacing: 6, textAlign: 'center' }}
-          />
-          {error ? <Notice tone="bad">{error}</Notice> : null}
-          <Button label={t.login.verify} kind="volt" onPress={verify} loading={busy} disabled={code.length !== 6} />
-          <Button label={t.login.resend} kind="ghost" onPress={() => setChallengeId(null)} />
-        </>
-      )}
+      {canPasskey ? (
+        <View style={{ gap: 8 }}>
+          <Button label={t.login.passkey} kind="volt" onPress={withPasskey} loading={busy === 'passkey'} disabled={busy !== null} />
+          <Txt variant="small" tone="muted">
+            {t.login.passkeyHint}
+          </Txt>
+        </View>
+      ) : null}
 
+      <View style={{ gap: 8 }}>
+        <Input
+          label={t.login.codeLabel}
+          value={code}
+          onChangeText={setCode}
+          placeholder="XXXXX-XXXXX-XXXXX-XXXXX"
+          autoCapitalize="characters"
+          autoCorrect={false}
+          autoComplete="off"
+          onSubmitEditing={withCode}
+        />
+        <Button
+          label={t.login.withCode}
+          kind={canPasskey ? 'ghost' : 'volt'}
+          onPress={withCode}
+          loading={busy === 'code'}
+          disabled={busy !== null || code.replace(/[^0-9a-z]/gi, '').length < 20}
+        />
+      </View>
+
+      {error ? <Notice tone="bad">{error}</Notice> : null}
       <Txt variant="small" tone="muted">
         {t.login.otherDevice}
       </Txt>

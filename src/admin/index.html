@@ -209,7 +209,7 @@
     return '<h2>Does the free plan pay for itself?</h2>' +
       '<div class="notice' + (f.covered && f.balanceCents >= 0 ? '' : ' bad') + '">' +
       (f.covered && f.balanceCents >= 0
-        ? 'Yes. Over the last ' + f.windowDays + ' days sponsors and eSIM fees paid for all free data, eSIMs, texts and line fees. Premium is not counted.'
+        ? 'Yes. Over the last ' + f.windowDays + ' days sponsors and eSIM fees paid for all free data, eSIMs and line fees. Premium is not counted.'
         : 'No. The free plan cost more than sponsors and eSIM fees brought in. Messages now give less data (margin ' + f.marginPercent + '%). ' +
           (f.covered ? 'That should cover it within days.' : 'Even the highest margin is not enough: raise campaign prices or the eSIM price, or lower costs.')) +
       '</div><div class="tiles">' +
@@ -226,9 +226,9 @@
       '<table><thead><tr><th>Cost</th><th class="num"></th></tr></thead><tbody>' +
       row('Data from messages (' + num(f.units.mbFromMessages) + ' MB)', c.messageData) + row('Data from sponsored months (' + num(f.units.mbFromMonths) + ' MB)', c.sponsoredMonthData) + row('Data from polls (' + num(f.units.mbFromPolls) + ' MB)', c.pollData) +
       row('Welcome data', c.welcomeData) + row('eSIMs (' + num(f.units.esims) + ')', c.esims) + row('Lifeline data (' + num(f.units.mbLifeline) + ' MB)', c.lifelineData) +
-      row('Texts (' + num(f.units.texts) + ')', c.texts) + row('Line fees', c.lineFees) + '</tbody></table></div>' +
+      row('Line fees', c.lineFees) + '</tbody></table></div>' +
       '<p class="muted">Data is counted at ' + euros(f.costs.dataCentsPerGb) + ' per GB as soon as it is given, used or not. Each message gives what its sponsor pays for after the margin; ' +
-      'the margin pays for lifeline data, texts and line fees, and goes up by itself when they need more.</p>';
+      'the margin pays for lifeline data and line fees, and goes up by itself when they need more.</p>';
   }
 
   // -------------------------------------------------------------- campaigns
@@ -406,7 +406,7 @@
   // ---------------------------------------------------------------- members
   function members(q) {
     main.innerHTML =
-      '<h2>Members</h2><form class="row" id="search"><input name="q" placeholder="BOLT number, recovery number or member id" style="flex:1;min-width:240px" value="' + esc(q || '') + '">' +
+      '<h2>Members</h2><form class="row" id="search"><input name="q" placeholder="BOLT number or member id" style="flex:1;min-width:240px" value="' + esc(q || '') + '">' +
       '<button class="btn" type="submit">Find</button></form><div id="results"></div>';
     document.getElementById('search').addEventListener('submit', function (e) {
       e.preventDefault();
@@ -415,10 +415,10 @@
     if (!q) return;
     api('/admin/api/members?q=' + encodeURIComponent(q)).then(function (list) {
       document.getElementById('results').innerHTML = list.length
-        ? '<table><thead><tr><th>Member</th><th>BOLT number</th><th>Recovery number</th><th>eSIM</th><th>Joined</th></tr></thead><tbody>' +
+        ? '<table><thead><tr><th>Member</th><th>BOLT number</th><th>eSIM</th><th>Joined</th></tr></thead><tbody>' +
           list.map(function (m) {
             return '<tr><td><button class="btn ghost" data-member="' + esc(m.memberId) + '">' + esc(m.memberId) + '</button></td><td class="mono">' + esc(m.boltNumber || '–') +
-              '</td><td class="mono">' + esc(m.recoveryPhone || '–') + '</td><td>' + (m.hasEsim ? 'yes' : 'not paid') + '</td><td>' + day(m.createdAt) + '</td></tr>';
+              '</td><td>' + (m.hasEsim ? 'yes' : 'not paid') + '</td><td>' + day(m.createdAt) + '</td></tr>';
           }).join('') + '</tbody></table>'
         : '<p class="muted">No member found.</p>';
       main.querySelectorAll('[data-member]').forEach(function (b) { b.addEventListener('click', function () { member(b.dataset.member); }); });
@@ -434,7 +434,8 @@
         '<dt>Plan</dt><dd>' + esc(s.plan) + ' (' + esc(s.profile) + ')</dd>' +
         '<dt>eSIM</dt><dd>' + esc(s.esim.state) + '</dd>' +
         '<dt>BOLT number</dt><dd>' + esc(s.boltNumber || '–') + '</dd>' +
-        '<dt>Recovery number</dt><dd>' + esc(s.recoveryPhone || '–') + '</dd>' +
+        '<dt>Passkeys</dt><dd>' + num(s.passkeys) + '</dd>' +
+        '<dt>Notifications</dt><dd>' + (s.notifications ? 'on' : 'off') + '</dd>' +
         '<dt>Data left</dt><dd>' + num(s.bucketMb) + ' MB</dd>' +
         '<dt>Subscription</dt><dd>' + esc(s.subscription || 'none') + (s.premiumUntil ? ', paid until ' + day(s.premiumUntil) : '') + '</dd>' +
         '<dt>Under 18</dt><dd>' + (s.isMinor ? 'yes' : 'no') + '</dd>' +

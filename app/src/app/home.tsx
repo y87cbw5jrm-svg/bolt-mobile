@@ -1,5 +1,5 @@
 import { Redirect, router, useFocusEffect } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Offer, PollList } from '../lib/api';
 import { Pressable, View } from 'react-native';
 import { Button, Card, Logo, Meter, Notice, Row, Screen, Txt } from '../components/ui';
@@ -8,7 +8,7 @@ import { useSession } from '../lib/session';
 import { usePalette } from '../lib/theme';
 
 export default function Home() {
-  const { t, lang, session, status, pricing, refresh, api } = useSession();
+  const { t, lang, session, status, pricing, refresh, api, enableNotifications } = useSession();
   const { colors } = usePalette();
   const [refreshing, setRefreshing] = useState(false);
   const [offers, setOffers] = useState<Offer[]>([]);
@@ -29,6 +29,14 @@ export default function Home() {
       void loadOffers();
     }, [refresh, loadOffers]),
   );
+
+  // Once the eSIM is in, ask for notifications (data used up, payments, a new eSIM requested). Once per launch.
+  const askedNotifications = useRef(false);
+  useEffect(() => {
+    if (askedNotifications.current || !session?.esimInstalled || !status || status.notifications) return;
+    askedNotifications.current = true;
+    void enableNotifications();
+  }, [session?.esimInstalled, status, enableNotifications]);
 
   const pull = useCallback(async () => {
     setRefreshing(true);
@@ -76,10 +84,10 @@ export default function Home() {
       ) : null}
       {status?.renewalPending ? <Notice>{t.home.renewalPending}</Notice> : null}
       {status?.replacement ? <Notice>{t.home.replacementWaiting(formatDayTime(status.replacement.effectiveAt, lang))}</Notice> : null}
-      {status && status.boltNumber && !status.recoveryPhone ? (
+      {status && status.esim.state === 'ready' && status.passkeys === 0 ? (
         <Notice>
-          <Txt variant="small">{t.home.addRecovery}</Txt>
-          <Button label={t.home.addRecoveryCta} kind="ghost" onPress={() => router.push('/account')} />
+          <Txt variant="small">{t.home.addPasskey}</Txt>
+          <Button label={t.home.addPasskeyCta} kind="ghost" onPress={() => router.push('/account')} />
         </Notice>
       ) : null}
 

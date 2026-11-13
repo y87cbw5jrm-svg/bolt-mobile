@@ -7,6 +7,8 @@ import { Bolt, BoltError } from './bolt.js';
 import type { Config } from './config.js';
 import type { PaymentEvent } from './core/subscription.js';
 import { safeEqual } from './core/tokens.js';
+import { EXPO_TOKEN } from './gateways/push.js';
+import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simplewebauthn/server';
 import type { MolliePayments } from './gateways/mollie.js';
 import type { Privacy } from './privacy.js';
 import type { StaffAccounts } from './staff.js';
@@ -139,55 +141,69 @@ export function buildApp(
   }
 
   const lang = { type: 'string', enum: ['en', 'nl'] } as const;
-  const codeBody = {
+  // A WebAuthn answer from the phone. Checked in full by @simplewebauthn/server; this only bounds its size.
+  const passkeyAnswer = {
     type: 'object',
-    required: ['challengeId', 'code'],
+    required: ['challengeId', 'response'],
     additionalProperties: false,
-    properties: { challengeId: { type: 'string', minLength: 1 }, code: { type: 'string', minLength: 1, maxLength: 12 } },
+    properties: {
+      challengeId: { type: 'string', minLength: 1, maxLength: 60 },
+      response: { type: 'object', required: ['id', 'rawId', 'response', 'type'], properties: { id: { type: 'string', maxLength: 1500 } } },
+    },
   } as const;
 
+  // Which apps may use passkeys for this domain. Served from the passkey domain (PASSKEY_RP_ID) over HTTPS.
+  app.get('/.well-known/apple-app-site-association', async (_req, reply) => {
+    if (config.iosAppIds.length === 0) return reply.status(404).send({ error: 'not_found' });
+    return reply.type('application/json').send({ webcredentials: { apps: config.iosAppIds } });
+  });
+  app.get('/.well-known/assetlinks.json', async (_req, reply) => {
+    if (!config.androidPackage || config.androidCertSha256.length === 0) return reply.status(404).send({ error: 'not_found' });
+    return reply.type('application/json').send([
+      {
+        relation: ['delegate_permission/common.get_login_creds', 'delegate_permission/common.handle_all_urls'],
+        target: { namespace: 'android_app', package_name: config.androidPackage, sha256_cert_fingerprints: config.androidCertSha256 },
+      },
+    ]);
+  });
+
+  // Logging in without texts: a passkey, or the recovery code shown at sign-up. Either one logs the old phone out.
+  app.post('/v1/login/passkey/options', { config: { rateLimit: LIMITS.loginStart } }, async () => bolt.access.loginOptions());
+  app.post('/v1/login/passkey', { config: { rateLimit: LIMITS.loginVerify }, schema: { body: passkeyAnswer } }, async (req) => {
+    const body = req.body as { challengeId: string; response: AuthenticationResponseJSON };
+    return bolt.access.loginWithPasskey(body.challengeId, body.response);
+  });
   app.post(
-    '/v1/login/start',
+    '/v1/login/recovery-code',
     {
-      config: { rateLimit: LIMITS.loginStart },
+      config: { rateLimit: LIMITS.loginVerify },
+      schema: { body: { type: 'object', required: ['code'], additionalProperties: false, properties: { code: { type: 'string', minLength: 1, maxLength: 40 } } } },
+    },
+    async (req) => bolt.access.loginWithRecoveryCode((req.body as { code: string }).code),
+  );
+
+  // Add a passkey to the account (while logged in), or get a new recovery code (the old one stops working).
+  app.post('/v1/me/passkeys/options', async (req) => bolt.access.registrationOptions(member(req)));
+  app.post('/v1/me/passkeys', { schema: { body: passkeyAnswer } }, async (req, reply) => {
+    const body = req.body as { challengeId: string; response: RegistrationResponseJSON };
+    return reply.status(201).send(await bolt.access.registerPasskey(member(req), body.challengeId, body.response));
+  });
+  app.post('/v1/me/recovery-code', async (req) => bolt.access.newRecoveryCode(member(req)));
+
+  // Notifications instead of texts: the phone registers its push token (or null to stop them).
+  app.put(
+    '/v1/me/push-token',
+    {
       schema: {
         body: {
           type: 'object',
-          required: ['boltNumber', 'via'],
+          required: ['token'],
           additionalProperties: false,
-          properties: { boltNumber: { type: 'string', maxLength: 40 }, via: { type: 'string', enum: ['bolt', 'recovery'] }, lang },
+          properties: { token: { type: ['string', 'null'], pattern: EXPO_TOKEN.source, maxLength: 200 }, lang },
         },
       },
     },
-    async (req, reply) => {
-      const body = req.body as { boltNumber: string; via: 'bolt' | 'recovery'; lang?: 'en' | 'nl' };
-      return reply.status(202).send(await bolt.startLogin({ ...body, lang: body.lang ?? 'en' }));
-    },
-  );
-
-  app.post('/v1/login/verify', { config: { rateLimit: LIMITS.loginVerify }, schema: { body: codeBody } }, async (req) => bolt.verifyLogin(req.body as { challengeId: string; code: string }));
-
-  app.post(
-    '/v1/me/recovery-phone',
-    {
-      config: { rateLimit: LIMITS.recoveryPhone },
-      schema: {
-        body: {
-          type: 'object',
-          required: ['phoneNumber'],
-          additionalProperties: false,
-          properties: { phoneNumber: { type: 'string', maxLength: 40 }, lang },
-        },
-      },
-    },
-    async (req, reply) => {
-      const body = req.body as { phoneNumber: string; lang?: 'en' | 'nl' };
-      return reply.status(202).send(await bolt.startRecoveryPhone(member(req), { phoneNumber: body.phoneNumber, lang: body.lang ?? 'en' }));
-    },
-  );
-
-  app.post('/v1/me/recovery-phone/verify', { config: { rateLimit: LIMITS.loginVerify }, schema: { body: codeBody } }, async (req) =>
-    bolt.verifyRecoveryPhone(member(req), req.body as { challengeId: string; code: string }),
+    async (req) => bolt.setPushToken(member(req), req.body as { token: string | null; lang?: 'en' | 'nl' }),
   );
 
   app.post('/v1/me/views', async (req, reply) => reply.status(201).send(bolt.startView(member(req))));

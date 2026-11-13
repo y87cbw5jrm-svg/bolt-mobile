@@ -1,17 +1,16 @@
 import { Redirect, router, useFocusEffect } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
 import { useCallback, useState } from 'react';
-import { Platform, Pressable, Share } from 'react-native';
-import { Button, Card, Chips, Input, Notice, Row, Screen, Txt } from '../components/ui';
+import { Pressable, Share } from 'react-native';
+import { Button, Card, Chips, Notice, Row, Screen, Txt } from '../components/ui';
 import { ApiError, type Gender } from '../lib/api';
 import { formatDayTime, formatEuros, formatPhone } from '../lib/format';
+import { createPasskey, passkeyCancelled, passkeysSupported } from '../lib/passkey';
 import { useSession } from '../lib/session';
 
-const OTP_AUTOFILL = Platform.select({ android: 'sms-otp', default: 'one-time-code' } as const);
-
-/** The member's BOLT number and their recovery number. */
+/** How the member gets back in on a new phone (passkey, recovery code), notifications, and their data. */
 export default function Account() {
-  const { t, lang, api, session, status, pricing, setStatus, forget, refresh } = useSession();
+  const { t, lang, api, session, status, pricing, setStatus, forget, refresh, showRecoveryCode, enableNotifications } = useSession();
   useFocusEffect(
     useCallback(() => {
       void refresh();
@@ -22,60 +21,48 @@ export default function Account() {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [dataError, setDataError] = useState<string | null>(null);
-  const [editing, setEditing] = useState(false);
-  const [phone, setPhone] = useState('');
-  const [challengeId, setChallengeId] = useState<string | null>(null);
-  const [code, setCode] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<'passkey' | 'code' | 'notify' | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
 
   if (!session) return <Redirect href="/welcome" />;
 
-  function messageFor(err: unknown): string {
-    if (!(err instanceof ApiError)) return t.common.genericError;
-    if (err.code === 'invalid_phone') return t.login.invalidNumber;
-    if (err.code === 'same_as_bolt_number') return t.account.sameAsBolt;
-    if (err.code === 'too_many_codes') return t.login.tooManyCodes;
-    if (err.code === 'bad_code') return t.login.badCode;
-    if (err.code === 'code_expired') return t.login.expired;
-    if (err.code === 'too_many_attempts') return t.login.tooManyAttempts;
-    if (err.code === 'sms_unavailable') return t.account.smsDown;
-    if (err.code === 'offline') return t.common.offline;
-    return t.common.genericError;
-  }
-
-  async function send() {
-    setBusy(true);
+  async function addPasskey() {
+    setBusy('passkey');
     setError(null);
+    setNote(null);
     try {
-      setChallengeId((await api.recoveryPhoneStart(phone, lang)).challengeId);
-      setCode('');
+      const { challengeId, options } = await api.passkeyOptions();
+      const answer = await createPasskey(options);
+      setStatus((await api.addPasskey(challengeId, answer)).status);
+      setNote(t.account.passkeyAdded);
     } catch (err) {
-      setError(messageFor(err));
+      if (!passkeyCancelled(err)) setError(err instanceof ApiError && err.code === 'offline' ? t.common.offline : t.account.passkeyFailed);
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   }
 
-  async function verify() {
-    if (!challengeId) return;
-    setBusy(true);
+  async function newCode() {
+    setBusy('code');
     setError(null);
     try {
-      setStatus(await api.recoveryPhoneVerify(challengeId, code));
-      setSaved(true);
-      setEditing(false);
-      setChallengeId(null);
-      setPhone('');
+      showRecoveryCode((await api.newRecoveryCode()).recoveryCode);
+      router.push({ pathname: '/recovery', params: { next: '/account' } });
     } catch (err) {
-      setError(messageFor(err));
+      setError(err instanceof ApiError && err.code === 'offline' ? t.common.offline : t.common.genericError);
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   }
 
-  const showForm = editing || !status?.recoveryPhone;
+  async function turnOnNotifications() {
+    setBusy('notify');
+    setNote(null);
+    const on = await enableNotifications();
+    if (!on) setNote(t.account.notificationsOff);
+    setBusy(null);
+  }
 
   async function requestReplacement() {
     setReplaceBusy(true);
@@ -145,60 +132,41 @@ export default function Account() {
         </Pressable>
       </Row>
 
+      {status?.boltNumber ? (
+        <Card>
+          <Txt variant="label" tone="muted">
+            {t.account.boltNumber}
+          </Txt>
+          <Txt variant="title" selectable>
+            {formatPhone(status.boltNumber)}
+          </Txt>
+        </Card>
+      ) : null}
+
       <Card>
         <Txt variant="label" tone="muted">
-          {t.account.boltNumber}
+          {t.account.newPhoneTitle}
         </Txt>
-        <Txt variant="title" selectable>
-          {status?.boltNumber ? formatPhone(status.boltNumber) : '…'}
-        </Txt>
+        <Txt variant="small">{status && status.passkeys > 0 ? t.account.passkeyOn : t.account.passkeyNone}</Txt>
+        {passkeysSupported() && status && status.passkeys === 0 ? (
+          <Button label={t.account.addPasskey} kind="volt" onPress={addPasskey} loading={busy === 'passkey'} disabled={busy !== null} />
+        ) : null}
         <Txt variant="small" tone="muted">
-          {t.account.boltNumberHint}
+          {t.account.codeHint}
         </Txt>
+        <Button label={t.account.newCode} kind="ghost" onPress={newCode} loading={busy === 'code'} disabled={busy !== null} />
+        {note ? <Notice>{note}</Notice> : null}
+        {error ? <Notice tone="bad">{error}</Notice> : null}
       </Card>
 
       <Card>
         <Txt variant="label" tone="muted">
-          {t.account.recoveryTitle}
+          {t.account.notificationsTitle}
         </Txt>
-        <Txt variant="small">{status?.recoveryPhone ? t.account.recoveryCurrent(formatPhone(status.recoveryPhone)) : t.account.recoveryNone}</Txt>
-        {saved ? <Notice>{t.account.saved}</Notice> : null}
-
-        {showForm ? (
-          challengeId === null ? (
-            <>
-              <Input
-                label={t.account.recoveryLabel}
-                value={phone}
-                onChangeText={setPhone}
-                placeholder="06 12345678"
-                keyboardType="phone-pad"
-                autoComplete="tel"
-                textContentType="telephoneNumber"
-              />
-              <Button label={t.account.send} kind="volt" onPress={send} loading={busy} disabled={phone.trim().length < 8} />
-            </>
-          ) : (
-            <>
-              <Input
-                label={t.account.codeLabel}
-                value={code}
-                onChangeText={(v) => setCode(v.replace(/\D/g, ''))}
-                placeholder="123456"
-                keyboardType="number-pad"
-                maxLength={6}
-                autoComplete={OTP_AUTOFILL}
-                textContentType="oneTimeCode"
-                onSubmitEditing={verify}
-                style={{ letterSpacing: 6, textAlign: 'center' }}
-              />
-              <Button label={t.account.verify} kind="volt" onPress={verify} loading={busy} disabled={code.length !== 6} />
-            </>
-          )
-        ) : (
-          <Button label={t.account.change} kind="ghost" onPress={() => setEditing(true)} />
-        )}
-        {error ? <Notice tone="bad">{error}</Notice> : null}
+        <Txt variant="small">{status?.notifications ? t.account.notificationsOn : t.account.notificationsHint}</Txt>
+        {status && !status.notifications ? (
+          <Button label={t.account.turnOnNotifications} kind="ghost" onPress={turnOnNotifications} loading={busy === 'notify'} disabled={busy !== null} />
+        ) : null}
       </Card>
 
       {status ? (
@@ -226,7 +194,7 @@ export default function Account() {
         </Card>
       ) : null}
 
-      {status?.boltNumber ? (
+      {status?.esim.state === 'ready' ? (
         <Card>
           <Txt variant="label" tone="muted">
             {t.account.lostTitle}

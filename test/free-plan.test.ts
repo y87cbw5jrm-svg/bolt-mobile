@@ -16,7 +16,7 @@ import { fundingProblems } from '../src/free-plan.js';
 import { harness, HOUR, INTERNAL, STAFF } from './helpers.js';
 
 type H = ReturnType<typeof harness>;
-const COSTS: CostModel = { dataCentsPerGb: 150, esimCents: 100, smsCents: 8, lineCentsPerMonth: 0, vatPercent: 21, marginPercent: 30 };
+const COSTS: CostModel = { dataCentsPerGb: 150, esimCents: 100, lineCentsPerMonth: 0, vatPercent: 21, marginPercent: 30 };
 
 describe('free plan rules', () => {
   it('never lets a message give more data than its price pays for, after the margin', () => {
@@ -43,7 +43,7 @@ describe('free plan rules', () => {
     assert.equal(netOfVatCents(500, 21), 413);
   });
 
-  it('raises the margin when lifeline data, texts and line fees need more, up to a maximum', () => {
+  it('raises the margin when lifeline data and line fees need more, up to a maximum', () => {
     const revMessages = 1_000_000; // €10 from messages
     assert.deepEqual(coveringMargin({ ...EMPTY_LEDGER, revMessages }, COSTS), { marginPercent: 30, covered: true });
     assert.deepEqual(coveringMargin({ ...EMPTY_LEDGER, revMessages, costLifeline: 300_000 }, COSTS), { marginPercent: 30, covered: true });
@@ -57,7 +57,7 @@ describe('free plan rules', () => {
     // Sponsored months keep their margin for the shared costs too.
     assert.deepEqual(coveringMargin({ ...EMPTY_LEDGER, revMessages, revMonths: 1_000_000, costLifeline: 600_000 }, COSTS), { marginPercent: 30, covered: true });
     // Costs and no message income yet: the most careful margin.
-    assert.deepEqual(coveringMargin({ ...EMPTY_LEDGER, costSms: 8_000 }, COSTS), { marginPercent: 90, covered: false });
+    assert.deepEqual(coveringMargin({ ...EMPTY_LEDGER, costLifeline: 8_000 }, COSTS), { marginPercent: 90, covered: false });
   });
 
   it('refuses to start in production with prices that cannot pay for themselves', () => {
@@ -178,12 +178,11 @@ describe('free plan pays for itself', () => {
     assert.equal(h.bolt.freePlan.admobReward(), 7);
   });
 
-  it('counts texts, takes back the fee of a cancelled replacement, and charges line fees once a day for free lines only', async () => {
+  it('takes back the fee of a cancelled replacement, and charges line fees once a day for free lines only', async () => {
     const h = harness({ costs: { ...COSTS, lineCentsPerMonth: 90 } });
     const free = await h.join(20);
     const premium = await h.join(20);
     await h.payment(premium.memberId, 'pay-1', 'payment.succeeded', '2026-12-11T09:00:00Z');
-    await h.app.inject({ method: 'POST', url: '/v1/me/recovery-phone', headers: free.auth, payload: { phoneNumber: '0623456789' } });
 
     const before = (await report(h)).revenueCents.esimFees;
     const repl = await h.app.inject({ method: 'POST', url: '/v1/me/esim-replacement', headers: free.auth });
@@ -197,8 +196,6 @@ describe('free plan pays for itself', () => {
     await h.bolt.tick();
     const r = await report(h);
     assert.equal(r.costCents.lineFees, 3, 'one free line, one day: 90 / 30');
-    assert.ok(r.units.texts >= 2, 'recovery code and replacement warning');
-    assert.equal(r.costCents.texts, r.units.texts * 8);
   });
 
   it('keeps only daily totals, never member ids', async () => {

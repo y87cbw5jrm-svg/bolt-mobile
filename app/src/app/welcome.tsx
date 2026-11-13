@@ -39,7 +39,8 @@ export default function Welcome() {
     try {
       await signup(birthDate, gender, country);
       // Paid eSIM: order it first. Free eSIM (price 0): it already exists.
-      router.replace(pricing.esimPriceCents > 0 ? '/order' : '/esim');
+      // First the recovery code, shown once, then the eSIM.
+      router.replace({ pathname: '/recovery', params: { next: pricing.esimPriceCents > 0 ? '/order' : '/esim' } });
     } catch (err) {
       setError(messageFor(err));
     } finally {

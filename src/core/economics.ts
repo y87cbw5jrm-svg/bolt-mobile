@@ -12,15 +12,13 @@ export interface CostModel {
   dataCentsPerGb: number;
   /** What one eSIM profile costs, in cents. */
   esimCents: number;
-  /** What one text costs, in cents. */
-  smsCents: number;
   /** What the network charges per line per month, in cents. 0 when it charges only for data. */
   lineCentsPerMonth: number;
   /** VAT included in member prices, in percent. Sponsors are invoiced without VAT. */
   vatPercent: number;
   /**
    * Share of every sponsor euro BOLT keeps back, in percent, for the costs no
-   * single message pays for: lifeline data, texts and line fees. The rest may be
+   * single message pays for: lifeline data and line fees. The rest may be
    * spent on the data members earn. Raised automatically when those costs need more.
    */
   marginPercent: number;
@@ -84,8 +82,6 @@ export interface FreeLedger {
   costEsim: number;
   /** Data used at lifeline speed, as the network reports it. */
   costLifeline: number;
-  /** Login codes and service texts. */
-  costSms: number;
   /** Monthly line fees for free lines, if the network charges them. */
   costLines: number;
 }
@@ -101,13 +97,12 @@ export const EMPTY_LEDGER: FreeLedger = {
   costWelcome: 0,
   costEsim: 0,
   costLifeline: 0,
-  costSms: 0,
   costLines: 0,
 };
 
 /** Costs no single message or month pays for, after the eSIM fees: what the margin has to cover. */
 export function sharedCostsMc(l: FreeLedger): number {
-  return l.costLifeline + l.costSms + l.costLines + l.costEsim + l.costWelcome - l.revEsim;
+  return l.costLifeline + l.costLines + l.costEsim + l.costWelcome - l.revEsim;
 }
 
 /**
@@ -138,6 +133,6 @@ export function balanceMc(l: FreeLedger): number {
     l.revMonths +
     l.revPolls +
     l.revEsim -
-    (l.costMessageData + l.costMonthData + l.costPollData + l.costWelcome + l.costEsim + l.costLifeline + l.costSms + l.costLines)
+    (l.costMessageData + l.costMonthData + l.costPollData + l.costWelcome + l.costEsim + l.costLifeline + l.costLines)
   );
 }

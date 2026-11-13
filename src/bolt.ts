@@ -13,36 +13,29 @@ import {
   type PollQuestion,
   type Viewer,
 } from './core/campaigns.js';
-import { loginCodeSms, recoveryCodeSms, replacementRequestedSms, SMS, type Lang } from './core/messages.js';
-import { normalizePhone } from './core/phone.js';
+import { noticeText, type Lang, type Notice } from './core/messages.js';
 import { decideProfile, isPremium, type LineState, type Profile } from './core/policy.js';
 import { FreePlan } from './free-plan.js';
 import { applyPaymentEvent, premiumEndsAt, type PaymentEvent, type Subscription, type SubscriptionStatus } from './core/subscription.js';
-import { randomInt } from 'node:crypto';
 import { hashToken, newId, newToken, safeEqual } from './core/tokens.js';
 import { transaction } from './db.js';
 import type { NetworkGateway } from './gateways/network.js';
 import type { Payer, PaymentProvider } from './gateways/payments.js';
-import type { SmsSender } from './gateways/sms.js';
+import { DeviceGoneError, type PushSender } from './gateways/push.js';
+import { Access } from './access.js';
 import type { Vault } from './vault.js';
 import { AdmobVerificationError, verifyAdmobCallback, type AdmobKeyStore } from './verify/admob.js';
 
-export class BoltError extends Error {
-  constructor(
-    readonly code: string,
-    readonly status: number,
-    message: string,
-  ) {
-    super(message);
-  }
-}
+import { BoltError } from './errors.js';
+
+export { BoltError };
 
 export interface BoltDeps {
   db: DatabaseSync;
   config: Config;
   network: NetworkGateway;
   payments: PaymentProvider;
-  sms: SmsSender;
+  push: PushSender;
   admobKeys: AdmobKeyStore;
   vault: Vault;
   now?: () => Date;
@@ -58,10 +51,12 @@ export interface MemberStatus {
     priceCents: number;
     activationCode: string | null;
   };
-  /** The member's BOLT phone number (E.164), once the eSIM exists. They log in with it. */
+  /** The eSIM's phone number (E.164), if the network gives one. Data-only eSIMs have none. */
   boltNumber: string | null;
-  /** A second number login codes can go to, for when the phone with the eSIM is lost. */
-  recoveryPhone: string | null;
+  /** Passkeys the member can log in with on another phone. */
+  passkeys: number;
+  /** Whether this phone gets notifications (data used up, payments, a new eSIM requested). */
+  notifications: boolean;
   /** Shared with sponsors only as counts per group. */
   gender: Gender;
   country: string;
@@ -98,7 +93,8 @@ interface StoredMember {
   sim_id: string | null;
   msisdn_enc: string | null;
   activation_code_enc: string | null;
-  recovery_enc: string | null;
+  push_token_enc: string | null;
+  push_lang: string | null;
   bucket_mb: number;
   bucket_updated_at: string;
   applied_profile: Profile | null;
@@ -116,7 +112,8 @@ interface MemberRow {
   sim_id: string | null;
   msisdn: string | null;
   activation_code: string | null;
-  recovery_phone: string | null;
+  push_token: string | null;
+  push_lang: Lang;
   bucket_mb: number;
   bucket_updated_at: string;
   applied_profile: Profile | null;
@@ -192,12 +189,6 @@ interface ViewRow {
   completed_at: string | null;
 }
 
-/** Texts go into the support history without their digits: login codes must never be stored. */
-const redactDigits = (text: string) => text.replace(/\d/g, '•');
-
-const CODE_TTL_SEC = 600;
-const CODE_ATTEMPTS = 5;
-const CODES_PER_HOUR = 3;
 
 export const toCampaign = (r: CampaignRow): Campaign => ({
   id: r.id,
@@ -227,11 +218,22 @@ export class Bolt {
   private readonly config: Config;
   /** Keeps the free plan paying for itself: sizes rewards and records free-plan money. */
   readonly freePlan: FreePlan;
+  /** Logging in without texts: passkeys and a recovery code. */
+  readonly access: Access;
 
   constructor(private readonly deps: BoltDeps) {
     this.db = deps.db;
     this.config = deps.config;
     this.freePlan = new FreePlan({ db: deps.db, config: deps.config, now: () => this.now() });
+    this.access = new Access({
+      db: deps.db,
+      config: deps.config,
+      now: () => this.now(),
+      startSession: (memberId, reason) => this.startSession(memberId, reason),
+      status: (memberId) => this.status(memberId),
+      memberExists: (memberId) => Boolean(this.db.prepare('SELECT 1 FROM members WHERE id = ? AND deleted_at IS NULL').get(memberId)),
+      logEvent: (memberId, type, detail) => this.logEvent(memberId, type, detail),
+    });
   }
 
   private get vault(): Vault {
@@ -283,7 +285,9 @@ export class Bolt {
     }
     const m = this.member(memberId);
     const esim = m.sim_id && m.activation_code ? { simId: m.sim_id, activationCode: m.activation_code } : null;
-    return { memberId, token, esim, status: this.status(memberId) };
+    // Shown once, here: how the member gets back in on a new phone if they have no passkey.
+    const { recoveryCode } = this.access.newRecoveryCode(memberId);
+    return { memberId, token, recoveryCode, esim, status: this.status(memberId) };
   }
 
   // -------------------------------------------------------------- eSIM order
@@ -361,7 +365,10 @@ export class Bolt {
     if (newlyPaid === true) await this.reconcile(order.member_id);
     if (newlyPaid === 'replacement') {
       const waiting = this.waitingReplacement(order.member_id);
-      if (waiting) await this.sendSms(this.member(order.member_id), replacementRequestedSms(this.formatWhen(waiting.effectiveAt)));
+      if (waiting) {
+        const m = this.member(order.member_id);
+        await this.notify(m, { kind: 'replacementRequested', when: this.formatWhen(waiting.effectiveAt, m.push_lang) });
+      }
     }
     return { duplicate: false, status: this.status(order.member_id) };
   }
@@ -405,7 +412,7 @@ export class Bolt {
 
     if (amountCents === 0) {
       const effectiveAt = transaction(this.db, () => this.insertReplacement(memberId, null));
-      await this.sendSms(m, replacementRequestedSms(this.formatWhen(effectiveAt)));
+      await this.notify(m, { kind: 'replacementRequested', when: this.formatWhen(effectiveAt, m.push_lang) });
       return { orderId: null, checkoutUrl: null, amountCents, status: this.status(memberId) };
     }
 
@@ -495,7 +502,8 @@ export class Bolt {
         activationCode: m.activation_code,
       },
       boltNumber: m.msisdn,
-      recoveryPhone: m.recovery_phone,
+      passkeys: this.access.passkeyCount(memberId),
+      notifications: m.push_token !== null,
       gender: (m.gender as Gender | null) ?? 'undisclosed',
       country: m.country ?? 'NL',
       plan: premium ? 'premium' : 'free',
@@ -827,7 +835,7 @@ export class Bolt {
     const after = decideProfile({ ...line, bucketMb }, now);
 
     await this.reconcile(m.id);
-    if ((before === 'FREE_1M' || before === 'SPONSORED_MAX') && after === 'LIFELINE_128K') await this.sendSms(m, SMS.bucketEmpty);
+    if ((before === 'FREE_1M' || before === 'SPONSORED_MAX') && after === 'LIFELINE_128K') await this.notify(m, { kind: 'bucketEmpty' });
     return { applied: true, status: this.status(m.id) };
   }
 
@@ -938,9 +946,9 @@ export class Bolt {
       // Retries are used up: stop the monthly charge so nobody is billed by surprise later.
       await this.stopProviderSubscription(m.id);
     }
-    if (change.droppedToFree && change.prev?.status === 'active') await this.sendSms(m, SMS.paymentFailed);
+    if (change.droppedToFree && change.prev?.status === 'active') await this.notify(m, { kind: 'paymentFailed' });
     if (event.type === 'payment.succeeded' && (change.prev?.status === 'past_due' || change.prev?.status === 'lapsed')) {
-      await this.sendSms(m, SMS.paymentRecovered);
+      await this.notify(m, { kind: 'paymentRecovered' });
     }
     return { duplicate: false, status: this.status(m.id) };
   }
@@ -983,72 +991,6 @@ export class Bolt {
     const lines = this.db.prepare('SELECT id FROM members WHERE sim_id IS NOT NULL AND deleted_at IS NULL').all() as { id: string }[];
     const now = this.now();
     return lines.filter((l) => !isPremium(this.premiumEnds(this.subscription(l.id)), now)).length;
-  }
-
-  // ------------------------------------------------------------------ login
-
-  /**
-   * Text a login code. The member always names their BOLT number; the code
-   * goes to that SIM, or to their recovery number when the phone is lost. The
-   * answer is the same whether or not the number belongs to a member, so it
-   * can't be used to find out who is a BOLT member.
-   */
-  async startLogin(input: { boltNumber: string; via: 'bolt' | 'recovery'; lang: Lang }) {
-    const phone = normalizePhone(input.boltNumber);
-    if (!phone) throw new BoltError('invalid_phone', 400, 'Enter your BOLT number, like 06 12345678.');
-    this.checkCodeRate('login', phone);
-    const stored = this.db
-      .prepare('SELECT * FROM members WHERE msisdn_idx = ? AND deleted_at IS NULL')
-      .get(this.vault.index('msisdn', phone)) as StoredMember | undefined;
-    const m = stored ? this.open(stored) : undefined;
-    const { challengeId, code } = this.newChallenge('login', phone, m?.id ?? null);
-
-    if (m) {
-      const text = loginCodeSms(code, input.lang);
-      // Not awaited: an answer that takes longer for real members would give them away.
-      if (input.via === 'bolt') void this.sendSms(m, text);
-      else if (m.recovery_phone) void this.sendExternalSms(m.id, m.recovery_phone, text);
-    }
-    return { challengeId, expiresInSec: CODE_TTL_SEC };
-  }
-
-  /** Check the code and log in. The new login replaces the old one, so a lost phone is logged out. */
-  verifyLogin(input: { challengeId: string; code: string }) {
-    const challenge = this.useCode(input.challengeId, input.code, 'login');
-    const memberId = challenge.member_id as string;
-    const token = newToken();
-    this.db.prepare('UPDATE members SET token_hash = ? WHERE id = ?').run(hashToken(token), memberId);
-    this.logEvent(memberId, 'member.logged_in', {});
-    return { memberId, token, status: this.status(memberId) };
-  }
-
-  /** Text a code to a number the member wants as their recovery number. */
-  async startRecoveryPhone(memberId: string, input: { phoneNumber: string; lang: Lang }) {
-    const m = this.member(memberId);
-    const phone = normalizePhone(input.phoneNumber);
-    if (!phone) throw new BoltError('invalid_phone', 400, 'Enter a phone number, like 06 12345678.');
-    if (phone === m.msisdn) throw new BoltError('same_as_bolt_number', 400, 'Use a different number from your BOLT number.');
-    this.checkCodeRate('recovery_phone', phone);
-    const { challengeId, code } = this.newChallenge('recovery_phone', phone, memberId);
-    try {
-      await this.deps.sms.send(phone, recoveryCodeSms(code, input.lang));
-      this.freePlan.smsSent();
-    } catch {
-      throw new BoltError('sms_unavailable', 503, "We couldn't send the text right now. Try again in a few minutes.");
-    }
-    return { challengeId, expiresInSec: CODE_TTL_SEC };
-  }
-
-  async verifyRecoveryPhone(memberId: string, input: { challengeId: string; code: string }) {
-    const challenge = this.useCode(input.challengeId, input.code, 'recovery_phone', memberId);
-    const phone = this.vault.open('challenge_target', challenge.target_enc);
-    this.db
-      .prepare('UPDATE members SET recovery_enc = ?, recovery_idx = ? WHERE id = ?')
-      .run(this.vault.seal('recovery_phone', phone), this.vault.index('recovery_phone', phone), memberId);
-    this.logEvent(memberId, 'recovery_phone.set', {});
-    // Tell the BOLT SIM too, so a member notices if someone else did this.
-    await this.sendSms(this.member(memberId), SMS.recoveryPhoneAdded);
-    return this.status(memberId);
   }
 
   // -------------------------------------------------------------- campaigns
@@ -1156,63 +1098,6 @@ export class Bolt {
     return true;
   }
 
-  private newChallenge(purpose: 'login' | 'recovery_phone', target: string, memberId: string | null) {
-    const challengeId = newId('chl');
-    const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
-    const now = this.now();
-    this.db
-      .prepare(
-        'INSERT INTO challenges (id, purpose, member_id, target_idx, target_enc, code_hash, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-      )
-      .run(
-        challengeId,
-        purpose,
-        memberId,
-        this.vault.index('challenge_target', target),
-        this.vault.seal('challenge_target', target),
-        hashToken(`${challengeId}:${code}`),
-        now.toISOString(),
-        new Date(now.getTime() + CODE_TTL_SEC * 1000).toISOString(),
-      );
-    return { challengeId, code };
-  }
-
-  /** At most a few codes per number per hour: texts cost money and codes can be guessed. */
-  private checkCodeRate(purpose: 'login' | 'recovery_phone', target: string) {
-    const since = new Date(this.now().getTime() - 3_600_000).toISOString();
-    const { n } = this.db
-      .prepare('SELECT COUNT(*) AS n FROM challenges WHERE purpose = ? AND target_idx = ? AND created_at > ?')
-      .get(purpose, this.vault.index('challenge_target', target), since) as { n: number };
-    if (n >= CODES_PER_HOUR) throw new BoltError('too_many_codes', 429, 'Too many codes asked for. Try again in an hour.');
-  }
-
-  /** Check a code once. Every try counts, right or wrong, and a challenge allows only a few. */
-  private useCode(challengeId: string, code: string, purpose: 'login' | 'recovery_phone', memberId?: string) {
-    const c = this.db.prepare('SELECT * FROM challenges WHERE id = ? AND purpose = ?').get(challengeId, purpose) as
-      | { id: string; member_id: string | null; target_enc: string; code_hash: string; attempts: number; expires_at: string; used_at: string | null }
-      | undefined;
-    if (!c || c.used_at || (memberId !== undefined && c.member_id !== memberId)) {
-      throw new BoltError('bad_code', 400, "That code isn't right.");
-    }
-    if (Date.parse(c.expires_at) < this.now().getTime()) throw new BoltError('code_expired', 410, 'That code has expired. Ask for a new one.');
-    if (c.attempts >= CODE_ATTEMPTS) throw new BoltError('too_many_attempts', 429, 'Too many tries. Ask for a new code.');
-    this.db.prepare('UPDATE challenges SET attempts = attempts + 1 WHERE id = ?').run(c.id);
-    if (!c.member_id || !safeEqual(c.code_hash, hashToken(`${c.id}:${code.trim()}`))) {
-      throw new BoltError('bad_code', 400, "That code isn't right.");
-    }
-    this.db.prepare('UPDATE challenges SET used_at = ? WHERE id = ?').run(this.now().toISOString(), c.id);
-    return c;
-  }
-
-  private async sendExternalSms(memberId: string, to: string, text: string) {
-    try {
-      await this.deps.sms.send(to, text);
-      this.freePlan.smsSent();
-    } catch (err) {
-      this.logEvent(memberId, 'sms.failed', { error: String(err) });
-    }
-  }
-
   /** Whether the member has paid for their first eSIM (replacements don't count). */
   private hasPaidOrder(memberId: string): boolean {
     return Boolean(this.db.prepare("SELECT 1 FROM esim_orders WHERE member_id = ? AND kind = 'esim' AND status = 'paid'").get(memberId));
@@ -1236,9 +1121,9 @@ export class Bolt {
     return effectiveAt;
   }
 
-  /** "13 Nov, 10:00" in Amsterdam time, for texts. */
-  private formatWhen(iso: string): string {
-    return new Intl.DateTimeFormat('en-GB', {
+  /** "13 Nov, 10:00" in Amsterdam time, for notifications. */
+  private formatWhen(iso: string, lang: Lang = 'en'): string {
+    return new Intl.DateTimeFormat(lang === 'nl' ? 'nl-NL' : 'en-GB', {
       day: 'numeric',
       month: 'short',
       hour: '2-digit',
@@ -1288,7 +1173,8 @@ export class Bolt {
       sim_id: row.sim_id,
       msisdn: v.open('msisdn', row.msisdn_enc),
       activation_code: v.open('activation_code', row.activation_code_enc),
-      recovery_phone: v.open('recovery_phone', row.recovery_enc),
+      push_token: v.open('push_token', row.push_token_enc),
+      push_lang: row.push_lang === 'nl' ? 'nl' : 'en',
       bucket_mb: row.bucket_mb,
       bucket_updated_at: row.bucket_updated_at,
       applied_profile: row.applied_profile,
@@ -1377,15 +1263,41 @@ export class Bolt {
     return counts;
   }
 
-  private async sendSms(m: MemberRow, text: string) {
-    if (!m.sim_id) return;
+  /** Send an app notification to the member's logged-in phone, if it allowed them. Never fails the caller. */
+  private async notify(m: MemberRow, notice: Notice) {
+    if (!m.push_token) return;
     try {
-      await this.deps.network.sendServiceSms(m.sim_id, text);
-      this.freePlan.smsSent();
-      this.logEvent(m.id, 'sms.sent', { text: redactDigits(text) });
+      await this.deps.push.send(m.push_token, noticeText(notice, m.push_lang));
+      this.logEvent(m.id, 'notice.sent', { kind: notice.kind });
     } catch (err) {
-      this.logEvent(m.id, 'sms.failed', { text: redactDigits(text), error: String(err) });
+      // The phone uninstalled the app or turned notifications off: forget its token.
+      if (err instanceof DeviceGoneError) this.db.prepare('UPDATE members SET push_token_enc = NULL WHERE id = ?').run(m.id);
+      this.logEvent(m.id, 'notice.failed', { kind: notice.kind, error: String(err) });
     }
+  }
+
+  // -------------------------------------------------------------- sessions
+
+  /**
+   * Start a new session for a member. The old phone is logged out (its token stops working), told
+   * so if it gets notifications, and stops getting them: the new phone registers its own.
+   */
+  startSession(memberId: string, reason: 'passkey' | 'recovery_code'): { token: string } {
+    const before = this.member(memberId);
+    const token = newToken();
+    this.db.prepare('UPDATE members SET token_hash = ?, push_token_enc = NULL WHERE id = ?').run(hashToken(token), memberId);
+    this.logEvent(memberId, 'member.logged_in', { with: reason });
+    void this.notify(before, { kind: 'loggedInElsewhere' });
+    return { token };
+  }
+
+  /** Let this phone get notifications. `token` comes from the push service on the phone. */
+  setPushToken(memberId: string, input: { token: string | null; lang?: Lang }) {
+    this.member(memberId);
+    this.db
+      .prepare('UPDATE members SET push_token_enc = ?, push_lang = ? WHERE id = ?')
+      .run(input.token ? this.vault.seal('push_token', input.token) : null, input.lang ?? 'en', memberId);
+    return this.status(memberId);
   }
 
   private logEvent(memberId: string | null, type: string, detail: unknown) {

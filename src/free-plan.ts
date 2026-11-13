@@ -27,7 +27,6 @@ export const ACCOUNTS = {
   costWelcome: 'cost_welcome',
   costEsim: 'cost_esim',
   costLifeline: 'cost_lifeline',
-  costSms: 'cost_sms',
   costLines: 'cost_lines',
 } as const satisfies Record<keyof FreeLedger, string>;
 
@@ -43,13 +42,13 @@ export const WINDOW_DAYS = 30;
  * Every sponsor payment and every free-plan cost is added to a ledger of daily
  * totals. Data for a message or a sponsored month is sized from what its sponsor
  * pays, after the margin; the margin covers the costs no single message pays
- * for (lifeline data, texts, line fees, and eSIMs beyond what their fee paid),
+ * for (lifeline data, line fees, and eSIMs beyond what their fee paid),
  * and rises by itself when those costs need more.
  */
 export class FreePlan {
   constructor(private readonly deps: { db: DatabaseSync; config: Config; now: () => Date }) {}
 
-  /** Add to today's total. Amounts in millicents; units are MB, texts or eSIMs. */
+  /** Add to today's total. Amounts in millicents; units are MB, answers or eSIMs. */
   record(account: Account, amountMc: number, units = 0) {
     if (amountMc === 0 && units === 0) return;
     const day = localDate(this.deps.now(), this.deps.config.timezone);
@@ -85,9 +84,6 @@ export class FreePlan {
   esimCreated(welcomeMb: number) {
     this.record('costEsim', this.costs.esimCents * MC_PER_CENT, 1);
     this.record('costWelcome', dataCostMc(welcomeMb, this.costs), welcomeMb);
-  }
-  smsSent() {
-    this.record('costSms', this.costs.smsCents * MC_PER_CENT, 1);
   }
   lifelineUsed(mb: number) {
     this.record('costLifeline', dataCostMc(mb, this.costs), mb);
@@ -195,7 +191,6 @@ export class FreePlan {
         welcomeData: cents(money.costWelcome),
         esims: cents(money.costEsim),
         lifelineData: cents(money.costLifeline),
-        texts: cents(money.costSms),
         lineFees: cents(money.costLines),
       },
       units: {
@@ -206,7 +201,6 @@ export class FreePlan {
         mbFromMessages: units.costMessageData,
         mbFromMonths: units.costMonthData,
         mbLifeline: units.costLifeline,
-        texts: units.costSms,
         esims: units.costEsim,
       },
       balanceCents: cents(balanceMc(money)),

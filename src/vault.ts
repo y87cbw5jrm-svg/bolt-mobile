@@ -17,10 +17,9 @@ export type Field =
   | 'consent_ref'
   | 'msisdn'
   | 'activation_code'
-  | 'recovery_phone'
+  | 'push_token'
   | 'gender'
-  | 'country'
-  | 'challenge_target';
+  | 'country';
 
 export interface VaultKeys {
   /** 32 bytes, for AES-256-GCM. */

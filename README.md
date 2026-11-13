@@ -29,9 +29,9 @@ There is no "barred" profile in the code. `decideProfile` in `src/core/policy.ts
 - **Every MB is paid for when it's given.** A message gives what its sponsor's price per 1,000 views pays for, after a margin BOLT keeps back, never more than `MB_PER_MESSAGE`. At €1.50 per GB and a 30% margin, €15 per 1,000 views pays for 7 MB, and €30 for 14 MB. A campaign whose price can't pay for `MIN_MB_PER_MESSAGE` (5 MB: €10.72 per 1,000 at those costs) can't be added. AdMob rewards are sized the same way from `ADMOB_FLOOR_ECPM_CENTS`, the floor set on the ad units in AdMob.
 - **Sponsored months** must be priced to pay for their data after the margin: at least €2.15 per GB per member at those costs. 2 GB for €5 works; 5 GB for €3 doesn't.
 - **The eSIM fee pays for the eSIM and its welcome data.** The server won't start in production with an eSIM or replacement price that can't, or an AdMob floor below the minimum.
-- **The margin pays for what no single message does**: data used at lifeline speed, texts, line fees, and eSIMs beyond what their fee paid. Every sponsor payment and every cost goes into a ledger of daily totals (no member ids). When those shared costs over the last 30 days need more than the configured margin, the margin goes up by itself, up to 90%, and each message gives less data until the plan is covered again. Campaigns whose price pays for no data at the margin in force aren't shown.
+- **The margin pays for what no single message does**: data used at lifeline speed, line fees, and eSIMs beyond what their fee paid. Every sponsor payment and every cost goes into a ledger of daily totals (no member ids). When those shared costs over the last 30 days need more than the configured margin, the margin goes up by itself, up to 90%, and each message gives less data until the plan is covered again. Campaigns whose price pays for no data at the margin in force aren't shown.
 - The staff console shows, for the last 30 days, what the free plan brought in and cost, the margin in force, and the lowest prices campaigns can have.
-- Costs are settings (`DATA_COST_CENTS_PER_GB`, `ESIM_COST_CENTS`, `SMS_COST_CENTS`, `LINE_COST_CENTS_PER_MONTH`, `VAT_PERCENT`, `FREE_MARGIN_PERCENT`). The defaults are placeholders: set the real numbers from the MVNE contract.
+- Costs are settings (`DATA_COST_CENTS_PER_GB`, `ESIM_COST_CENTS`, `LINE_COST_CENTS_PER_MONTH`, `VAT_PERCENT`, `FREE_MARGIN_PERCENT`). The defaults are placeholders: set the real numbers from the MVNE contract.
 - **Limit:** lifeline data is used first and reported afterwards. A sudden jump in lifeline use can put a few days in the red before the margin catches up; the margin and what eSIM fees leave over are the buffer.
 
 **The eSIM costs a one-time fee** (`Bolt.orderEsim`, `Bolt.applyOrderEvent`)
@@ -57,25 +57,27 @@ There is no "barred" profile in the code. `decideProfile` in `src/core/policy.ts
 - BOLT's retries are one-off recurring payments on the mandate, sent with an idempotency key.
 - An abandoned checkout is ignored; only failed charges on the mandate count as failed payments.
 
-**Logging back in** (`Bolt.startLogin`, `Bolt.verifyLogin`, `src/core/phone.ts`)
-- Every eSIM comes with a BOLT number. Members log in with it and a six-digit code sent by text.
-- The code goes to the BOLT SIM itself (reinstalled app, reset phone) or to the member's recovery number (phone lost). The member always types their BOLT number, so siblings can share a parent's number as their recovery number.
-- Recovery numbers are confirmed with a code first, and the BOLT SIM gets a text when one is added.
-- Codes work once, for 10 minutes, with 5 tries. At most 3 codes per number per hour.
-- The answer is the same whether or not a number belongs to a member, and nothing is sent for unknown numbers, so the login page can't be used to find out who is a member.
-- A new login replaces the old one: a lost or stolen phone is logged out.
-- Texts to recovery numbers go through an `SmsSender`; texts to BOLT SIMs go through the MVNE.
+**Logging back in, without texts** (`src/access.ts`)
+- BOLT sends no texts, and needs no phone number or email address to log a member in. That also works with a data-only eSIM.
+- **Passkeys**: a member adds one in the app, and logs in on a new phone with Face ID, their fingerprint or PIN. The passkey is kept by Apple or Google and synced to a new phone on the same account; BOLT keeps only its public key and a signature counter. Logging in needs no username (the phone finds the passkey itself). Checked with `@simplewebauthn/server`: the challenge works once for five minutes, the answer must come from BOLT's domain or app, and the user must be verified.
+- **Recovery code**: shown once at sign-up (20 characters, 100 random bits), stored only as a hash. It logs in on a new phone without a passkey, is then used up, and the member gets a new one to keep. A member can ask for a new one at any time; the old one stops working. Typing is forgiving: any case, spaces or dashes, O for 0, I or L for 1.
+- A new login replaces the old one: the old phone is logged out, gets a "BOLT was opened on another phone" notification, and stops getting notifications.
+- For the phone apps, passkeys need the app's associated domain. Set `PASSKEY_RP_ID` to that domain and `IOS_APP_IDS`, `ANDROID_PACKAGE` and `ANDROID_CERT_SHA256`; the server then serves `/.well-known/apple-app-site-association` and `/.well-known/assetlinks.json`, and accepts answers from the Android app by its certificate.
+
+**Notifications instead of texts** (`src/gateways/push.ts`, `src/core/messages.ts`)
+- Data used up, a payment failed or came through, a new eSIM requested, and the account opened on another phone: sent as app notifications (free) in the member's language, to the phone that's logged in, if it allowed them. The app also shows each of these on its home screen.
+- The app registers its Expo push token with `PUT /v1/me/push-token`. The token is sealed like other personal data. Set `PUSH=expo` to send through Expo's push service (and `EXPO_ACCESS_TOKEN` if push security is on); otherwise they're logged.
 
 **New eSIM after a lost phone** (`Bolt.requestReplacement`, `Bolt.processReplacements`)
-- A member who lost their phone logs in (with their recovery number) and asks for a new eSIM for the same number. It costs `ESIM_REPLACEMENT_PRICE_CENTS` (€5 by default; 0 makes it free).
-- It is a SIM swap, so it waits `ESIM_REPLACEMENT_DELAY_HOURS` (24 by default). The current eSIM gets a text straight away. If the real owner still has it, they log in with a code sent to that eSIM, which logs the other session out, and stop the swap; the payment is then marked for a refund.
+- A member who lost their phone logs in on a new one (passkey or recovery code) and asks for a new eSIM for the same line. It costs `ESIM_REPLACEMENT_PRICE_CENTS` (€5 by default; 0 makes it free).
+- It could be someone else, so it waits `ESIM_REPLACEMENT_DELAY_HOURS` (24 by default). Logging in on the new phone already told the old phone ("opened on another phone"). If the real owner still has it, they log in again with their passkey or recovery code, which logs the other phone out, and stop the new eSIM; the payment is then marked for a refund.
 - When the time is up, the network issues a new profile with the same number and data balance, the old one stops, and the app asks the member to install the new code.
 - One waiting replacement at a time. If the network is down, it is retried on the next tick.
 
 **Privacy** (`src/privacy.ts`)
 - A member can download everything BOLT holds about them (`GET /v1/me/export`).
 - A member can delete their account (`DELETE /v1/me`). Premium is cancelled and the line is ended at the network first; if either fails, nothing is deleted. Then birth date, numbers, eSIM details and history are erased. Payment records stay under the now-anonymous id for the 7 years Dutch tax rules require. Sponsor counts stay, without the link to the member.
-- Retention runs at start-up and every six hours: login codes after 30 days, sign-ups that never paid after 30 days, the link between a member and the messages they watched after 90 days (and which brand sponsored their month, 90 days after the month ends), support history after 400 days. The periods are in `RETENTION`.
+- Retention runs at start-up and every six hours: passkey challenges after a day, sign-ups that never paid after 30 days, the link between a member and the messages they watched after 90 days (and which brand sponsored their month, 90 days after the month ends), support history after 400 days. The periods are in `RETENTION`.
 
 **Limits per sender** (`src/rate-limit.ts`)
 - Per IP address, per hour: 10 sign-ups, 10 login-code requests, 30 code guesses, 10 recovery-number codes, 20 eSIM orders. Over the limit the answer is `429 rate_limited` with `Retry-After`.
@@ -123,7 +125,7 @@ There is no "barred" profile in the code. `decideProfile` in `src/core/policy.ts
 - If the MVNE is down, state is kept and the next tick (every 30 s) catches up.
 - Balance reports older than BOLT's last bucket change are ignored, and credits not yet pushed are kept.
 
-**Service texts** (`src/core/messages.ts`) never contain sponsor content. Marketing by SMS needs prior opt-in (Telecommunicatiewet art. 11.7), so sponsored messages stay in the app.
+**Service notifications** (`src/core/messages.ts`) never contain sponsor content: sponsored messages stay in the app.
 
 ## API
 
@@ -136,15 +138,17 @@ Member app (header `Authorization: Bearer <token from signup>`):
 | `POST` | `/v1/members` | Sign up with `{ birthDate, gender?, country?, parentalConsentRef? }`. Returns the member token and status (and the eSIM, only if it's free) |
 | `PATCH` | `/v1/me` | `{ gender }`. Change what the member told us about their gender |
 | `POST` | `/v1/me/esim-order` | Start the one-time eSIM payment. Returns a checkout URL |
-| `GET` | `/v1/me` | Plan, speed profile, data left, messages left today, BOLT number, recovery number |
+| `GET` | `/v1/me` | Plan, speed profile, data left, messages left today, BOLT number (if any), passkeys, notifications on or off |
 | `GET` | `/v1/me/export` | Everything BOLT holds about the member, as JSON |
 | `DELETE` | `/v1/me` | `{ confirm: "DELETE" }`. Deletes the account |
 | `POST` | `/v1/me/esim-replacement` | Ask for a new eSIM for the same number. Returns a checkout URL unless it's free |
 | `POST` | `/v1/me/esim-replacement/cancel` | Stop a waiting replacement |
-| `POST` | `/v1/login/start` | `{ boltNumber, via: bolt \| recovery, lang? }`. Texts a login code. No token needed |
-| `POST` | `/v1/login/verify` | `{ challengeId, code }`. Returns a new member token |
-| `POST` | `/v1/me/recovery-phone` | `{ phoneNumber, lang? }`. Texts a code to the new recovery number |
-| `POST` | `/v1/me/recovery-phone/verify` | `{ challengeId, code }`. Saves the recovery number |
+| `POST` | `/v1/login/passkey/options` | Options for the phone's passkey sheet. No token needed |
+| `POST` | `/v1/login/passkey` | `{ challengeId, response }`. Returns a new member token |
+| `POST` | `/v1/login/recovery-code` | `{ code }`. Returns a new member token and a new recovery code |
+| `POST` | `/v1/me/passkeys/options` and `/v1/me/passkeys` | Add a passkey: options, then `{ challengeId, response }` |
+| `POST` | `/v1/me/recovery-code` | A new recovery code; the old one stops working |
+| `PUT` | `/v1/me/push-token` | `{ token, lang? }`: this phone's Expo push token, or `null` to stop notifications |
 | `POST` | `/v1/me/views` | Start a sponsored message. Returns the campaign and a view token |
 | `POST` | `/v1/me/views/:viewId/complete` | `{ viewToken }` after the message has played. Credits data, or starts a sponsored month |
 | `GET` | `/v1/me/offers` | Sponsored months the member can join now |
@@ -197,7 +201,7 @@ npm run staff -- disable stf_...        # her token stops working at once
 - **Campaigns**: add a campaign of messages (price per 1,000 finished views, budget in views), a sponsored month (data and price per member, budget in members) or a poll (questions and price per answer, budget in answers), with dates, targeting (age range, countries, genders) and the sponsor login that may see it; pause and resume. A campaign stops by itself when it ends or its budget is used.
 - **Report**: exactly what the sponsor sees: totals per day, and per age group, gender and country with small groups folded together, plus a CSV for the invoice. For a closed poll, the answers per choice, overall and per group.
 - **Sponsors**: create a login for an advertiser (the token is shown once) or disable one.
-- **Members**: find a member by BOLT number, recovery number or id; see their plan, orders, data earned and history.
+- **Members**: find a member by BOLT number or id; see their plan, orders, passkeys, data earned and history.
 - **Refunds**: refund duplicate eSIM payments through the payment provider.
 - **Audit**: who on the staff searched or opened which member, refunded what, or changed which campaign or sponsor login. Searched phone numbers are not stored, only the members found.
 
@@ -226,7 +230,7 @@ There are no database migrations yet because there's no production data. If the 
 
 ```
 src/
-  core/        pure rules: policy, subscription, age, campaigns, texts
+  core/        pure rules: policy, subscription, age, campaigns, economics, notification texts
   verify/      AdMob signature verification
   gateways/    MVNE and payment interfaces, fakes, and the Mollie adapter
   bolt.ts      the service: members, views, rewards, payments, network sync
@@ -241,11 +245,10 @@ app/           the member app (Expo)
 
 ## What's next
 
-- **MVNE adapter.** Implement `NetworkGateway` for the chosen MVNE: eSIM ordering, profile switching, bucket credits and service SMS. Translate its usage notifications into `/internal/network-events`.
+- **MVNE adapter.** Implement `NetworkGateway` for the chosen MVNE: eSIM ordering, profile switching and bucket credits. Translate its usage notifications into `/internal/network-events`.
 - **Refunds** for orders marked `refund_due` are manual for now.
 - **Mollie chargebacks.** A SEPA debit can be reversed weeks later. Mollie reports it as a chargeback on a paid payment; BOLT doesn't act on those yet.
 - **Device attestation** (Google Play Integrity, Apple App Attest) before crediting data for a message. It needs native code in the app (a development build) and credentials from Google and Apple.
-- **Service texts in Dutch.** Texts to BOLT SIMs (data used up, payment failed, new eSIM requested) are English only. Store each member's language and send theirs.
-- **SMS provider adapter** for `SmsSender`, so recovery numbers get real texts.
+- **Phone app builds** for passkeys and notifications: an EAS project id (`extra.eas.projectId`), the real bundle id and package, the associated domain, and the signing certificate fingerprint (see "Logging back in").
 - **Campaign manager** for sponsors, with reporting on finished views.
 - **Postgres** once the pilot outgrows a single SQLite file.

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { noticeText } from '../src/core/messages.js';
 import { harness, HOUR, INTERNAL, STAFF } from './helpers.js';
+import { PasskeyDevice } from './passkey-device.js';
 
 type H = ReturnType<typeof harness>;
 
@@ -15,7 +17,7 @@ async function requestAndPay(h: H, auth: Record<string, string>, eventId = 'rp-1
 }
 
 describe('new eSIM after a lost phone', () => {
-  it('warns the current eSIM, waits 24 hours, then moves the line to a new eSIM', async () => {
+  it('warns the logged-in phone, waits 24 hours, then moves the line to a new eSIM', async () => {
     const h = harness();
     const m = await h.join(17);
     const oldSim = m.esim.simId;
@@ -23,9 +25,7 @@ describe('new eSIM after a lost phone', () => {
 
     const me = (await h.app.inject({ method: 'GET', url: '/v1/me', headers: m.auth })).json();
     assert.deepEqual(me.replacement, { state: 'waiting', effectiveAt: '2026-11-12T09:00:00.000Z' });
-    const warning = h.network.sms.at(-1);
-    assert.equal(warning?.simId, oldSim);
-    assert.match(warning?.text ?? '', /A new eSIM was requested for your number\. This eSIM stops working on 12 Nov, 10:00/);
+    assert.deepEqual(h.push.sent.at(-1), { token: m.pushToken, ...noticeText({ kind: 'replacementRequested', when: '12 Nov, 10:00' }, 'en') });
 
     h.clock.advance(23 * HOUR);
     assert.equal((await h.bolt.tick()).replacements, 0, 'still waiting');
@@ -42,26 +42,26 @@ describe('new eSIM after a lost phone', () => {
     assert.equal(h.network.buckets.get(newSim), 50, 'data balance moves with the line');
   });
 
-  it('can be stopped by whoever holds the current eSIM, and the payment is marked for a refund', async () => {
+  it('can be stopped by the real owner with their passkey, and the payment is marked for a refund', async () => {
     const h = harness();
     const m = await h.join(20);
-    await h.app.inject({ method: 'POST', url: '/v1/me/recovery-phone', headers: m.auth, payload: { phoneNumber: '06 55555555' } });
-    const code = /(\d{6})/.exec(h.sms.sent.at(-1)!.text)![1]!;
-    const challengeId = (h.db.prepare("SELECT id FROM challenges WHERE purpose = 'recovery_phone'").get() as { id: string }).id;
-    await h.app.inject({ method: 'POST', url: '/v1/me/recovery-phone/verify', headers: m.auth, payload: { challengeId, code } });
+    const phone = new PasskeyDevice();
+    const { challengeId, options } = (await h.app.inject({ method: 'POST', url: '/v1/me/passkeys/options', headers: m.auth })).json();
+    await h.app.inject({ method: 'POST', url: '/v1/me/passkeys', headers: m.auth, payload: { challengeId, response: phone.create(options) } });
 
-    // Someone with the recovery number logs in and asks for a new eSIM...
-    const start = await h.app.inject({ method: 'POST', url: '/v1/login/start', payload: { boltNumber: m.esim.msisdn, via: 'recovery' } });
-    const attackerCode = /(\d{6})/.exec(h.sms.sent.at(-1)!.text)![1]!;
-    const attacker = (await h.app.inject({ method: 'POST', url: '/v1/login/verify', payload: { challengeId: start.json().challengeId, code: attackerCode } })).json();
+    // Someone who found the recovery code logs in and asks for a new eSIM...
+    const attacker = (await h.app.inject({ method: 'POST', url: '/v1/login/recovery-code', payload: { code: m.recoveryCode } })).json();
     const orderId = await requestAndPay(h, { authorization: `Bearer ${attacker.token}` });
 
-    // ...but the real owner still has the phone: they get the warning, log in with a code on the eSIM and stop it.
-    const own = await h.app.inject({ method: 'POST', url: '/v1/login/start', payload: { boltNumber: m.esim.msisdn, via: 'bolt' } });
-    const ownCode = /(\d{6})/.exec(h.network.sms.at(-1)!.text)![1]!;
-    const owner = (await h.app.inject({ method: 'POST', url: '/v1/login/verify', payload: { challengeId: own.json().challengeId, code: ownCode } })).json();
+    // ...the owner's phone was told straight away that the account was opened elsewhere...
+    assert.deepEqual(h.push.sent.find((n) => n.token === m.pushToken), { token: m.pushToken, ...noticeText({ kind: 'loggedInElsewhere' }, 'en') });
+
+    // ...so they log in with their passkey, which logs the other phone out, and stop it within the 24 hours.
+    const login = (await h.app.inject({ method: 'POST', url: '/v1/login/passkey/options' })).json();
+    const owner = (await h.app.inject({ method: 'POST', url: '/v1/login/passkey', payload: { challengeId: login.challengeId, response: phone.get(login.options) } })).json();
     const stopped = await h.app.inject({ method: 'POST', url: '/v1/me/esim-replacement/cancel', headers: { authorization: `Bearer ${owner.token}` } });
     assert.equal(stopped.json().replacement, null);
+    assert.equal((await h.app.inject({ method: 'GET', url: '/v1/me', headers: { authorization: `Bearer ${attacker.token}` } })).statusCode, 401);
 
     h.clock.advance(25 * HOUR);
     assert.equal((await h.bolt.tick()).replacements, 0);

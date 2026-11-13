@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { SMS } from '../src/core/messages.js';
+import { noticeText } from '../src/core/messages.js';
 import { harness, HOUR, RICH_CPM, STAFF } from './helpers.js';
 
 type H = ReturnType<typeof harness>;
@@ -87,7 +87,7 @@ describe('sponsored months', () => {
     await joinMonth(h, m, id);
     const res = await h.balance(m.esim.simId, 0);
     assert.equal(res.json().status.profile, 'LIFELINE_128K');
-    assert.deepEqual(h.network.sms, [{ simId: m.esim.simId, text: SMS.bucketEmpty }]);
+    assert.deepEqual(h.push.sent, [{ token: m.pushToken, ...noticeText({ kind: 'bucketEmpty' }, 'en') }]);
 
     // Data earned from messages during the month also runs at full speed.
     const v = (await h.app.inject({ method: 'POST', url: '/v1/me/views', headers: m.auth })).json();

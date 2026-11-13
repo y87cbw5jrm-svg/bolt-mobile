@@ -14,8 +14,11 @@ CREATE TABLE IF NOT EXISTS members (
   msisdn_enc           TEXT,
   msisdn_idx           TEXT UNIQUE,
   activation_code_enc  TEXT,
-  recovery_enc         TEXT,
-  recovery_idx         TEXT,
+  -- Hash of the member's recovery code (shown to them once). See src/access.ts.
+  recovery_code_hash   TEXT UNIQUE,
+  -- The logged-in phone's push token (sealed: it identifies a device) and its language, for notifications.
+  push_token_enc       TEXT,
+  push_lang            TEXT,
   bucket_mb            INTEGER NOT NULL DEFAULT 0 CHECK (bucket_mb >= 0),
   bucket_updated_at    TEXT NOT NULL,
   applied_profile      TEXT CHECK (applied_profile IN ('LIFELINE_128K', 'FREE_1M', 'SPONSORED_MAX', 'PREMIUM_MAX')),
@@ -34,20 +37,28 @@ CREATE TABLE IF NOT EXISTS subscriptions (
   updated_at      TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS challenges (
+-- Passkeys: only the public key and a signature counter. The private key never leaves the phone.
+CREATE TABLE IF NOT EXISTS passkeys (
+  id           TEXT PRIMARY KEY,
+  member_id    TEXT NOT NULL REFERENCES members(id),
+  public_key   TEXT NOT NULL,
+  counter      INTEGER NOT NULL DEFAULT 0,
+  transports   TEXT,
+  created_at   TEXT NOT NULL,
+  last_used_at TEXT
+);
+CREATE INDEX IF NOT EXISTS passkeys_member ON passkeys(member_id);
+
+-- One-time challenges for creating or using a passkey. They expire after a few minutes.
+CREATE TABLE IF NOT EXISTS passkey_challenges (
   id         TEXT PRIMARY KEY,
-  purpose    TEXT NOT NULL CHECK (purpose IN ('login', 'recovery_phone')),
+  purpose    TEXT NOT NULL CHECK (purpose IN ('register', 'login')),
   member_id  TEXT REFERENCES members(id),
-  -- The phone number the code is for: a blind index for counting, and the sealed number itself.
-  target_idx TEXT NOT NULL,
-  target_enc TEXT NOT NULL,
-  code_hash  TEXT NOT NULL,
-  attempts   INTEGER NOT NULL DEFAULT 0,
+  challenge  TEXT NOT NULL,
   created_at TEXT NOT NULL,
   expires_at TEXT NOT NULL,
   used_at    TEXT
 );
-CREATE INDEX IF NOT EXISTS challenges_target ON challenges(purpose, target_idx, created_at);
 
 CREATE TABLE IF NOT EXISTS esim_orders (
   id           TEXT PRIMARY KEY,
@@ -234,7 +245,7 @@ CREATE TABLE IF NOT EXISTS events (
 `;
 
 /** Bump when SCHEMA changes in a way CREATE TABLE IF NOT EXISTS can't apply to an existing file. */
-const SCHEMA_VERSION = 12;
+const SCHEMA_VERSION = 13;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);

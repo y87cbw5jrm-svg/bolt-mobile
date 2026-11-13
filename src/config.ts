@@ -58,6 +58,19 @@ export interface Config {
   dataEncryptionKey: string;
   /** Base64 of 32 random bytes, different from the encryption key: blind indexes for phone numbers. Required in production. */
   dataIndexKey: string;
+  /** Passkeys: the domain they belong to (the app's associated domain), and a name the phone shows. */
+  passkeyRpId: string;
+  passkeyRpName: string;
+  /**
+   * Origins a passkey answer may come from: https://<passkeyRpId> for the iPhone app and the web,
+   * android:apk-key-hash:<hash of the app's signing certificate> for the Android app.
+   */
+  passkeyOrigins: string[];
+  /** iOS apps allowed to use BOLT's passkeys, as TEAMID.bundle-id (served in apple-app-site-association). */
+  iosAppIds: string[];
+  /** The Android app's package and the SHA-256 fingerprints of its signing certificates (served in assetlinks.json). */
+  androidPackage: string;
+  androidCertSha256: string[];
   /** Browser origins allowed to call the API, e.g. the app's web preview. The phone apps don't need this. */
   corsOrigins: string[];
   /**
@@ -79,6 +92,19 @@ function percent(env: NodeJS.ProcessEnv, name: string, fallback: number): number
   const value = int(env, name, fallback);
   if (value > MAX_MARGIN_PERCENT) throw new Error(`${name} can be at most ${MAX_MARGIN_PERCENT}, got ${value}`);
   return value;
+}
+
+/**
+ * Where passkey answers may come from: the web origin of the passkey domain, the Android app (whose
+ * origin is the hash of its signing certificate), and any extra origins (the web preview in development).
+ */
+function passkeyOrigins(env: NodeJS.ProcessEnv): string[] {
+  const rpId = env.PASSKEY_RP_ID || 'localhost';
+  const extra = list(env, 'PASSKEY_ORIGINS', rpId === 'localhost' ? ['http://localhost:8099', 'http://localhost:8081', 'http://localhost:3000'] : []);
+  const android = list(env, 'ANDROID_CERT_SHA256', []).map(
+    (hex) => `android:apk-key-hash:${Buffer.from(hex.replace(/:/g, ''), 'hex').toString('base64url')}`,
+  );
+  return [...new Set([...(rpId === 'localhost' ? [] : [`https://${rpId}`]), ...android, ...extra])];
 }
 
 function list(env: NodeJS.ProcessEnv, name: string, fallback: string[]): string[] {
@@ -118,7 +144,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     costs: {
       dataCentsPerGb: int(env, 'DATA_COST_CENTS_PER_GB', 150),
       esimCents: int(env, 'ESIM_COST_CENTS', 100),
-      smsCents: int(env, 'SMS_COST_CENTS', 8),
       lineCentsPerMonth: int(env, 'LINE_COST_CENTS_PER_MONTH', 0),
       vatPercent: int(env, 'VAT_PERCENT', 21),
       marginPercent: percent(env, 'FREE_MARGIN_PERCENT', 30),
@@ -140,6 +165,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     mollieApiKey: env.MOLLIE_API_KEY ?? '',
     premiumReturnUrl: env.PREMIUM_RETURN_URL || 'https://boltmobile.example/premium/done',
     corsOrigins: list(env, 'CORS_ORIGINS', []),
+    passkeyRpId: env.PASSKEY_RP_ID || 'localhost',
+    passkeyRpName: env.PASSKEY_RP_NAME || 'BOLT mobile',
+    passkeyOrigins: passkeyOrigins(env),
+    iosAppIds: list(env, 'IOS_APP_IDS', []),
+    androidPackage: env.ANDROID_PACKAGE ?? '',
+    androidCertSha256: list(env, 'ANDROID_CERT_SHA256', []),
     dataEncryptionKey: env.DATA_ENCRYPTION_KEY ?? '',
     dataIndexKey: env.DATA_INDEX_KEY ?? '',
     trustProxy: proxySetting(env.TRUST_PROXY),

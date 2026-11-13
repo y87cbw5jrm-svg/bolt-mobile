@@ -10,7 +10,7 @@ import { openDatabase } from '../src/db.js';
 import { MolliePayments } from '../src/gateways/mollie.js';
 import { FakeNetwork } from '../src/gateways/network.js';
 import { FakePayments } from '../src/gateways/payments.js';
-import { FakeSms } from '../src/gateways/sms.js';
+import { FakePush } from '../src/gateways/push.js';
 import { buildApp } from '../src/http.js';
 import { Vault } from '../src/vault.js';
 import { StaticAdmobKeyStore } from '../src/verify/admob.js';
@@ -55,7 +55,7 @@ export function harness(overrides: Partial<Config> = {}, opts: { mollie?: boolea
   const db = openDatabase(':memory:');
   const network = new FakeNetwork();
   const payments = new FakePayments();
-  const sms = new FakeSms();
+  const push = new FakePush();
   const mollieMock = new MollieMock(clock.now);
   const mollie = opts.mollie
     ? new MolliePayments({
@@ -76,7 +76,7 @@ export function harness(overrides: Partial<Config> = {}, opts: { mollie?: boolea
     config,
     network,
     payments: mollie ?? payments,
-    sms,
+    push,
     admobKeys: new StaticAdmobKeyStore({ '42': publicKey }),
     now: clock.now,
   });
@@ -108,7 +108,7 @@ export function harness(overrides: Partial<Config> = {}, opts: { mollie?: boolea
   async function signup(age: number, extra: Record<string, string> = {}) {
     const res = await app.inject({ method: 'POST', url: '/v1/members', payload: { birthDate: bornYearsAgo(age), ...extra }, remoteAddress: nextPhone() });
     if (res.statusCode !== 201) throw new Error(`signup failed: ${res.statusCode} ${res.body}`);
-    const body = res.json() as { memberId: string; token: string; esim: { simId: string; activationCode: string } | null };
+    const body = res.json() as { memberId: string; token: string; recoveryCode: string; esim: { simId: string; activationCode: string } | null };
     return { ...body, auth: { authorization: `Bearer ${body.token}` } };
   }
 
@@ -126,13 +126,16 @@ export function harness(overrides: Partial<Config> = {}, opts: { mollie?: boolea
     return { orderId, res };
   }
 
-  /** A member with a paid, installed eSIM. */
+  /** A member with a paid, installed eSIM, whose phone gets notifications. */
   async function join(age: number, extra: Record<string, string> = {}) {
     const m = await signup(age, extra);
     if (!m.esim) await payOrder(m.auth);
     const esim = network.provisioned.get(m.memberId);
     if (!esim) throw new Error('eSIM was not created');
-    return { ...m, esim };
+    const pushToken = `ExponentPushToken[phone-${m.memberId.replace(/[^A-Za-z0-9]/g, '')}]`;
+    const res = await app.inject({ method: 'PUT', url: '/v1/me/push-token', headers: m.auth, payload: { token: pushToken, lang: 'en' } });
+    if (res.statusCode !== 200) throw new Error(`push token refused: ${res.body}`);
+    return { ...m, esim, pushToken };
   }
 
   async function payment(memberId: string, eventId: string, type: string, paidThrough?: string) {
@@ -158,5 +161,5 @@ export function harness(overrides: Partial<Config> = {}, opts: { mollie?: boolea
     });
   }
 
-  return { clock, config, db, vault, network, payments, sms, mollieMock, bolt, privacy, campaigns, staffAccounts, app, privateKey, signup, payOrder, join, payment, balance, mollieWebhook };
+  return { clock, config, db, vault, network, payments, push, mollieMock, bolt, privacy, campaigns, staffAccounts, app, privateKey, signup, payOrder, join, payment, balance, mollieWebhook };
 }

@@ -20,12 +20,11 @@ Only **age group, gender and country**, and only **as totals**.
 
 | Threat | Protection | Where |
 | --- | --- | --- |
-| A copy of the database leaks (stolen backup, misconfigured disk) | Birth dates, phone numbers, recovery numbers, eSIM activation codes, gender and country are encrypted per field with AES-256-GCM. Each value is bound to its column, so ciphertexts can't be swapped around. Phone numbers are looked up through keyed blind indexes (HMAC-SHA256), so the database never holds them readable. Tokens and codes are stored only as hashes. Login codes are never stored, not even in the support history. A test fills every table through real use and checks that none of these values appears readable anywhere. | `src/vault.ts` |
+| A copy of the database leaks (stolen backup, misconfigured disk) | Birth dates, phone numbers, push tokens, eSIM activation codes, gender and country are encrypted per field with AES-256-GCM. Each value is bound to its column, so ciphertexts can't be swapped around. Phone numbers are looked up through keyed blind indexes (HMAC-SHA256), so the database never holds them readable. Session tokens and recovery codes are stored only as hashes; passkeys only as public keys. A test fills every table through real use and checks that none of these values appears readable anywhere. | `src/vault.ts` |
 | An advertiser tries to learn about individuals | Totals only, small groups folded, own campaigns only, fixed list of fields. Poll answers only after the poll closes, never linked to a member or to each other. | `src/campaigns.ts` |
-| Someone guesses or steals a member's login | 256-bit random tokens, stored hashed. Login codes work once, for 10 minutes, with 5 tries. At most 3 codes per number per hour, plus limits per sender. A new login logs out the old phone. | `src/bolt.ts`, `src/rate-limit.ts` |
-| SIM swap: someone with the recovery number takes over the BOLT number | A new eSIM waits 24 hours. The current eSIM is texted at once, and whoever holds it can log in with a code sent to it and stop the swap. | `Bolt.requestReplacement` |
-| Someone finds out who is a BOLT member | The login page answers the same for every number and texts nothing to unknown numbers. Sponsors' campaigns answer like missing ones. | `Bolt.startLogin` |
-| SMS pumping: running up text costs | Limits per number and per sender on everything that sends a text. | `src/rate-limit.ts` |
+| Someone guesses or steals a member's login | No texted codes to intercept or SIM-swap. Passkeys can't be phished: the phone signs only for BOLT's own domain or app, after Face ID, fingerprint or PIN, and each challenge works once for five minutes. Recovery codes have 100 random bits, are used up on use, and are rate-limited per sender. Session tokens are 256-bit, stored hashed. A new login logs out the old phone and tells it. | `src/access.ts`, `src/rate-limit.ts` |
+| Account takeover to move the line to a new eSIM | A new eSIM waits 24 hours. The real owner's phone was told the moment someone logged in elsewhere; logging back in with their passkey or recovery code logs the other phone out, and they can stop the new eSIM. | `Bolt.requestReplacement`, `Bolt.startSession` |
+| Someone finds out who is a BOLT member | Logging in takes no phone number or email, so there's nothing to probe. Sponsors' campaigns answer like missing ones. | `src/access.ts` |
 | A staff member misuses access, or a staff token is stolen | One login per person, made only on the server. Every search, member view, refund and campaign change is logged with who did it. Searched numbers are not logged; the members found are. Disabling a login takes effect at once. | `src/staff.ts` |
 | Forged payment or ad-network messages | Mollie webhooks are read back from Mollie's API with BOLT's key. AdMob callbacks are checked against Google's signature and BOLT's own ad units. Internal adapter calls need their own token. | `src/gateways/mollie.ts`, `src/verify/admob.ts` |
 | Browser attacks on the consoles | Strict Content Security Policy: only each page's own script, identified by hash. No framing, no third-party requests, and nothing personal cached. | `src/security-headers.ts` |
@@ -52,7 +51,8 @@ That also makes the age check real; today it relies on the member's own answer.
 
 - **A running server can read the data it works with.** Encryption protects data at rest: a stolen disk or backup. Someone who fully controls the running server and its keys can read what it reads. This is why keys belong in a secrets manager, access to production must be narrow, and the audit log exists.
 - **Phone numbers have few possible values.** If the index key leaked along with the database, phone numbers could be found by trying them all. Keep the two keys apart from the database and from each other.
-- **Texted codes are weaker than an authenticator app.** The replacement delay and the warning text cover the main risk (SIM swap). An optional authenticator app or passkey login is a later improvement.
+- **A recovery code is only as safe as where it's kept.** Anyone with it can log in. It's shown once, used up on use, and the owner's phone is told about any new login. Members with a passkey can ignore it.
+- **Passkeys follow the member's Apple or Google account.** Whoever controls that account can use the passkey. That's the protection Apple and Google give (with their own two-factor), not BOLT's.
 - **Age is self-declared** until an age proof can be accepted (see above).
 - **Rate limits live in one server's memory.** With several instances, move them to a shared store or the load balancer.
 - **Sponsors can compare reports over overlapping date ranges** and work out what kind of viewer watched on a given day. They still never learn who.
@@ -67,7 +67,7 @@ That also makes the age check real; today it relies on the member's own answer.
 4. **TLS** at the load balancer with a modern configuration, and `TRUST_PROXY` set to match it.
 5. **Single sign-on with two-factor** in front of `/admin` (for example at the proxy), on top of the personal staff tokens.
 6. **Data protection impact assessment** (DPIA) with a privacy lawyer. The members are minors, so it is very likely required.
-7. **Data processing agreements** with the MVNE, Mollie, the SMS provider and the hosting provider.
+7. **Data processing agreements** with the MVNE, Mollie, the push service (Expo, Apple, Google) and the hosting provider.
 8. **Incident plan**: who does what, and how to notify the Dutch data protection authority (Autoriteit Persoonsgegevens) within 72 hours of a breach (GDPR art. 33).
 9. **Security contact**: a monitored address, published in `/.well-known/security.txt`.
 10. **Monitoring and alerts** for failed logins, rate-limit hits, refund volumes and staff activity outside working hours.

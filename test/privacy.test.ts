@@ -46,12 +46,14 @@ describe('delete my account', () => {
     assert.equal((await h.app.inject({ method: 'GET', url: '/v1/me', headers: m.auth })).statusCode, 401);
 
     const row = h.db
-      .prepare('SELECT birth_date_enc, msisdn_enc, msisdn_idx, sim_id, recovery_enc, deleted_at FROM members WHERE id = ?')
+      .prepare('SELECT birth_date_enc, msisdn_enc, msisdn_idx, sim_id, recovery_code_hash, push_token_enc, deleted_at FROM members WHERE id = ?')
       .get(m.memberId) as Record<string, unknown>;
     assert.equal(row.birth_date_enc, null);
     assert.equal(row.msisdn_enc, null);
     assert.equal(row.msisdn_idx, null);
     assert.equal(row.sim_id, null);
+    assert.equal(row.recovery_code_hash, null, 'the recovery code no longer logs in');
+    assert.equal(row.push_token_enc, null);
     assert.ok(row.deleted_at);
 
     // Kept for the tax rules, under the anonymous id.
@@ -82,13 +84,13 @@ describe('delete my account', () => {
 });
 
 describe('retention', () => {
-  it('removes old codes, unpaid sign-ups, old view links and old history, and leaves the rest', async () => {
+  it('removes old passkey challenges, unpaid sign-ups, old view links and old history, and leaves the rest', async () => {
     const h = harness();
     const paid = await h.join(20);
     await watchOne(h, paid.auth);
     const unpaid = await h.signup(20);
     await h.app.inject({ method: 'POST', url: '/v1/me/esim-order', headers: unpaid.auth }); // started, never paid
-    await h.app.inject({ method: 'POST', url: '/v1/login/start', payload: { boltNumber: paid.esim.msisdn, via: 'bolt' } });
+    await h.app.inject({ method: 'POST', url: '/v1/login/passkey/options' }); // a login started and never finished
 
     assert.deepEqual(h.privacy.runRetention(), { challenges: 0, views: 0, sponsoredMonths: 0, events: 0, abandonedSignups: 0 });
 

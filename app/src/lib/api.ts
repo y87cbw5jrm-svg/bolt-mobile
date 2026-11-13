@@ -14,7 +14,10 @@ export interface MemberStatus {
   };
   /** The member's BOLT number (E.164). They log in with it. */
   boltNumber: string | null;
-  recoveryPhone: string | null;
+  /** Passkeys the member can log in with on another phone. */
+  passkeys: number;
+  /** Whether this phone gets notifications. */
+  notifications: boolean;
   /** Sponsors only ever see this as a count per group. */
   gender: Gender;
   country: string;
@@ -37,6 +40,8 @@ export interface MemberStatus {
 export interface SignupResult {
   memberId: string;
   token: string;
+  /** Shown once: how the member logs in on a new phone without a passkey. */
+  recoveryCode: string;
   /** Only set when the eSIM is free; otherwise it follows the paid order. */
   esim: { simId: string; activationCode: string } | null;
   status: MemberStatus;
@@ -63,14 +68,17 @@ export interface SignupOptions {
   genders: Gender[];
 }
 
-export interface CodeSent {
+/** Options from the server for the phone's passkey sheet, and the challenge to send the answer back with. */
+export interface PasskeyStart {
   challengeId: string;
-  expiresInSec: number;
+  options: unknown;
 }
 
 export interface LoginResult {
   memberId: string;
   token: string;
+  /** After logging in with a recovery code: the new one to keep (the old one is used up). */
+  recoveryCode?: string;
   status: MemberStatus;
 }
 
@@ -154,7 +162,7 @@ export type Api = ReturnType<typeof createApi>;
 export function createApi(baseUrl: string, getToken: () => string | null, fetchImpl: typeof fetch = (...args) => fetch(...args)) {
   const base = baseUrl.replace(/\/+$/, '');
 
-  async function call<T>(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', path: string, body?: unknown): Promise<T> {
+  async function call<T>(method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, body?: unknown): Promise<T> {
     const headers: Record<string, string> = {};
     const token = getToken();
     if (token) headers.authorization = `Bearer ${token}`;
@@ -179,12 +187,15 @@ export function createApi(baseUrl: string, getToken: () => string | null, fetchI
     orderEsim: () => call<EsimOrder>('POST', '/v1/me/esim-order'),
     requestReplacement: () => call<ReplacementStart>('POST', '/v1/me/esim-replacement'),
     cancelReplacement: () => call<MemberStatus>('POST', '/v1/me/esim-replacement/cancel'),
-    loginStart: (boltNumber: string, via: 'bolt' | 'recovery', lang: 'en' | 'nl') =>
-      call<CodeSent>('POST', '/v1/login/start', { boltNumber, via, lang }),
-    loginVerify: (challengeId: string, code: string) => call<LoginResult>('POST', '/v1/login/verify', { challengeId, code }),
-    recoveryPhoneStart: (phoneNumber: string, lang: 'en' | 'nl') => call<CodeSent>('POST', '/v1/me/recovery-phone', { phoneNumber, lang }),
-    recoveryPhoneVerify: (challengeId: string, code: string) =>
-      call<MemberStatus>('POST', '/v1/me/recovery-phone/verify', { challengeId, code }),
+    // Logging in without texts: a passkey, or the recovery code (which is then replaced by a new one).
+    loginPasskeyOptions: () => call<PasskeyStart>('POST', '/v1/login/passkey/options'),
+    loginPasskey: (challengeId: string, response: unknown) => call<LoginResult>('POST', '/v1/login/passkey', { challengeId, response }),
+    loginRecoveryCode: (code: string) => call<LoginResult>('POST', '/v1/login/recovery-code', { code }),
+    passkeyOptions: () => call<PasskeyStart>('POST', '/v1/me/passkeys/options'),
+    addPasskey: (challengeId: string, response: unknown) =>
+      call<{ passkeys: number; status: MemberStatus }>('POST', '/v1/me/passkeys', { challengeId, response }),
+    newRecoveryCode: () => call<{ recoveryCode: string }>('POST', '/v1/me/recovery-code'),
+    setPushToken: (token: string | null, lang: 'en' | 'nl') => call<MemberStatus>('PUT', '/v1/me/push-token', { token, lang }),
     me: () => call<MemberStatus>('GET', '/v1/me'),
     exportData: () => call<Record<string, unknown>>('GET', '/v1/me/export'),
     deleteAccount: () => call<{ deleted: true }>('DELETE', '/v1/me', { confirm: 'DELETE' }),

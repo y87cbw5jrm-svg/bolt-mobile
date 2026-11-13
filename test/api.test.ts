@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { SMS } from '../src/core/messages.js';
+import { noticeText } from '../src/core/messages.js';
 import { PROFILES } from '../src/core/policy.js';
 import { ADMOB_UNIT, harness, HOUR, INTERNAL, signAdmobQuery } from './helpers.js';
 
@@ -152,7 +152,7 @@ describe('never cut off', () => {
     const res = await h.balance(m.esim.simId, 0);
     assert.equal(res.json().status.profile, 'LIFELINE_128K');
     assert.equal(h.network.profiles.get(m.esim.simId), 'LIFELINE_128K');
-    assert.deepEqual(h.network.sms, [{ simId: m.esim.simId, text: SMS.bucketEmpty }]);
+    assert.deepEqual(h.push.sent, [{ token: m.pushToken, ...noticeText({ kind: 'bucketEmpty' }, 'en') }]);
   });
 
   it('ignores balance reports older than the latest credit', async () => {
@@ -174,7 +174,7 @@ describe('never cut off', () => {
     await h.payment(m.memberId, 'pay-1', 'payment.succeeded', in30Days());
     assert.equal(h.network.profiles.get(sim), 'PREMIUM_MAX');
     await h.balance(sim, 0);
-    assert.equal(h.network.sms.length, 0, 'no data-empty text while premium');
+    assert.equal(h.push.sent.length, 0, 'no data-empty notice while premium');
 
     // The paid month ends while the renewal debit is still settling: premium stays on.
     h.clock.advance(30 * DAY + HOUR);
@@ -188,7 +188,7 @@ describe('never cut off', () => {
     assert.equal(me.profile, 'FREE_1M');
     assert.equal(me.bucketMb, 50);
     assert.equal(me.subscription, 'past_due');
-    assert.deepEqual(h.network.sms.map((s) => s.text), [SMS.paymentFailed]);
+    assert.deepEqual(h.push.sent.map((s) => s.title), [noticeText({ kind: 'paymentFailed' }, 'en').title]);
 
     // The same webhook delivered twice changes nothing.
     assert.equal((await h.payment(m.memberId, 'pay-2', 'payment.failed')).json().duplicate, true);
@@ -207,13 +207,13 @@ describe('never cut off', () => {
     me = await status();
     assert.equal(me.subscription, 'lapsed');
     assert.equal(me.plan, 'free');
-    assert.equal(h.network.sms.length, 1, 'one text per failure episode, not per retry');
+    assert.equal(h.push.sent.length, 1, 'one notice per failure episode, not per retry');
     assert.deepEqual(h.payments.cancellations, [m.memberId], 'monthly charge stopped once retries ran out');
 
     // Paying later brings premium straight back.
     await h.payment(m.memberId, 'pay-6', 'payment.succeeded', in30Days());
     assert.equal((await status()).profile, 'PREMIUM_MAX');
-    assert.equal(h.network.sms.at(-1)?.text, SMS.paymentRecovered);
+    assert.equal(h.push.sent.at(-1)?.title, noticeText({ kind: 'paymentRecovered' }, 'en').title);
 
     // Through all of it, the SIM only ever moved between the three speed profiles.
     assert.ok(h.network.profileHistory.every((p) => PROFILES.includes(p.profile)));

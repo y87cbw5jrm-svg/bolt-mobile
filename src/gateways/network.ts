@@ -16,8 +16,6 @@ export interface NetworkGateway {
   setProfile(simId: string, profile: Profile): Promise<void>;
   /** Add data to the SIM's bucket. Must be idempotent by key: the same key never credits twice. */
   creditBucket(simId: string, mb: number, idempotencyKey: string): Promise<void>;
-  /** Send a service text to the SIM. */
-  sendServiceSms(simId: string, text: string): Promise<void>;
   /**
    * Issue a new eSIM profile for the same line (same number, same data balance).
    * The old profile stops working. Must be idempotent by the old SIM.
@@ -31,7 +29,6 @@ export interface NetworkGateway {
 export class FakeNetwork implements NetworkGateway {
   readonly profiles = new Map<string, Profile>();
   readonly buckets = new Map<string, number>();
-  readonly sms: { simId: string; text: string }[] = [];
   /** Every profile ever applied, in order, per SIM. */
   readonly profileHistory: { simId: string; profile: Profile }[] = [];
   /** Set to true to simulate an MVNE outage. */
@@ -73,10 +70,6 @@ export class FakeNetwork implements NetworkGateway {
     this.buckets.set(simId, (this.buckets.get(simId) ?? 0) + mb);
   }
 
-  async sendServiceSms(simId: string, text: string) {
-    this.check();
-    this.sms.push({ simId, text });
-  }
 
   readonly terminated = new Set<string>();
   readonly replaced = new Map<string, { simId: string; activationCode: string }>();

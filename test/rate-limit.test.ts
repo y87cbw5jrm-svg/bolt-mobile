@@ -42,13 +42,13 @@ describe('per-sender limits on the API', () => {
     }
   });
 
-  it('limits code guesses per IP address across challenges', async () => {
+  it('limits recovery-code guesses per IP address', async () => {
     const h = harness();
     for (let i = 0; i < 30; i++) {
-      const res = await h.app.inject({ method: 'POST', url: '/v1/login/verify', payload: { challengeId: `chl_${i}`, code: '123456' } });
+      const res = await h.app.inject({ method: 'POST', url: '/v1/login/recovery-code', payload: { code: `AAAAA-AAAAA-AAAAA-AAA${String(i).padStart(2, '0')}` } });
       assert.equal(res.statusCode, 400);
     }
-    const res = await h.app.inject({ method: 'POST', url: '/v1/login/verify', payload: { challengeId: 'chl_x', code: '123456' } });
+    const res = await h.app.inject({ method: 'POST', url: '/v1/login/recovery-code', payload: { code: 'AAAAA-AAAAA-AAAAA-AAAAA' } });
     assert.equal(res.json().error, 'rate_limited');
   });
 });

@@ -98,7 +98,7 @@ export class Admin {
 
   // -------------------------------------------------------------- support
 
-  /** Find members by BOLT number, recovery number or member id. */
+  /** Find members by BOLT number (if the eSIM has one) or member id. */
   searchMembers(query: string) {
     const q = query.trim();
     if (!q) return [];
@@ -107,20 +107,18 @@ export class Admin {
     // Phone numbers are matched by blind index: the database never holds them in clear.
     const rows = this.db
       .prepare(
-        `SELECT id, msisdn_enc, recovery_enc, created_at, sim_id FROM members
-         WHERE deleted_at IS NULL AND (id = ? OR (? IS NOT NULL AND (msisdn_idx = ? OR recovery_idx = ?))) ORDER BY created_at DESC LIMIT 50`,
+        `SELECT id, msisdn_enc, created_at, sim_id FROM members
+         WHERE deleted_at IS NULL AND (id = ? OR (? IS NOT NULL AND msisdn_idx = ?)) ORDER BY created_at DESC LIMIT 50`,
       )
-      .all(q, phone, v.index('msisdn', phone), v.index('recovery_phone', phone)) as {
+      .all(q, phone, phone ? v.index('msisdn', phone) : null) as {
       id: string;
       msisdn_enc: string | null;
-      recovery_enc: string | null;
       created_at: string;
       sim_id: string | null;
     }[];
     return rows.map((r) => ({
       memberId: r.id,
       boltNumber: v.open('msisdn', r.msisdn_enc),
-      recoveryPhone: v.open('recovery_phone', r.recovery_enc),
       hasEsim: r.sim_id !== null,
       createdAt: r.created_at,
     }));

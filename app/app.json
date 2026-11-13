@@ -7,7 +7,11 @@
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "supportsTablet": false
+      "supportsTablet": false,
+      "bundleIdentifier": "example.boltmobile.app",
+      "associatedDomains": [
+        "webcredentials:boltmobile.example"
+      ]
     },
     "android": {
       "adaptiveIcon": {
@@ -17,7 +21,8 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "allowBackup": false
+      "allowBackup": false,
+      "package": "example.boltmobile.app"
     },
     "web": {
       "favicon": "./assets/favicon.png",
@@ -31,6 +36,7 @@
       "expo-localization",
       "expo-video",
       "expo-font",
+      "expo-notifications",
       [
         "expo-splash-screen",
         {

@@ -4,6 +4,7 @@ import { AppState } from 'react-native';
 import { createApi, type Api, type Gender, type LoginResult, type MemberStatus, type Pricing } from './api';
 import { COPY, langFor, type Copy } from './copy';
 import type { Lang } from './format';
+import { pushToken } from './notifications';
 import { load, remove, save } from './storage';
 
 const STORAGE_KEY = 'bolt.session.v1';
@@ -46,6 +47,12 @@ interface SessionValue {
   refresh(): Promise<void>;
   setStatus(status: MemberStatus): void;
   markEsimInstalled(): Promise<void>;
+  /** A recovery code to show the member once (after sign-up, a recovery login or asking for a new one). Never saved. */
+  recoveryCode: string | null;
+  showRecoveryCode(code: string): void;
+  clearRecoveryCode(): void;
+  /** Ask for notifications on this phone and register it. Returns whether they're on. */
+  enableNotifications(): Promise<boolean>;
 }
 
 const SessionContext = createContext<SessionValue | null>(null);
@@ -55,6 +62,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<StoredSession | null>(null);
   const [status, setStatus] = useState<MemberStatus | null>(null);
   const [pricing, setPricing] = useState<Pricing>(DEFAULT_PRICING);
+  const [recoveryCode, setRecoveryCode] = useState<string | null>(null);
   const [locale] = useLocales();
   const lang = langFor(locale?.languageCode);
 
@@ -119,6 +127,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const result = await api.signup(birthDate, gender, country);
       await persist({ token: result.token, memberId: result.memberId, activationCode: result.esim?.activationCode ?? null, esimInstalled: false });
       setStatus(result.status);
+      setRecoveryCode(result.recoveryCode);
     },
     [persist],
   );
@@ -129,6 +138,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       // Logging back in: an eSIM that exists is already on a phone.
       await persist({ token: result.token, memberId: result.memberId, activationCode: esim.activationCode, esimInstalled: esim.state === 'ready' });
       setStatus(result.status);
+      if (result.recoveryCode) setRecoveryCode(result.recoveryCode);
     },
     [persist],
   );
@@ -145,6 +155,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     if (session) await persist({ ...session, esimInstalled: true });
   }, [session, persist]);
 
+  const enableNotifications = useCallback(async () => {
+    try {
+      const token = await pushToken();
+      if (!token) return false;
+      setStatus(await api.setPushToken(token, lang));
+      return true;
+    } catch {
+      return false;
+    }
+  }, [lang]);
+
   const value: SessionValue = {
     ready,
     session,
@@ -159,6 +180,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     refresh,
     setStatus,
     markEsimInstalled,
+    recoveryCode,
+    showRecoveryCode: setRecoveryCode,
+    clearRecoveryCode: () => setRecoveryCode(null),
+    enableNotifications,
   };
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }

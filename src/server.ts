@@ -8,7 +8,7 @@ import { openDatabase } from './db.js';
 import { MolliePayments } from './gateways/mollie.js';
 import { FakeNetwork } from './gateways/network.js';
 import { FakePayments } from './gateways/payments.js';
-import { FakeSms } from './gateways/sms.js';
+import { ExpoPush, FakePush } from './gateways/push.js';
 import { fundingProblems } from './free-plan.js';
 import { buildApp } from './http.js';
 import { developmentVault, Vault } from './vault.js';
@@ -19,17 +19,20 @@ if (process.env.NODE_ENV === 'production') {
   throw new Error('No MVNE adapter is configured. The fake network is for development only.');
 }
 
-/** Development: texts to recovery numbers go to the log instead of a phone. */
-class LoggingSms extends FakeSms {
-  override async send(to: string, text: string) {
-    await super.send(to, text);
-    console.log(`[sms to ${to}] ${text}`);
+/** Development: notifications go to the log instead of a phone, unless PUSH=expo. */
+class LoggingPush extends FakePush {
+  override async send(token: string, message: { title: string; body: string }) {
+    await super.send(token, message);
+    console.log(`[notification to ${token}] ${message.title}: ${message.body}`);
   }
 }
 
 const config = loadConfig();
 if (process.env.NODE_ENV === 'production' && (!config.dataEncryptionKey || !config.dataIndexKey)) {
   throw new Error('DATA_ENCRYPTION_KEY and DATA_INDEX_KEY are required in production.');
+}
+if (process.env.NODE_ENV === 'production' && config.passkeyRpId === 'localhost') {
+  throw new Error('PASSKEY_RP_ID must be the app\'s domain in production (the one in the app\'s associated domains).');
 }
 // The free plan has to pay for itself. Prices that can't, by construction, stop a production start.
 const problems = fundingProblems(config);
@@ -60,7 +63,7 @@ const bolt = new Bolt({
   config,
   network,
   payments,
-  sms: new LoggingSms(),
+  push: process.env.PUSH === 'expo' ? new ExpoPush({ accessToken: process.env.EXPO_ACCESS_TOKEN }) : new LoggingPush(),
   admobKeys: new HttpAdmobKeyStore(config.admobKeysUrl),
   vault,
 });

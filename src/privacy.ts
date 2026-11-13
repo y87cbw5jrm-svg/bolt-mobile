@@ -16,8 +16,8 @@ import type { Vault } from './vault.js';
  * - Retention: data nobody needs any more is removed on a schedule.
  */
 export const RETENTION = {
-  /** Login and recovery codes. */
-  challengeDays: 30,
+  /** One-time passkey challenges (they expire after five minutes anyway). */
+  challengeDays: 1,
   /** Sign-ups that never paid for an eSIM. */
   abandonedSignupDays: 30,
   /**
@@ -54,7 +54,7 @@ export class Privacy {
     const status = this.deps.bolt.status(memberId);
     const all = (sql: string) => this.db.prepare(sql).all(memberId);
     const row = this.db
-      .prepare('SELECT id, birth_date_enc, consent_ref_enc, gender_enc, country_enc, msisdn_enc, recovery_enc, sim_id, created_at FROM members WHERE id = ?')
+      .prepare('SELECT id, birth_date_enc, consent_ref_enc, gender_enc, country_enc, msisdn_enc, push_token_enc, sim_id, created_at FROM members WHERE id = ?')
       .get(memberId) as Record<string, string | null>;
     const v = this.deps.vault;
     const member = {
@@ -64,7 +64,7 @@ export class Privacy {
       gender: v.open('gender', row.gender_enc ?? null),
       country: v.open('country', row.country_enc ?? null),
       boltNumber: v.open('msisdn', row.msisdn_enc ?? null),
-      recoveryPhone: v.open('recovery_phone', row.recovery_enc ?? null),
+      notificationToken: v.open('push_token', row.push_token_enc ?? null),
       simId: row.sim_id,
       createdAt: row.created_at,
     };
@@ -77,6 +77,7 @@ export class Privacy {
       payments: all('SELECT type, received_at FROM payment_events WHERE member_id = ? ORDER BY received_at'),
       esimReplacements: all('SELECT status, requested_at, effective_at, done_at FROM esim_replacements WHERE member_id = ? ORDER BY requested_at'),
       dataEarned: all('SELECT source, outcome, mb, created_at FROM credits WHERE member_id = ? ORDER BY created_at'),
+      passkeys: all('SELECT created_at, last_used_at FROM passkeys WHERE member_id = ? ORDER BY created_at'),
       sponsoredMonths: all(
         `SELECT c.sponsor, s.starts_at, s.ends_at FROM sponsored_months s JOIN campaigns c ON c.id = s.campaign_id
          WHERE s.member_id = ? ORDER BY s.starts_at`,
@@ -121,14 +122,15 @@ export class Privacy {
       this.db
         .prepare(
           `UPDATE members SET birth_date_enc = NULL, consent_ref_enc = NULL, gender_enc = NULL, country_enc = NULL, token_hash = ?,
-             sim_id = NULL, msisdn_enc = NULL, msisdn_idx = NULL, activation_code_enc = NULL, recovery_enc = NULL, recovery_idx = NULL,
+             sim_id = NULL, msisdn_enc = NULL, msisdn_idx = NULL, activation_code_enc = NULL, recovery_code_hash = NULL, push_token_enc = NULL,
              bucket_mb = 0, applied_profile = NULL, deleted_at = ? WHERE id = ?`,
         )
         // An unguessable token nobody holds: every session of this account ends.
         .run(`deleted:${newToken()}`, now, memberId);
       if (sub) this.db.prepare("UPDATE subscriptions SET status = 'cancelled', next_retry_at = NULL, updated_at = ? WHERE member_id = ?").run(now, memberId);
       this.db.prepare("UPDATE esim_replacements SET status = 'cancelled' WHERE member_id = ? AND status = 'waiting'").run(memberId);
-      this.db.prepare('DELETE FROM challenges WHERE member_id = ?').run(memberId);
+      this.db.prepare('DELETE FROM passkey_challenges WHERE member_id = ?').run(memberId);
+      this.db.prepare('DELETE FROM passkeys WHERE member_id = ?').run(memberId);
       this.db.prepare('DELETE FROM views WHERE member_id = ?').run(memberId);
       this.db.prepare('DELETE FROM sponsored_months WHERE member_id = ?').run(memberId);
       this.db.prepare('DELETE FROM events WHERE member_id = ?').run(memberId);
@@ -143,7 +145,7 @@ export class Privacy {
     const before = (days: number) => new Date(now - days * DAY_MS).toISOString();
 
     return transaction(this.db, () => {
-      const challenges = this.db.prepare('DELETE FROM challenges WHERE created_at < ?').run(before(RETENTION.challengeDays)).changes;
+      const challenges = this.db.prepare('DELETE FROM passkey_challenges WHERE created_at < ?').run(before(RETENTION.challengeDays)).changes;
       const views = this.db.prepare('DELETE FROM views WHERE started_at < ?').run(before(RETENTION.viewDays)).changes;
       const months = this.db.prepare('DELETE FROM sponsored_months WHERE ends_at < ?').run(before(RETENTION.viewDays)).changes;
       const events = this.db.prepare('DELETE FROM events WHERE at < ?').run(before(RETENTION.eventDays)).changes;
@@ -159,7 +161,7 @@ export class Privacy {
           .all(before(RETENTION.abandonedSignupDays)) as { id: string }[]
       ).map((r) => r.id);
       for (const id of abandoned) {
-        for (const table of ['challenges', 'payment_events', 'esim_replacements', 'esim_orders', 'payment_accounts', 'sponsored_months', 'events']) {
+        for (const table of ['passkey_challenges', 'passkeys', 'payment_events', 'esim_replacements', 'esim_orders', 'payment_accounts', 'sponsored_months', 'events']) {
           this.db.prepare(`DELETE FROM ${table} WHERE member_id = ?`).run(id);
         }
         this.db.prepare('DELETE FROM views WHERE member_id = ?').run(id);

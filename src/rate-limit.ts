@@ -14,12 +14,11 @@ declare module 'fastify' {
 
 const HOUR = 3_600_000;
 
-/** Per-sender limits on the routes that send texts, create accounts or check codes. */
+/** Per-sender limits on the routes that create accounts, start payments or check login answers. */
 export const LIMITS = {
   signup: { max: 10, windowMs: HOUR },
-  loginStart: { max: 10, windowMs: HOUR },
+  loginStart: { max: 30, windowMs: HOUR },
   loginVerify: { max: 30, windowMs: HOUR },
-  recoveryPhone: { max: 10, windowMs: HOUR },
   esimOrder: { max: 20, windowMs: HOUR },
 } satisfies Record<string, Limit>;
 
