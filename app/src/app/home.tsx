@@ -154,6 +154,14 @@ export default function Home() {
             <Txt variant="mono">{formatMb(status.bucketMb, lang)}</Txt>
           </Row>
           <Meter value={status.bucketMb} max={Math.max(status.bucketMb, 200)} />
+          <Row style={{ justifyContent: 'space-between' }}>
+            <Txt variant="small" tone="muted">
+              {t.home.fallbackLeft}
+            </Txt>
+            <Txt variant="mono" tone="muted">
+              {formatMb(status.fallbackMb, lang)}
+            </Txt>
+          </Row>
         </View>
       ) : null}
 

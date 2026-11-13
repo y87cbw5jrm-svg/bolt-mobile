@@ -6,7 +6,7 @@ The member app (iPhone and Android) lives in [`app/`](app/README.md). How member
 
 This first version covers the two parts that make BOLT different:
 
-1. **The never-cut-off rule.** A SIM is always on one of four speed profiles. Running out of data or missing a payment changes the speed, never the connection.
+1. **The never-cut-off rule.** A SIM is always on one of five speed profiles. Running out of data or missing a payment changes the speed, never the connection.
 2. **Proof that a sponsored message was watched** before any data is credited, for both direct-sold sponsors and AdMob rewarded ads.
 
 Payments run through **Mollie** (iDEAL first payment, then a monthly SEPA direct debit) when `MOLLIE_API_KEY` is set, and through an in-memory fake otherwise. The network (MVNE) is still a fake behind an interface, so the whole flow runs and is tested locally (see [What's next](#whats-next)).
@@ -18,21 +18,23 @@ Payments run through **Mollie** (iDEAL first payment, then a monthly SEPA direct
 | `PREMIUM_MAX` | Full 5G | A paid premium period is running |
 | `SPONSORED_MAX` | Full 5G | A brand is paying for the member's month, and they have data left |
 | `FREE_1M` | 1 Mbit/s | Free member with sponsored data left |
-| `LIFELINE_128K` | 128 kbit/s | Free member with an empty bucket. Always on, no ads |
+| `LIFELINE_128K` | 128 kbit/s | Free member with an empty bucket, using the fallback budget their own ads paid for |
+| `FLOOR_32K` | 32 kbit/s | Fallback budget used up too. Messages and notifications still get through; data used here is owed and paid back from the member's next earnings |
 
-There is no "barred" profile in the code. `decideProfile` in `src/core/policy.ts` is the single place that picks a profile, and it can only return these four.
+There is no "barred" profile in the code. `decideProfile` in `src/core/policy.ts` is the single place that picks a profile, and it can only return these five.
 
 ## Rules the code enforces
 
 **The free plan pays for itself** (`src/free-plan.ts`, `src/core/economics.ts`)
 - Sponsors and eSIM fees have to cover everything the free plan costs, without counting premium.
-- **Every MB is paid for when it's given.** A message gives what its sponsor's price per 1,000 views pays for, after a margin BOLT keeps back, never more than `MB_PER_MESSAGE`. At €1.50 per GB and a 30% margin, €5 per 1,000 views (about what ad networks pay for rewarded video in Western Europe) pays for 2 MB, €15 for 7 MB and €30 for 14 MB. A campaign whose price can't pay for `MIN_MB_PER_MESSAGE` (2 MB: €4.29 per 1,000 at those costs) can't be added. AdMob rewards are sized the same way from `ADMOB_FLOOR_ECPM_CENTS` (€5 by default), the floor set on the ad units in AdMob.
+- **Every MB is paid for when it's given.** Of every sponsor payment, `FREE_MARGIN_PERCENT` (10%) is BOLT's margin, `FALLBACK_PERCENT` (20%) buys fallback data for the member who earned it, and the rest (70%) buys their data at full speed, never more than `MB_PER_MESSAGE`. At €1.50 per GB, €5 per 1,000 views (about what ad networks pay for rewarded video in Western Europe) pays for 2 MB, €15 for 7 MB and €30 for 14 MB. A campaign whose price can't pay for `MIN_MB_PER_MESSAGE` (2 MB: €4.29 per 1,000 at those costs) can't be added. AdMob rewards are sized the same way from `ADMOB_FLOOR_ECPM_CENTS` (€5 by default), the floor set on the ad units in AdMob.
 - **Sponsored months** must be priced to pay for their data after the margin: at least €2.15 per GB per member at those costs. 2 GB for €5 works; 5 GB for €3 doesn't.
 - **The eSIM fee pays for the eSIM and its welcome data.** The server won't start in production with an eSIM or replacement price that can't, or an AdMob floor below the minimum.
-- **The margin pays for what no single message does**: data used at lifeline speed, line fees, and eSIMs beyond what their fee paid. Every sponsor payment and every cost goes into a ledger of daily totals (no member ids). When those shared costs over the last 30 days need more than the configured margin, the margin goes up by itself, up to 90%, and each message gives less data until the plan is covered again. Campaigns whose price pays for no data at the margin in force aren't shown.
+- **Ads pay for the fallback.** Each member has a fallback budget (128 kbit/s) that their own ads, polls and sponsored months fill: at €5 per 1,000 views an ad adds about 0.7 MB, a €0.50 poll 67 MB. A new eSIM starts with `FALLBACK_START_MB` (100 MB), paid by the eSIM fee. The network reports what's used at low speed (`lifelineMb`) and BOLT takes it from the budget. When it's gone the line drops to 32 kbit/s (still connected); what's used there is owed and paid back first from the member's next earnings. A poll loads fine at 32 kbit/s, so it's the quick way back up.
+- **The margin pays for what no single action does**: line fees, eSIMs beyond what their fee paid, and floor data not paid back yet. Every sponsor payment and every cost goes into a ledger of daily totals (no member ids). When those shared costs over the last 30 days need more than the configured margin, the margin goes up by itself, up to 70% (90% minus the fallback share), and each message gives less data until the plan is covered again. Campaigns whose price pays for no data at the margin in force aren't shown.
 - The staff console shows, for the last 30 days, what the free plan brought in and cost, the margin in force, and the lowest prices campaigns can have.
 - Costs are settings (`DATA_COST_CENTS_PER_GB`, `ESIM_COST_CENTS`, `LINE_COST_CENTS_PER_MONTH`, `VAT_PERCENT`, `FREE_MARGIN_PERCENT`). The defaults are placeholders: set the real numbers from the MVNE contract.
-- **Limit:** lifeline data is used first and reported afterwards. A sudden jump in lifeline use can put a few days in the red before the margin catches up; the margin and what eSIM fees leave over are the buffer.
+- **Limit:** floor data (32 kbit/s, past a member's fallback budget) is used first and paid back later, and a member who never comes back never pays it back. At 32 kbit/s it's small; the margin covers it and goes up if it doesn't.
 
 **The eSIM costs a one-time fee** (`Bolt.orderEsim`, `Bolt.applyOrderEvent`)
 - A new member pays `ESIM_PRICE_CENTS` once (€5.00 by default, including VAT) before their eSIM is created. Without VAT it has to cover the eSIM and its welcome data (see above); 0 gives the eSIM away at sign-up, which is only allowed outside production.
@@ -108,7 +110,7 @@ There is no "barred" profile in the code. `decideProfile` in `src/core/policy.ts
 - Sponsors see exactly what they see for messages: how many joined, by age group, gender and country, with small groups folded. Never who.
 
 **Sponsored polls** (`Bolt.polls`, `Bolt.startPoll`, `Bolt.answerPoll`, `Campaigns.report`)
-- The biggest earner for members: a brand pays per completed answer to a short poll (1 to 5 questions, 2 to 6 choices each, no free text). At €0.50 per answer, a member gets 233 MB (€1.50/GB, 30% margin), up to `POLL_MAX_MB`. A message at €15 per 1,000 views gives 7 MB. A poll's price must pay for at least `MIN_MB_PER_POLL` (50 MB: €0.11 per answer at those costs).
+- The biggest earner for members: a brand pays per completed answer to a short poll (1 to 5 questions, 2 to 6 choices each, no free text). At €0.50 per answer, a member gets 233 MB plus 67 MB of fallback (€1.50/GB, 10% margin, 20% fallback share), up to `POLL_MAX_MB`. A message at €15 per 1,000 views gives 7 MB. A poll's price must pay for at least `MIN_MB_PER_POLL` (50 MB: €0.11 per answer at those costs).
 - The server hands out the poll with a one-time token, like a message, and takes the answers only after a few seconds per question. One answer per member per poll, at most `DAILY_POLL_CAP` polls a day, not for premium members or before the eSIM, with the same age, gender, country and under-18 rules as messages.
 - **Answers are anonymous.** They're stored only as totals per poll, question, choice, age group, gender and country: no member id, no time, and nothing that links one person's answers to different questions. The member's own records only say they took part.
 - **The brand sees answers only after the poll closes** (it ends or its budget is used), so results can't be compared from day to day to single someone out, and only with at least 10 answers. Groups under 10 are folded into "other groups"; if that fold is under 10 too, the next-smallest groups are folded in so it can't be worked out from the total.
@@ -185,7 +187,7 @@ Internal (header `Authorization: Bearer $INTERNAL_TOKEN`), for the payment and n
 | --- | --- | --- |
 | `POST` | `/internal/order-events` | `{ eventId, orderId, type: order.paid \| order.failed }` |
 | `POST` | `/internal/payment-events` | `{ eventId, memberId, type: payment.succeeded \| payment.failed \| subscription.cancelled, paidThrough? }` |
-| `POST` | `/internal/network-events` | `{ simId, remainingMb, observedAt, lifelineMb? }`. `lifelineMb`: MB used at lifeline speed since the last report, counted as a free-plan cost |
+| `POST` | `/internal/network-events` | `{ simId, remainingMb, observedAt, lifelineMb? }`. `lifelineMb`: MB used at 128 or 32 kbit/s since the last report, taken from the member's fallback budget |
 
 ## Staff console
 

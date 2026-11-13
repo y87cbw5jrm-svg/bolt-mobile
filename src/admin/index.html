@@ -225,10 +225,14 @@
       row('eSIM fees, without VAT', r.esimFees) + '<tr><th>Total</th><th class="num">' + euros(r.total) + '</th></tr></tbody></table>' +
       '<table><thead><tr><th>Cost</th><th class="num"></th></tr></thead><tbody>' +
       row('Data from messages (' + num(f.units.mbFromMessages) + ' MB)', c.messageData) + row('Data from sponsored months (' + num(f.units.mbFromMonths) + ' MB)', c.sponsoredMonthData) + row('Data from polls (' + num(f.units.mbFromPolls) + ' MB)', c.pollData) +
-      row('Welcome data', c.welcomeData) + row('eSIMs (' + num(f.units.esims) + ')', c.esims) + row('Lifeline data (' + num(f.units.mbLifeline) + ' MB)', c.lifelineData) +
+      row('Welcome data and starting fallback', c.welcomeData) + row('eSIMs (' + num(f.units.esims) + ')', c.esims) +
+      row('Fallback data paid by members\' ads (' + num(f.units.mbFallback) + ' MB)', c.fallbackData) +
+      row('Floor data still owed (' + num(f.units.mbFloor) + ' MB)', c.floorData) +
       row('Line fees', c.lineFees) + '</tbody></table></div>' +
-      '<p class="muted">Data is counted at ' + euros(f.costs.dataCentsPerGb) + ' per GB as soon as it is given, used or not. Each message gives what its sponsor pays for after the margin; ' +
-      'the margin pays for lifeline data and line fees, and goes up by itself when they need more.</p>';
+      '<p class="muted">Data is counted at ' + euros(f.costs.dataCentsPerGb) + ' per GB as soon as it is given, used or not. Of every sponsor payment, ' + f.fallbackPercent +
+      '% buys fallback data (128 kbit/s) for the member who earned it, BOLT keeps ' + f.marginPercent + '%, and the rest is their data at full speed. ' +
+      'Past their fallback budget a line runs at 32 kbit/s; that floor data is owed and paid back from what the member earns next. ' +
+      'The margin pays for line fees and floor data not paid back yet, and goes up by itself when they need more.</p>';
   }
 
   // -------------------------------------------------------------- campaigns

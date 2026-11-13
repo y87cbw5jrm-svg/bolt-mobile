@@ -132,7 +132,8 @@ const en = {
   home: {
     speedNow: 'Speed right now',
     profiles: {
-      LIFELINE_128K: { speed: '128 kbit/s', note: 'Lifeline. Messages, maps and email still work.' },
+      FLOOR_32K: { speed: '32 kbit/s', note: 'Messages and notifications still get through. Answer a quick poll to get back up to speed.' },
+      LIFELINE_128K: { speed: '128 kbit/s', note: 'Fallback data from your ads. Messages, maps and email still work.' },
       FREE_1M: { speed: '1 Mbit/s', note: 'Free data from sponsors.' },
       SPONSORED_MAX: { speed: 'Full speed', note: 'A sponsor is paying for your month.' },
       PREMIUM_MAX: { speed: 'Full speed', note: 'No sponsored messages.' },
@@ -149,6 +150,7 @@ const en = {
     pollCta: (data: string) => `Answer · +${data}`,
     pollsDone: "That's today's polls. More tomorrow.",
     dataLeft: 'Sponsored data left',
+    fallbackLeft: 'Fallback data at 128 kbit/s',
     watch: (mb: number) => `Watch a sponsored message · +${mb} MB`,
     watchPlain: 'Watch a sponsored message',
     adPending: 'Thanks! Your data is on its way.',
@@ -357,7 +359,8 @@ const nl: Copy = {
   home: {
     speedNow: 'Snelheid nu',
     profiles: {
-      LIFELINE_128K: { speed: '128 kbit/s', note: 'Lifeline. Berichten, kaarten en e-mail werken nog.' },
+      FLOOR_32K: { speed: '32 kbit/s', note: 'Berichten en meldingen komen nog door. Beantwoord een korte poll om weer op snelheid te komen.' },
+      LIFELINE_128K: { speed: '128 kbit/s', note: 'Reservedata van je advertenties. Berichten, kaarten en e-mail werken nog.' },
       FREE_1M: { speed: '1 Mbit/s', note: 'Gratis data van sponsors.' },
       SPONSORED_MAX: { speed: 'Volle snelheid', note: 'Een sponsor betaalt je maand.' },
       PREMIUM_MAX: { speed: 'Volle snelheid', note: 'Geen gesponsorde berichten.' },
@@ -374,6 +377,7 @@ const nl: Copy = {
     pollCta: (data: string) => `Beantwoorden · +${data}`,
     pollsDone: 'Dat waren de polls van vandaag. Morgen meer.',
     dataLeft: 'Gesponsorde data over',
+    fallbackLeft: 'Reservedata op 128 kbit/s',
     watch: (mb: number) => `Kijk een gesponsord bericht · +${mb} MB`,
     watchPlain: 'Kijk een gesponsord bericht',
     adPending: 'Bedankt! Je data komt eraan.',

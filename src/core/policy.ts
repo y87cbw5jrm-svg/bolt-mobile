@@ -6,7 +6,7 @@
  * member's own request, a legal order) is a separate manual process and is not
  * something billing or data logic can trigger.
  */
-export const PROFILES = ['LIFELINE_128K', 'FREE_1M', 'SPONSORED_MAX', 'PREMIUM_MAX'] as const;
+export const PROFILES = ['FLOOR_32K', 'LIFELINE_128K', 'FREE_1M', 'SPONSORED_MAX', 'PREMIUM_MAX'] as const;
 export type Profile = (typeof PROFILES)[number];
 
 export interface LineState {
@@ -16,6 +16,11 @@ export interface LineState {
   sponsoredUntil: string | null;
   /** Sponsored data left, in MB. */
   bucketMb: number;
+  /**
+   * Fallback budget left, in kB: data at 128 kbit/s that the member's own ads paid for. Below zero
+   * it's data used at the floor speed, which their next earnings pay back first.
+   */
+  fallbackKb: number;
 }
 
 export function isPremium(premiumUntil: string | null, now: Date): boolean {
@@ -29,5 +34,7 @@ export function decideProfile(line: LineState, now: Date): Profile {
     const sponsored = line.sponsoredUntil !== null && Date.parse(line.sponsoredUntil) > now.getTime();
     return sponsored ? 'SPONSORED_MAX' : 'FREE_1M';
   }
-  return 'LIFELINE_128K';
+  // Out of data: 128 kbit/s while the fallback budget the member's ads paid for lasts, then the floor.
+  // Never off: messages and notifications still get through at 32 kbit/s.
+  return line.fallbackKb > 0 ? 'LIFELINE_128K' : 'FLOOR_32K';
 }

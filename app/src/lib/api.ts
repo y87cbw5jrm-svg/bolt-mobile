@@ -1,6 +1,6 @@
 /** Typed client for the BOLT backend (see ../../../README.md for the API). */
 
-export type Profile = 'LIFELINE_128K' | 'FREE_1M' | 'SPONSORED_MAX' | 'PREMIUM_MAX';
+export type Profile = 'FLOOR_32K' | 'LIFELINE_128K' | 'FREE_1M' | 'SPONSORED_MAX' | 'PREMIUM_MAX';
 export type SubscriptionStatus = 'active' | 'past_due' | 'lapsed' | 'cancelled';
 export type Gender = 'female' | 'male' | 'other' | 'undisclosed';
 
@@ -25,6 +25,8 @@ export interface MemberStatus {
   profile: Profile;
   networkSynced: boolean;
   bucketMb: number;
+  /** Fallback data (128 kbit/s) the member's ads paid for, in MB. At 0 the line runs at 32 kbit/s. */
+  fallbackMb: number;
   premiumUntil: string | null;
   renewalPending: boolean;
   subscription: SubscriptionStatus | null;

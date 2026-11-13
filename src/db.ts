@@ -20,8 +20,11 @@ CREATE TABLE IF NOT EXISTS members (
   push_token_enc       TEXT,
   push_lang            TEXT,
   bucket_mb            INTEGER NOT NULL DEFAULT 0 CHECK (bucket_mb >= 0),
+  -- Fallback data (128 kbit/s) the member's own ads paid for, in kB. Below zero: data used at the
+  -- 32 kbit/s floor, paid back first from what they earn next.
+  fallback_kb          INTEGER NOT NULL DEFAULT 0,
   bucket_updated_at    TEXT NOT NULL,
-  applied_profile      TEXT CHECK (applied_profile IN ('LIFELINE_128K', 'FREE_1M', 'SPONSORED_MAX', 'PREMIUM_MAX')),
+  applied_profile      TEXT CHECK (applied_profile IN ('FLOOR_32K', 'LIFELINE_128K', 'FREE_1M', 'SPONSORED_MAX', 'PREMIUM_MAX')),
   created_at           TEXT NOT NULL,
   -- Set when the member deleted their account. The row stays, emptied of personal data,
   -- so the payment records the tax rules require us to keep still have something to point at.
@@ -245,7 +248,7 @@ CREATE TABLE IF NOT EXISTS events (
 `;
 
 /** Bump when SCHEMA changes in a way CREATE TABLE IF NOT EXISTS can't apply to an existing file. */
-const SCHEMA_VERSION = 13;
+const SCHEMA_VERSION = 14;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);

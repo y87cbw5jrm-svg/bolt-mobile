@@ -5,7 +5,9 @@ import {
   coveringMargin,
   dataCostMc,
   EMPTY_LEDGER,
+  fallbackKb,
   fundedMb,
+  kbCostMc,
   MC_PER_CENT,
   messageRewardMb,
   minCpmCents,
@@ -26,7 +28,8 @@ export const ACCOUNTS = {
   costPollData: 'cost_poll_data',
   costWelcome: 'cost_welcome',
   costEsim: 'cost_esim',
-  costLifeline: 'cost_lifeline',
+  costFallback: 'cost_fallback',
+  costFloor: 'cost_floor',
   costLines: 'cost_lines',
 } as const satisfies Record<keyof FreeLedger, string>;
 
@@ -41,14 +44,16 @@ export const WINDOW_DAYS = 30;
  *
  * Every sponsor payment and every free-plan cost is added to a ledger of daily
  * totals. Data for a message or a sponsored month is sized from what its sponsor
- * pays, after the margin; the margin covers the costs no single message pays
- * for (lifeline data, line fees, and eSIMs beyond what their fee paid),
- * and rises by itself when those costs need more.
+ * pays, after the margin and the fallback share; the fallback share buys that
+ * member's fallback data (128 kbit/s), so ads pay for it. The margin covers the
+ * costs no single action pays for (line fees, eSIMs beyond what their fee paid,
+ * and floor-speed data members haven't paid back yet), and rises by itself when
+ * those costs need more.
  */
 export class FreePlan {
   constructor(private readonly deps: { db: DatabaseSync; config: Config; now: () => Date }) {}
 
-  /** Add to today's total. Amounts in millicents; units are MB, answers or eSIMs. */
+  /** Add to today's total. Amounts in millicents; units are MB (kB for fallback and floor data), answers or eSIMs. */
   record(account: Account, amountMc: number, units = 0) {
     if (amountMc === 0 && units === 0) return;
     const day = localDate(this.deps.now(), this.deps.config.timezone);
@@ -85,8 +90,17 @@ export class FreePlan {
     this.record('costEsim', this.costs.esimCents * MC_PER_CENT, 1);
     this.record('costWelcome', dataCostMc(welcomeMb, this.costs), welcomeMb);
   }
-  lifelineUsed(mb: number) {
-    this.record('costLifeline', dataCostMc(mb, this.costs), mb);
+  /** Fallback data a member earned with the fallback share of a sponsor payment. */
+  fallbackEarned(kb: number) {
+    this.record('costFallback', kbCostMc(kb, this.costs), kb);
+  }
+  /** Data used at the floor speed beyond a member's fallback budget (positive), or paid back (negative). */
+  floorUsed(kb: number) {
+    this.record('costFloor', kbCostMc(kb, this.costs), kb);
+  }
+  /** Fallback data one sponsor payment buys for the member who earned it, in kB. */
+  fallbackFor(revenueMc: number): number {
+    return fallbackKb(revenueMc, this.costs);
   }
 
   /** Charge today's share of the monthly line fee for every free line. Once a day; safe to call on every tick. */
@@ -189,8 +203,9 @@ export class FreePlan {
         sponsoredMonthData: cents(money.costMonthData),
         pollData: cents(money.costPollData),
         welcomeData: cents(money.costWelcome),
+        fallbackData: cents(money.costFallback),
         esims: cents(money.costEsim),
-        lifelineData: cents(money.costLifeline),
+        floorData: cents(money.costFloor),
         lineFees: cents(money.costLines),
       },
       units: {
@@ -200,11 +215,14 @@ export class FreePlan {
         mbFromPolls: units.costPollData,
         mbFromMessages: units.costMessageData,
         mbFromMonths: units.costMonthData,
-        mbLifeline: units.costLifeline,
+        mbFallback: Math.round(units.costFallback / 1000),
+        mbFloor: Math.round(units.costFloor / 1000),
         esims: units.costEsim,
       },
       balanceCents: cents(balanceMc(money)),
       configuredMarginPercent: this.costs.marginPercent,
+      fallbackPercent: this.costs.fallbackPercent,
+      fallbackMbPerAdAt: [500, 1500].map((cpmCents) => ({ cpmCents, mb: Math.round(fallbackKb(cpmCents, this.costs) / 100) / 10 })),
       marginPercent,
       covered,
       rewardAtCpm: [1000, 1500, 2000, 3000].map((cpmCents) => ({ cpmCents, mb: this.rewardForCpm(cpmCents, marginPercent) })),
@@ -227,11 +245,11 @@ export class FreePlan {
 export function fundingProblems(config: Config): string[] {
   const { costs } = config;
   const problems: string[] = [];
-  const welcomeCents = Math.ceil(dataCostMc(config.welcomeBucketMb, costs) / MC_PER_CENT);
+  const welcomeCents = Math.ceil(dataCostMc(config.welcomeBucketMb + config.fallbackStartMb, costs) / MC_PER_CENT);
   const esimNet = netOfVatCents(config.esimPriceCents, costs.vatPercent);
   if (esimNet < costs.esimCents + welcomeCents) {
     problems.push(
-      `ESIM_PRICE_CENTS (${config.esimPriceCents}, ${esimNet} without VAT) must pay for the eSIM (${costs.esimCents}) and the welcome data (${welcomeCents}).`,
+      `ESIM_PRICE_CENTS (${config.esimPriceCents}, ${esimNet} without VAT) must pay for the eSIM (${costs.esimCents}) and the welcome and starting fallback data (${welcomeCents}).`,
     );
   }
   if (netOfVatCents(config.replacementPriceCents, costs.vatPercent) < costs.esimCents) {
