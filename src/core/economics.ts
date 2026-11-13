@@ -68,12 +68,16 @@ export interface FreeLedger {
   revMessages: number;
   /** Sponsors paying for sponsored months. */
   revMonths: number;
+  /** Sponsors paying for poll answers. */
+  revPolls: number;
   /** eSIM fees members paid, without VAT. */
   revEsim: number;
   /** Data members earned from messages. */
   costMessageData: number;
   /** Data given with sponsored months. */
   costMonthData: number;
+  /** Data members earned by answering polls. */
+  costPollData: number;
   /** The welcome data that comes with a new eSIM. */
   costWelcome: number;
   /** eSIM profiles, new and replacement. */
@@ -89,9 +93,11 @@ export interface FreeLedger {
 export const EMPTY_LEDGER: FreeLedger = {
   revMessages: 0,
   revMonths: 0,
+  revPolls: 0,
   revEsim: 0,
   costMessageData: 0,
   costMonthData: 0,
+  costPollData: 0,
   costWelcome: 0,
   costEsim: 0,
   costLifeline: 0,
@@ -107,7 +113,7 @@ export function sharedCostsMc(l: FreeLedger): number {
 /**
  * The margin that keeps the free plan covered.
  *
- * Messages may spend (100 - margin)% of what they earn on data, and sponsored
+ * Messages and polls may spend (100 - margin)% of what they earn on data, and sponsored
  * months were priced with the configured margin. What both keep back has to
  * cover the shared costs; if the configured margin doesn't, messages keep back
  * more, so each message gives less data until it does. `covered` is false when
@@ -117,9 +123,11 @@ export function coveringMargin(l: FreeLedger, costs: CostModel): { marginPercent
   const configured = costs.marginPercent;
   const fromMonths = (l.revMonths * configured) / 100;
   const rest = sharedCostsMc(l) - fromMonths;
-  if (rest <= (l.revMessages * configured) / 100) return { marginPercent: configured, covered: true };
-  if (l.revMessages <= 0) return { marginPercent: MAX_MARGIN_PERCENT, covered: false };
-  const needed = Math.ceil((100 * rest) / l.revMessages);
+  // Messages and polls are sized at the margin in force, so they're what it can adjust.
+  const adjustable = l.revMessages + l.revPolls;
+  if (rest <= (adjustable * configured) / 100) return { marginPercent: configured, covered: true };
+  if (adjustable <= 0) return { marginPercent: MAX_MARGIN_PERCENT, covered: false };
+  const needed = Math.ceil((100 * rest) / adjustable);
   return { marginPercent: Math.min(MAX_MARGIN_PERCENT, Math.max(configured, needed)), covered: needed <= MAX_MARGIN_PERCENT };
 }
 
@@ -128,7 +136,8 @@ export function balanceMc(l: FreeLedger): number {
   return (
     l.revMessages +
     l.revMonths +
+    l.revPolls +
     l.revEsim -
-    (l.costMessageData + l.costMonthData + l.costWelcome + l.costEsim + l.costLifeline + l.costSms + l.costLines)
+    (l.costMessageData + l.costMonthData + l.costPollData + l.costWelcome + l.costEsim + l.costLifeline + l.costSms + l.costLines)
   );
 }

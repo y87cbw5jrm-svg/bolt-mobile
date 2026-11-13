@@ -5,6 +5,7 @@ import {
   coveringMargin,
   dataCostMc,
   EMPTY_LEDGER,
+  fundedMb,
   MC_PER_CENT,
   messageRewardMb,
   minCpmCents,
@@ -18,9 +19,11 @@ import { localDate } from './core/age.js';
 export const ACCOUNTS = {
   revMessages: 'rev_messages',
   revMonths: 'rev_months',
+  revPolls: 'rev_polls',
   revEsim: 'rev_esim',
   costMessageData: 'cost_message_data',
   costMonthData: 'cost_month_data',
+  costPollData: 'cost_poll_data',
   costWelcome: 'cost_welcome',
   costEsim: 'cost_esim',
   costLifeline: 'cost_lifeline',
@@ -68,6 +71,10 @@ export class FreePlan {
   monthJoined(priceCents: number, mb: number) {
     this.record('revMonths', priceCents * MC_PER_CENT, 1);
     this.record('costMonthData', dataCostMc(mb, this.costs), mb);
+  }
+  pollAnswered(priceCents: number, mb: number) {
+    this.record('revPolls', priceCents * MC_PER_CENT, 1);
+    this.record('costPollData', dataCostMc(mb, this.costs), mb);
   }
   esimPaid(amountCents: number) {
     this.record('revEsim', netOfVatCents(amountCents, this.costs.vatPercent) * MC_PER_CENT, 1);
@@ -124,6 +131,18 @@ export class FreePlan {
     return messageRewardMb(cpmCents, marginPercent, this.deps.config.mbPerMessage, this.costs);
   }
 
+  /** Data one completed answer to a poll gives now: what its price pays for after the margin, never more than the poll cap. */
+  rewardForPoll(priceCents: number, marginPercent = this.margin().marginPercent): number {
+    return Math.min(this.deps.config.pollMaxMb, fundedMb(priceCents * MC_PER_CENT, marginPercent, this.costs));
+  }
+
+  /** Whether a poll's price pays for at least the minimum data per answer. Returns the minimum price when it doesn't. */
+  checkPoll(priceCents: number): number | null {
+    const { costs, pollMaxMb, minMbPerPoll } = this.deps.config;
+    const mb = Math.min(pollMaxMb, fundedMb(priceCents * MC_PER_CENT, costs.marginPercent, costs));
+    return mb >= minMbPerPoll ? null : minMonthPriceCents(minMbPerPoll, costs.marginPercent, costs);
+  }
+
   /** Data one AdMob rewarded view gives now, sized from the floor BOLT sets in AdMob. */
   admobReward(): number {
     return this.rewardForCpm(this.deps.config.admobFloorEcpmCents);
@@ -135,7 +154,9 @@ export class FreePlan {
     return {
       cpmCents: minCpmCents(minMbPerMessage, costs.marginPercent, costs),
       monthCentsPerGb: minMonthPriceCents(1000, costs.marginPercent, costs),
+      pollCents: minMonthPriceCents(this.deps.config.minMbPerPoll, costs.marginPercent, costs),
       minMbPerMessage,
+      minMbPerPoll: this.deps.config.minMbPerPoll,
     };
   }
 
@@ -157,13 +178,20 @@ export class FreePlan {
     const { money, units } = this.ledger();
     const { marginPercent, covered } = coveringMargin(money, this.costs);
     const cents = (mc: number) => Math.round(mc / MC_PER_CENT);
-    const revenue = cents(money.revMessages + money.revMonths + money.revEsim);
+    const revenue = cents(money.revMessages + money.revMonths + money.revPolls + money.revEsim);
     return {
       windowDays: WINDOW_DAYS,
-      revenueCents: { messages: cents(money.revMessages), sponsoredMonths: cents(money.revMonths), esimFees: cents(money.revEsim), total: revenue },
+      revenueCents: {
+        messages: cents(money.revMessages),
+        sponsoredMonths: cents(money.revMonths),
+        polls: cents(money.revPolls),
+        esimFees: cents(money.revEsim),
+        total: revenue,
+      },
       costCents: {
         messageData: cents(money.costMessageData),
         sponsoredMonthData: cents(money.costMonthData),
+        pollData: cents(money.costPollData),
         welcomeData: cents(money.costWelcome),
         esims: cents(money.costEsim),
         lifelineData: cents(money.costLifeline),
@@ -173,6 +201,8 @@ export class FreePlan {
       units: {
         messagesPaid: units.revMessages,
         monthsJoined: units.revMonths,
+        pollAnswers: units.revPolls,
+        mbFromPolls: units.costPollData,
         mbFromMessages: units.costMessageData,
         mbFromMonths: units.costMonthData,
         mbLifeline: units.costLifeline,
@@ -185,6 +215,7 @@ export class FreePlan {
       covered,
       rewardAtCpm: [1000, 1500, 2000, 3000].map((cpmCents) => ({ cpmCents, mb: this.rewardForCpm(cpmCents, marginPercent) })),
       admobRewardMb: this.rewardForCpm(this.deps.config.admobFloorEcpmCents, marginPercent),
+      rewardForPollAt: [25, 50, 100].map((priceCents) => ({ priceCents, mb: this.rewardForPoll(priceCents, marginPercent) })),
       minimumPrices: this.minimumPrices(),
       costs: this.costs,
     };

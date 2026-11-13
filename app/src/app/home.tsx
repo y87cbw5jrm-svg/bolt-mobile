@@ -1,6 +1,6 @@
 import { Redirect, router, useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
-import type { Offer } from '../lib/api';
+import type { Offer, PollList } from '../lib/api';
 import { Pressable, View } from 'react-native';
 import { Button, Card, Logo, Meter, Notice, Row, Screen, Txt } from '../components/ui';
 import { formatDay, formatDayTime, formatEuros, formatMb } from '../lib/format';
@@ -12,15 +12,15 @@ export default function Home() {
   const { colors } = usePalette();
   const [refreshing, setRefreshing] = useState(false);
   const [offers, setOffers] = useState<Offer[]>([]);
+  const [polls, setPolls] = useState<PollList>({ leftToday: 0, polls: [] });
 
   const signedIn = Boolean(session?.activationCode);
   const loadOffers = useCallback(async () => {
     if (!signedIn) return;
-    try {
-      setOffers(await api.offers());
-    } catch {
-      // No offers shown is fine: they're a bonus, and the next visit tries again.
-    }
+    // Offers and polls are a bonus: if they don't load, the next visit tries again.
+    const [o, p] = await Promise.allSettled([api.offers(), api.polls()]);
+    if (o.status === 'fulfilled') setOffers(o.value);
+    if (p.status === 'fulfilled') setPolls(p.value);
   }, [api, signedIn]);
 
   useFocusEffect(
@@ -135,6 +135,33 @@ export default function Home() {
             </View>
           ))
         : null}
+
+      {status && !premium && polls.polls.length > 0 ? (
+        <View style={{ gap: 10 }}>
+          <Txt variant="label" tone="muted">
+            {t.home.pollsTitle}
+          </Txt>
+          {polls.leftToday > 0 ? (
+            polls.polls.slice(0, 3).map((poll) => (
+              <Card key={poll.id}>
+                <Txt variant="bodyStrong">{t.home.pollCard(poll.sponsor, poll.questions)}</Txt>
+                <Txt variant="small" tone="muted">
+                  {t.home.pollBody}
+                </Txt>
+                <Button
+                  label={t.home.pollCta(formatMb(poll.rewardMb, lang))}
+                  kind="volt"
+                  onPress={() => router.push({ pathname: '/poll', params: { id: poll.id } })}
+                />
+              </Card>
+            ))
+          ) : (
+            <Txt variant="small" tone="muted">
+              {t.home.pollsDone}
+            </Txt>
+          )}
+        </View>
+      ) : null}
 
       {status && !premium ? (
         <View style={{ gap: 8 }}>

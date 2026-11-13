@@ -93,7 +93,7 @@ CREATE TABLE IF NOT EXISTS payment_events (
 CREATE TABLE IF NOT EXISTS credits (
   transaction_id TEXT PRIMARY KEY,
   member_id      TEXT NOT NULL REFERENCES members(id),
-  source         TEXT NOT NULL CHECK (source IN ('welcome', 'courtesy', 'admob', 'direct', 'sponsor_month')),
+  source         TEXT NOT NULL CHECK (source IN ('welcome', 'courtesy', 'admob', 'direct', 'sponsor_month', 'poll')),
   outcome        TEXT NOT NULL CHECK (outcome IN ('credited', 'daily_cap', 'not_eligible')),
   mb             INTEGER NOT NULL CHECK (mb >= 0),
   local_day      TEXT NOT NULL,
@@ -124,9 +124,27 @@ CREATE TABLE IF NOT EXISTS campaigns (
   -- The sponsor login allowed to see this campaign's report.
   sponsor_account_id TEXT REFERENCES sponsor_accounts(id),
   -- 'views': paid per 1,000 finished messages. 'month': a sponsored month, paid per member who joins.
-  kind         TEXT NOT NULL DEFAULT 'views' CHECK (kind IN ('views', 'month')),
+  -- 'poll': a sponsored poll, paid per completed answer.
+  kind         TEXT NOT NULL DEFAULT 'views' CHECK (kind IN ('views', 'month', 'poll')),
   month_mb     INTEGER,
-  month_price_cents INTEGER
+  month_price_cents INTEGER,
+  -- Poll: what the sponsor pays per completed answer, in cents, and the questions as JSON:
+  -- [{ "text": "...", "options": ["...", "..."] }]. Choices only: no free text.
+  poll_price_cents INTEGER,
+  poll_questions   TEXT
+);
+
+-- Poll answers, only as totals: per poll, question, option, age group, gender and country.
+-- No member id, no time, and no link between one person's answers to different questions.
+CREATE TABLE IF NOT EXISTS poll_answers (
+  campaign_id TEXT NOT NULL REFERENCES campaigns(id),
+  question    INTEGER NOT NULL,
+  option      INTEGER NOT NULL,
+  age_band    TEXT NOT NULL,
+  gender      TEXT NOT NULL,
+  country     TEXT NOT NULL,
+  count       INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (campaign_id, question, option, age_band, gender, country)
 );
 
 -- A member's sponsored month: a brand paid for their data, which runs at full speed until ends_at.
@@ -216,7 +234,7 @@ CREATE TABLE IF NOT EXISTS events (
 `;
 
 /** Bump when SCHEMA changes in a way CREATE TABLE IF NOT EXISTS can't apply to an existing file. */
-const SCHEMA_VERSION = 11;
+const SCHEMA_VERSION = 12;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);

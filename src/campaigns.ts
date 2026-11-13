@@ -3,9 +3,14 @@ import { BoltError, toCampaign, type Bolt, type CampaignInput, type CampaignRow 
 import {
   campaignRevenueCents,
   campaignState,
+  groupsToShow,
   MIN_GROUP_SIZE,
+  pollMinSeconds,
+  pollProblem,
+  type CampaignKind,
   type CampaignState,
   type Gender,
+  type PollQuestion,
 } from './core/campaigns.js';
 import { hashToken, newId, newToken } from './core/tokens.js';
 
@@ -31,12 +36,15 @@ export interface CampaignSummary {
   creativeUrl: string;
   durationSec: number;
   targeting: { minAge: number; maxAge: number | null; countries: string[] | null; genders: Gender[] | null };
-  /** 'views': paid per 1,000 finished messages. 'month': a sponsored month, paid per member who joins. */
-  kind: 'views' | 'month';
+  /** 'views': paid per 1,000 finished messages. 'month': a sponsored month, paid per member who joins. 'poll': paid per answer. */
+  kind: CampaignKind;
   cpmCents: number;
   /** Sponsored month: data per member (MB) and price per member (cents). */
   monthMb: number | null;
   monthPriceCents: number | null;
+  /** Poll: price per completed answer (cents) and the questions. */
+  pollPriceCents: number | null;
+  pollQuestions: PollQuestion[] | null;
   startsAt: string | null;
   endsAt: string | null;
   maxViews: number | null;
@@ -75,9 +83,40 @@ export interface CampaignReport {
   /** Everything in smaller groups, added together. */
   otherGroups: { groups: number; finished: number; mbGiven: number; revenueCents: number };
   totals: { started: number; finished: number; mbGiven: number; revenueCents: number };
+  /** Poll answers, for polls only. */
+  poll?: PollResults;
+}
+
+/**
+ * What a poll's sponsor learns: totals per choice, overall and per age group, gender and country.
+ * Only once the poll has closed (so results can't be compared day by day to single someone out),
+ * only with at least MIN_GROUP_SIZE answers, and with small groups folded so the fold is either
+ * empty or at least MIN_GROUP_SIZE too. Answers to different questions are never linked.
+ */
+export interface PollResults {
+  available: boolean;
+  /** Why the answers aren't shown yet: 'open' until the poll closes, 'too_few' under MIN_GROUP_SIZE answers. */
+  reason: 'open' | 'too_few' | null;
+  responses: number;
+  questions: {
+    text: string;
+    options: string[];
+    /** Answers per choice, everyone together. null while not available. */
+    totals: number[] | null;
+    groups: { ageBand: string; gender: string; country: string; responses: number; counts: number[] }[];
+    otherGroups: { groups: number; responses: number; counts: number[] } | null;
+  }[];
 }
 
 export type CampaignPatch = Partial<Omit<CampaignInput, 'id'>> & { active?: boolean };
+
+interface KindFields {
+  cpmCents: number;
+  monthMb: number | null;
+  monthPriceCents: number | null;
+  pollPriceCents: number | null;
+  pollQuestions: PollQuestion[] | null;
+}
 
 export class Campaigns {
   constructor(private readonly deps: { db: DatabaseSync; bolt: Bolt; now?: () => Date }) {}
@@ -117,6 +156,8 @@ export class Campaigns {
         cpmCents: c.cpmCents,
         monthMb: c.monthMb,
         monthPriceCents: c.monthPriceCents,
+        pollPriceCents: c.pollPriceCents,
+        pollQuestions: c.pollQuestions,
         startsAt: c.startsAt,
         endsAt: c.endsAt,
         maxViews: c.maxViews,
@@ -136,11 +177,25 @@ export class Campaigns {
     return c;
   }
 
-  create(input: CampaignInput) {
+  create(input: Omit<CampaignInput, 'creativeUrl' | 'durationSec'> & { creativeUrl?: string; durationSec?: number }) {
+    const kind = input.kind ?? 'views';
     this.checkInput(input.startsAt ?? null, input.endsAt ?? null, input.minAge ?? 0, input.maxAge ?? null, input.sponsorAccountId ?? null);
-    this.checkMonth(input.kind ?? 'views', input.monthMb ?? null, input.monthPriceCents ?? null);
-    this.checkPrice(input.kind ?? 'views', input.cpmCents ?? 0, input.monthMb ?? null, input.monthPriceCents ?? null);
-    return this.deps.bolt.addCampaign(input);
+    const fields = {
+      cpmCents: input.cpmCents ?? 0,
+      monthMb: input.monthMb ?? null,
+      monthPriceCents: input.monthPriceCents ?? null,
+      pollPriceCents: input.pollPriceCents ?? null,
+      pollQuestions: input.pollQuestions ?? null,
+    };
+    this.checkKind(kind, fields);
+    this.checkPrice(kind, fields);
+    if (kind === 'poll') {
+      // A poll has no video: it takes as long as reading and answering its questions.
+      const questions = (input.pollQuestions ?? []).map((q) => ({ text: q.text.trim(), options: q.options.map((o) => o.trim()) }));
+      return this.deps.bolt.addCampaign({ ...input, creativeUrl: '', durationSec: pollMinSeconds(questions.length), pollQuestions: questions });
+    }
+    if (!input.creativeUrl || !input.durationSec) throw new BoltError('creative_required', 400, 'A message needs a video URL and a length.');
+    return this.deps.bolt.addCampaign({ ...input, creativeUrl: input.creativeUrl, durationSec: input.durationSec });
   }
 
   update(id: string, patch: CampaignPatch) {
@@ -148,7 +203,11 @@ export class Campaigns {
     if (!current) throw new BoltError('unknown_campaign', 404, 'Campaign not found.');
     // The kind is fixed: switching would change what members were promised and what the sponsor was billed for.
     if (patch.kind !== undefined && patch.kind !== current.kind) {
-      throw new BoltError('kind_fixed', 400, 'A campaign cannot change between messages and sponsored months. Create a new one.');
+      throw new BoltError('kind_fixed', 400, 'A campaign cannot change between messages, sponsored months and polls. Create a new one.');
+    }
+    // Changing questions once people have answered would mix answers to different questions.
+    if (patch.pollQuestions !== undefined && current.kind === 'poll' && this.get(id).finished > 0) {
+      throw new BoltError('poll_answered', 409, 'People have already answered this poll, so its questions can no longer change. Create a new poll.');
     }
     const pick = <T>(value: T | undefined, fallback: T): T => (value !== undefined ? value : fallback);
     const next = {
@@ -169,19 +228,34 @@ export class Campaigns {
       active: patch.active !== undefined ? (patch.active ? 1 : 0) : current.active,
       month_mb: current.kind === 'month' ? pick(patch.monthMb, current.month_mb) : null,
       month_price_cents: current.kind === 'month' ? pick(patch.monthPriceCents, current.month_price_cents) : null,
+      poll_price_cents: current.kind === 'poll' ? pick(patch.pollPriceCents, current.poll_price_cents) : null,
+      poll_questions:
+        current.kind === 'poll'
+          ? patch.pollQuestions !== undefined && patch.pollQuestions !== null
+            ? JSON.stringify(patch.pollQuestions.map((q) => ({ text: q.text.trim(), options: q.options.map((o) => o.trim()) })))
+            : current.poll_questions
+          : null,
+    };
+    const fields = {
+      cpmCents: next.cpm_cents,
+      monthMb: next.month_mb,
+      monthPriceCents: next.month_price_cents,
+      pollPriceCents: next.poll_price_cents,
+      pollQuestions: next.poll_questions ? (JSON.parse(next.poll_questions) as PollQuestion[]) : null,
     };
     this.checkInput(next.starts_at, next.ends_at, next.min_age, next.max_age, next.sponsor_account_id);
-    this.checkMonth(current.kind, next.month_mb, next.month_price_cents);
+    this.checkKind(current.kind, fields);
+    if (current.kind === 'poll') next.duration_sec = pollMinSeconds(fields.pollQuestions?.length ?? 1);
     // A price change has to pay for the data. Pausing, dates or targeting never fail on price: if costs
     // went up since, the campaign just gives less data per message.
-    if (patch.cpmCents !== undefined || patch.monthMb !== undefined || patch.monthPriceCents !== undefined) {
-      this.checkPrice(current.kind, next.cpm_cents, next.month_mb, next.month_price_cents);
+    if (patch.cpmCents !== undefined || patch.monthMb !== undefined || patch.monthPriceCents !== undefined || patch.pollPriceCents !== undefined) {
+      this.checkPrice(current.kind, fields);
     }
     this.db
       .prepare(
         `UPDATE campaigns SET sponsor = ?, creative_url = ?, duration_sec = ?, category = ?, min_age = ?, max_age = ?, cpm_cents = ?,
            starts_at = ?, ends_at = ?, max_views = ?, target_countries = ?, target_genders = ?, sponsor_account_id = ?, active = ?,
-           month_mb = ?, month_price_cents = ? WHERE id = ?`,
+           month_mb = ?, month_price_cents = ?, poll_price_cents = ?, poll_questions = ? WHERE id = ?`,
       )
       .run(
         next.sponsor,
@@ -200,6 +274,8 @@ export class Campaigns {
         next.active,
         next.month_mb,
         next.month_price_cents,
+        next.poll_price_cents,
+        next.poll_questions,
         id,
       );
     return this.get(id);
@@ -245,6 +321,7 @@ export class Campaigns {
 
     const finished = days.reduce((n, d) => n + d.finished, 0);
     return {
+      ...(campaign.kind === 'poll' ? { poll: this.pollResults(campaign) } : {}),
       campaign,
       from: opts.from ?? null,
       to: opts.to ?? null,
@@ -265,14 +342,74 @@ export class Campaigns {
   reportCsv(id: string, opts: { from?: string; to?: string; sponsorAccountId?: string } = {}): string {
     const r = this.report(id, opts);
     const euros = (cents: number) => (cents / 100).toFixed(2);
-    const counted = r.campaign.kind === 'month' ? 'members_joined' : 'finished_views';
+    const counted = r.campaign.kind === 'month' ? 'members_joined' : r.campaign.kind === 'poll' ? 'answers' : 'finished_views';
     const lines = [
       `age_band,gender,country,${counted},mb_given,amount_eur`,
       ...r.groups.map((g) => [g.ageBand, g.gender, g.country, g.finished, g.mbGiven, euros(g.revenueCents)].join(',')),
-      [`other groups (fewer than ${r.minGroupSize} ${r.campaign.kind === 'month' ? 'members' : 'views'} each)`, '', '', r.otherGroups.finished, r.otherGroups.mbGiven, euros(r.otherGroups.revenueCents)].join(','),
+      [`other groups (fewer than ${r.minGroupSize} ${r.campaign.kind === 'month' ? 'members' : r.campaign.kind === 'poll' ? 'answers' : 'views'} each)`, '', '', r.otherGroups.finished, r.otherGroups.mbGiven, euros(r.otherGroups.revenueCents)].join(','),
       ['total', '', '', r.totals.finished, r.totals.mbGiven, euros(r.totals.revenueCents)].join(','),
     ];
     return `${lines.join('\n')}\n`;
+  }
+
+  private pollResults(campaign: CampaignSummary): PollResults {
+    const questions = campaign.pollQuestions ?? [];
+    const responses = campaign.finished;
+    const closed = campaign.state === 'ended' || campaign.state === 'budget_used';
+    const reason = !closed ? 'open' : responses < MIN_GROUP_SIZE ? 'too_few' : null;
+    if (reason) {
+      return { available: false, reason, responses, questions: questions.map((q) => ({ text: q.text, options: q.options, totals: null, groups: [], otherGroups: null })) };
+    }
+
+    // Group sizes: everyone in a group answered every question, so the people who finished.
+    const sizes = this.db
+      .prepare(
+        `SELECT age_band, gender, country, SUM(finished) AS size FROM campaign_stats WHERE campaign_id = ?
+         GROUP BY age_band, gender, country HAVING SUM(finished) > 0`,
+      )
+      .all(campaign.id) as { age_band: string; gender: string; country: string; size: number }[];
+    const { shown, folded } = groupsToShow(sizes);
+    const key = (g: { age_band: string; gender: string; country: string }) => `${g.age_band}|${g.gender}|${g.country}`;
+    const foldedKeys = new Set(folded.map(key));
+    const answers = this.db.prepare('SELECT question, option, age_band, gender, country, count FROM poll_answers WHERE campaign_id = ?').all(campaign.id) as {
+      question: number;
+      option: number;
+      age_band: string;
+      gender: string;
+      country: string;
+      count: number;
+    }[];
+
+    return {
+      available: true,
+      reason: null,
+      responses,
+      questions: questions.map((q, qi) => {
+        const zero = () => q.options.map(() => 0);
+        const totals = zero();
+        const perGroup = new Map<string, number[]>();
+        const other = zero();
+        for (const a of answers) {
+          if (a.question !== qi || a.option >= q.options.length) continue;
+          totals[a.option]! += a.count;
+          if (foldedKeys.has(key(a))) other[a.option]! += a.count;
+          else {
+            const counts = perGroup.get(key(a)) ?? zero();
+            counts[a.option]! += a.count;
+            perGroup.set(key(a), counts);
+          }
+        }
+        return {
+          text: q.text,
+          options: q.options,
+          totals,
+          groups: shown
+            .map((g) => ({ ageBand: g.age_band, gender: g.gender, country: g.country, responses: g.size, counts: perGroup.get(key(g)) ?? zero() }))
+            .sort((a, b) => `${a.ageBand}|${a.gender}|${a.country}`.localeCompare(`${b.ageBand}|${b.gender}|${b.country}`)),
+          otherGroups: folded.length ? { groups: folded.length, responses: folded.reduce((n, g) => n + g.size, 0), counts: other } : null,
+        };
+      }),
+    };
   }
 
   // -------------------------------------------------------- sponsor logins
@@ -325,11 +462,22 @@ export class Campaigns {
   }
 
   /** The free plan pays for itself: a campaign's price has to pay for the data it gives. */
-  private checkPrice(kind: 'views' | 'month', cpmCents: number, monthMb: number | null, monthPriceCents: number | null) {
+  private checkPrice(kind: CampaignKind, f: KindFields) {
     const plan = this.deps.bolt.freePlan;
     const euros = (cents: number) => `€${(cents / 100).toFixed(2)}`;
+    if (kind === 'poll') {
+      const min = plan.checkPoll(f.pollPriceCents ?? 0);
+      if (min !== null) {
+        throw new BoltError(
+          'price_too_low',
+          400,
+          `That price doesn't pay for ${plan.minimumPrices().minMbPerPoll} MB per answer. It has to be at least ${euros(min)} per answer.`,
+        );
+      }
+      return;
+    }
     if (kind === 'views') {
-      const min = plan.checkCpm(cpmCents);
+      const min = plan.checkCpm(f.cpmCents);
       if (min !== null) {
         throw new BoltError(
           'price_too_low',
@@ -339,14 +487,23 @@ export class Campaigns {
       }
       return;
     }
-    const min = plan.checkMonth(monthMb ?? 0, monthPriceCents ?? 0);
+    const min = plan.checkMonth(f.monthMb ?? 0, f.monthPriceCents ?? 0);
     if (min !== null) {
       throw new BoltError('price_too_low', 400, `That price doesn't pay for the month's data. It has to be at least ${euros(min)} per member.`);
     }
   }
 
-  private checkMonth(kind: 'views' | 'month', monthMb: number | null, monthPriceCents: number | null) {
+  private checkKind(kind: CampaignKind, f: KindFields) {
+    if (kind === 'poll') {
+      const problem = pollProblem(f.pollQuestions);
+      if (problem) throw new BoltError('invalid_poll', 400, problem);
+      if (f.pollPriceCents === null || !Number.isInteger(f.pollPriceCents) || f.pollPriceCents < 1) {
+        throw new BoltError('invalid_poll', 400, 'A poll needs a price per answer.');
+      }
+      return;
+    }
     if (kind !== 'month') return;
+    const { monthMb, monthPriceCents } = f;
     if (monthMb === null || !Number.isInteger(monthMb) || monthMb < 100) {
       throw new BoltError('invalid_month', 400, 'A sponsored month needs data per member: at least 100 MB.');
     }

@@ -98,6 +98,33 @@ export interface Offer {
   durationSec: number;
 }
 
+/** A sponsored poll the member can answer: a few multiple-choice questions a brand pays for. */
+export interface PollSummary {
+  id: string;
+  sponsor: string;
+  questions: number;
+  /** About how long it takes. */
+  seconds: number;
+  rewardMb: number;
+}
+
+export interface PollList {
+  /** Polls the member can still answer today. */
+  leftToday: number;
+  polls: PollSummary[];
+}
+
+export interface PollStart {
+  viewId: string;
+  viewToken: string;
+  sponsor: string;
+  questions: { text: string; options: string[] }[];
+  /** Answers can be sent this many seconds after starting. */
+  minSeconds: number;
+  rewardMb: number;
+  expiresAt: string;
+}
+
 export interface CreditResult {
   outcome: 'credited' | 'daily_cap' | 'not_eligible' | 'duplicate';
   mb: number;
@@ -165,6 +192,11 @@ export function createApi(baseUrl: string, getToken: () => string | null, fetchI
     offers: () => call<Offer[]>('GET', '/v1/me/offers'),
     /** Starts a view of the brand's message; completing it (completeView) starts the month. */
     claimOffer: (campaignId: string) => call<ViewStart>('POST', `/v1/me/offers/${encodeURIComponent(campaignId)}/claim`),
+    polls: () => call<PollList>('GET', '/v1/me/polls'),
+    startPoll: (campaignId: string) => call<PollStart>('POST', `/v1/me/polls/${encodeURIComponent(campaignId)}/start`),
+    /** One answer per question: the index of the chosen option. */
+    answerPoll: (viewId: string, viewToken: string, answers: number[]) =>
+      call<CreditResult>('POST', `/v1/me/views/${encodeURIComponent(viewId)}/answers`, { viewToken, answers }),
     completeView: (viewId: string, viewToken: string) =>
       call<CreditResult>('POST', `/v1/me/views/${encodeURIComponent(viewId)}/complete`, { viewToken }),
     startPremium: () => call<PremiumStart>('POST', '/v1/me/premium'),

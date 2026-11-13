@@ -21,5 +21,19 @@ db.prepare(
   `INSERT OR IGNORE INTO campaigns (id, sponsor, creative_url, duration_sec, category, min_age, kind, month_mb, month_price_cents)
    VALUES (?, ?, ?, ?, ?, ?, 'month', ?, ?)`,
 ).run('cmp_example_month', 'Example sponsor: snack brand', 'https://cdn.example.invalid/month.mp4', 20, 'food', 0, 2000, 500);
+// An example poll: two questions, €0.50 per answer (233 MB per answer at €1.50/GB and a 30% margin).
+db.prepare(
+  `INSERT OR IGNORE INTO campaigns (id, sponsor, creative_url, duration_sec, category, min_age, kind, poll_price_cents, poll_questions)
+   VALUES (?, ?, '', 6, ?, 0, 'poll', ?, ?)`,
+).run(
+  'cmp_example_poll',
+  'Example sponsor: snack brand',
+  'food',
+  50,
+  JSON.stringify([
+    { text: 'How do you get to school or work?', options: ['Bike', 'Bus or train', 'Walk', 'Other'] },
+    { text: 'Which snack do you like most?', options: ['Fruit', 'Crisps', 'Chocolate'] },
+  ]),
+);
 db.close();
-console.log(`Seeded ${EXAMPLES.length + 1} example campaigns into ${config.databasePath}`);
+console.log(`Seeded ${EXAMPLES.length + 2} example campaigns into ${config.databasePath}`);

@@ -2,7 +2,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { BoltError, type Bolt } from './bolt.js';
 import type { Config } from './config.js';
 import { localDate } from './core/age.js';
-import { campaignRevenueCents } from './core/campaigns.js';
+import { campaignRevenueCents, type CampaignKind } from './core/campaigns.js';
 import { normalizePhone } from './core/phone.js';
 import { premiumEndsAt, type SubscriptionStatus } from './core/subscription.js';
 import type { PaymentProvider } from './gateways/payments.js';
@@ -53,15 +53,18 @@ export class Admin {
     const sinceDay = localDate(new Date(now.getTime() - days * DAY_MS), this.deps.config.timezone);
     const perCampaign = this.db
       .prepare(
-        `SELECT c.kind, c.cpm_cents, c.month_price_cents, SUM(s.finished) AS n FROM campaign_stats s JOIN campaigns c ON c.id = s.campaign_id
+        `SELECT c.kind, c.cpm_cents, c.month_price_cents, c.poll_price_cents, SUM(s.finished) AS n FROM campaign_stats s JOIN campaigns c ON c.id = s.campaign_id
          WHERE s.day > ? GROUP BY c.id`,
       )
-      .all(sinceDay) as { kind: 'views' | 'month'; cpm_cents: number; month_price_cents: number | null; n: number }[];
-    const earned = (r: (typeof perCampaign)[number]) => campaignRevenueCents({ kind: r.kind, cpmCents: r.cpm_cents, monthPriceCents: r.month_price_cents }, r.n);
+      .all(sinceDay) as { kind: CampaignKind; cpm_cents: number; month_price_cents: number | null; poll_price_cents: number | null; n: number }[];
+    const earned = (r: (typeof perCampaign)[number]) =>
+      campaignRevenueCents({ kind: r.kind, cpmCents: r.cpm_cents, monthPriceCents: r.month_price_cents, pollPriceCents: r.poll_price_cents }, r.n);
     const campaignRevenue = perCampaign.reduce((sum, r) => sum + earned(r), 0);
     const monthRevenue = perCampaign.filter((r) => r.kind === 'month').reduce((sum, r) => sum + earned(r), 0);
     const directViews = perCampaign.filter((r) => r.kind === 'views').reduce((sum, r) => sum + r.n, 0);
     const monthsJoined = perCampaign.filter((r) => r.kind === 'month').reduce((sum, r) => sum + r.n, 0);
+    const pollAnswers = perCampaign.filter((r) => r.kind === 'poll').reduce((sum, r) => sum + r.n, 0);
+    const pollRevenue = perCampaign.filter((r) => r.kind === 'poll').reduce((sum, r) => sum + earned(r), 0);
     const monthsActive = count('SELECT COUNT(DISTINCT member_id) AS n FROM sponsored_months WHERE ends_at > ?', now.toISOString());
     const adNetworkViews = count("SELECT COUNT(*) AS n FROM credits WHERE source = 'admob' AND outcome = 'credited' AND created_at >= ?", sinceIso);
     const mbGiven = count("SELECT COALESCE(SUM(mb), 0) AS n FROM credits WHERE outcome = 'credited' AND created_at >= ?", sinceIso);
@@ -83,6 +86,8 @@ export class Admin {
         sponsoredMonthsJoined: monthsJoined,
         sponsoredMonthsActive: monthsActive,
         sponsoredMonthRevenueCents: monthRevenue,
+        pollAnswers,
+        pollRevenueCents: pollRevenue,
         revenuePerFreeMemberPerMonthCents: perMonth(campaignRevenue),
       },
       data: { mbGiven, mbPerFreeMemberPerMonth: perMonth(mbGiven) },

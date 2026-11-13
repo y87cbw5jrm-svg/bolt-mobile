@@ -127,7 +127,7 @@ describe('campaign eligibility', () => {
   const base = {
     id: 'c', sponsor: 'x', sponsorAccountId: null, creativeUrl: 'x', durationSec: 15, category: 'retail', minAge: 0, maxAge: null,
     countries: null, genders: null, active: true, cpmCents: 0, startsAt: null, endsAt: null, maxViews: null,
-    kind: 'views' as const, monthMb: null, monthPriceCents: null,
+    kind: 'views' as const, monthMb: null, monthPriceCents: null, pollPriceCents: null, pollQuestions: null,
   };
   const viewer = (age: number, gender: 'female' | 'male' | 'other' | 'undisclosed' = 'female', country = 'NL') => ({ age, gender, country });
 

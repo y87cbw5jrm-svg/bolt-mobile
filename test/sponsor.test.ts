@@ -20,10 +20,13 @@ function keysIn(value: unknown, into = new Set<string>()): Set<string> {
 const SPONSOR_FIELDS = new Set([
   // campaign
   'id', 'name', 'category', 'targeting', 'minAge', 'maxAge', 'countries', 'genders', 'durationSec', 'kind', 'cpmCents', 'monthMb', 'monthPriceCents',
+  'pollPriceCents', 'questions', 'text', 'options',
   'startsAt', 'endsAt', 'maxViews', 'state', 'started', 'finished', 'owedCents',
   // report
   'campaign', 'from', 'to', 'minGroupSize', 'days', 'day', 'revenueCents', 'groups', 'ageBand', 'gender', 'country',
   'mbGiven', 'otherGroups', 'totals',
+  // poll results: totals per choice, overall and per group
+  'poll', 'available', 'reason', 'responses', 'counts',
 ]);
 
 async function setup() {

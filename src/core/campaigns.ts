@@ -40,12 +40,50 @@ export interface Campaign {
   endsAt: string | null;
   /** The sponsor's budget: finished views, or for a sponsored month, members. null: no cap. */
   maxViews: number | null;
-  /** 'views': paid per 1,000 finished messages. 'month': a sponsored month, paid per member who joins. */
-  kind: 'views' | 'month';
+  /** 'views': paid per 1,000 finished messages. 'month': a sponsored month, paid per member who joins. 'poll': paid per completed answer. */
+  kind: CampaignKind;
   /** Sponsored month: data each member gets, in MB. */
   monthMb: number | null;
   /** Sponsored month: what the sponsor pays per member, in cents. */
   monthPriceCents: number | null;
+  /** Poll: what the sponsor pays per completed answer, in cents. */
+  pollPriceCents: number | null;
+  /** Poll: the questions, each with its choices. */
+  pollQuestions: PollQuestion[] | null;
+}
+
+export const CAMPAIGN_KINDS = ['views', 'month', 'poll'] as const;
+export type CampaignKind = (typeof CAMPAIGN_KINDS)[number];
+
+export interface PollQuestion {
+  text: string;
+  options: string[];
+}
+
+/** Limits that keep polls quick to answer. */
+export const POLL_LIMITS = { questions: 5, minOptions: 2, maxOptions: 6, questionChars: 140, optionChars: 60 } as const;
+
+/** The least time a poll takes to answer honestly: a few seconds per question. */
+export const pollMinSeconds = (questions: number) => Math.max(5, 3 * questions);
+
+/** Why a poll's questions are not acceptable, or null. */
+export function pollProblem(questions: unknown): string | null {
+  if (!Array.isArray(questions) || questions.length < 1 || questions.length > POLL_LIMITS.questions) {
+    return `A poll has 1 to ${POLL_LIMITS.questions} questions.`;
+  }
+  for (const q of questions as PollQuestion[]) {
+    if (!q || typeof q.text !== 'string' || !q.text.trim() || q.text.length > POLL_LIMITS.questionChars) {
+      return `Each question needs text of at most ${POLL_LIMITS.questionChars} characters.`;
+    }
+    if (!Array.isArray(q.options) || q.options.length < POLL_LIMITS.minOptions || q.options.length > POLL_LIMITS.maxOptions) {
+      return `Each question has ${POLL_LIMITS.minOptions} to ${POLL_LIMITS.maxOptions} choices.`;
+    }
+    if (q.options.some((o) => typeof o !== 'string' || !o.trim() || o.length > POLL_LIMITS.optionChars)) {
+      return `Each choice needs text of at most ${POLL_LIMITS.optionChars} characters.`;
+    }
+    if (new Set(q.options.map((o) => o.trim().toLowerCase())).size !== q.options.length) return 'The choices of a question must differ.';
+  }
+  return null;
 }
 
 export type AgeBand = '13-15' | '16-17' | '18-24' | '25+';
@@ -72,8 +110,27 @@ export function campaignState(c: Campaign, finishedViews: number, now: Date): Ca
 export const revenueCents = (finishedViews: number, cpmCents: number) => Math.round((finishedViews * cpmCents) / 1000);
 
 /** What a campaign has earned: per 1,000 views, or per member for a sponsored month. */
-export function campaignRevenueCents(c: Pick<Campaign, 'kind' | 'cpmCents' | 'monthPriceCents'>, finished: number): number {
-  return c.kind === 'month' ? finished * (c.monthPriceCents ?? 0) : revenueCents(finished, c.cpmCents);
+export function campaignRevenueCents(c: Pick<Campaign, 'kind' | 'cpmCents' | 'monthPriceCents' | 'pollPriceCents'>, finished: number): number {
+  if (c.kind === 'month') return finished * (c.monthPriceCents ?? 0);
+  if (c.kind === 'poll') return finished * (c.pollPriceCents ?? 0);
+  return revenueCents(finished, c.cpmCents);
+}
+
+/**
+ * Which groups a report may show on their own. Groups under MIN_GROUP_SIZE are folded into
+ * "other groups"; if that fold would itself be under MIN_GROUP_SIZE (but not empty), the
+ * smallest shown groups are folded in too, so the fold can't be worked out from the total.
+ */
+export function groupsToShow<T extends { size: number }>(groups: T[]): { shown: T[]; folded: T[] } {
+  const sorted = [...groups].sort((a, b) => a.size - b.size);
+  let folded = sorted.filter((g) => g.size < MIN_GROUP_SIZE);
+  let shown = sorted.filter((g) => g.size >= MIN_GROUP_SIZE);
+  const total = (list: T[]) => list.reduce((n, g) => n + g.size, 0);
+  while (total(folded) > 0 && total(folded) < MIN_GROUP_SIZE && shown.length > 0) {
+    folded = [...folded, shown[0]!];
+    shown = shown.slice(1);
+  }
+  return { shown, folded };
 }
 
 /** How long a sponsored month lasts. */

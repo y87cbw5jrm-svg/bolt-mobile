@@ -54,7 +54,7 @@ const mollie = config.mollieApiKey
     })
   : undefined;
 const payments = mollie ?? new FakePayments();
-const network = new FakeNetwork();
+const network = new FakeNetwork({ firstNumber: Math.floor(Math.random() * 9_000_000) });
 const bolt = new Bolt({
   db,
   config,

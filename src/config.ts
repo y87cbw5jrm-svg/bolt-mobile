@@ -13,6 +13,12 @@ export interface Config {
   mbPerMessage: number;
   /** A campaign must pay for at least this much data per message, or it can't be added. */
   minMbPerMessage: number;
+  /** The most data one poll answer can give. What it gives is what the poll's price pays for. */
+  pollMaxMb: number;
+  /** A poll must pay for at least this much data per answer, or it can't be added. */
+  minMbPerPoll: number;
+  /** How many polls a member can answer per day. */
+  dailyPollCap: number;
   /**
    * The least BOLT earns per 1,000 AdMob rewarded views, in cents. AdMob rewards are sized from it,
    * so set the same floor on BOLT's ad units in AdMob.
@@ -105,6 +111,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     welcomeBucketMb: int(env, 'WELCOME_BUCKET_MB', 50),
     mbPerMessage: int(env, 'MB_PER_MESSAGE', 50),
     minMbPerMessage: int(env, 'MIN_MB_PER_MESSAGE', 5),
+    pollMaxMb: int(env, 'POLL_MAX_MB', 500),
+    minMbPerPoll: int(env, 'MIN_MB_PER_POLL', 50),
+    dailyPollCap: int(env, 'DAILY_POLL_CAP', 3),
     admobFloorEcpmCents: int(env, 'ADMOB_FLOOR_ECPM_CENTS', 1500),
     costs: {
       dataCentsPerGb: int(env, 'DATA_COST_CENTS_PER_GB', 150),

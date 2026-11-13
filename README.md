@@ -105,6 +105,13 @@ There is no "barred" profile in the code. `decideProfile` in `src/core/policy.ts
 - The sponsor pays per member who joins, and the budget is a number of members. Two quick claims, or premium starting while the message plays, never start a second month or bill the sponsor twice.
 - Sponsors see exactly what they see for messages: how many joined, by age group, gender and country, with small groups folded. Never who.
 
+**Sponsored polls** (`Bolt.polls`, `Bolt.startPoll`, `Bolt.answerPoll`, `Campaigns.report`)
+- The biggest earner for members: a brand pays per completed answer to a short poll (1 to 5 questions, 2 to 6 choices each, no free text). At €0.50 per answer, a member gets 233 MB (€1.50/GB, 30% margin), up to `POLL_MAX_MB`. A message at €15 per 1,000 views gives 7 MB. A poll's price must pay for at least `MIN_MB_PER_POLL` (50 MB: €0.11 per answer at those costs).
+- The server hands out the poll with a one-time token, like a message, and takes the answers only after a few seconds per question. One answer per member per poll, at most `DAILY_POLL_CAP` polls a day, not for premium members or before the eSIM, with the same age, gender, country and under-18 rules as messages.
+- **Answers are anonymous.** They're stored only as totals per poll, question, choice, age group, gender and country: no member id, no time, and nothing that links one person's answers to different questions. The member's own records only say they took part.
+- **The brand sees answers only after the poll closes** (it ends or its budget is used), so results can't be compared from day to day to single someone out, and only with at least 10 answers. Groups under 10 are folded into "other groups"; if that fold is under 10 too, the next-smallest groups are folded in so it can't be worked out from the total.
+- Questions can't change once someone has answered.
+
 **Under-18s** (`src/core/age.ts`, `src/core/campaigns.ts`)
 - Minimum age is 16 by default (`MIN_AGE`). If lowered (never below 13), under-16s need a parental-consent reference (GDPR art. 8, UAVG art. 5).
 - Targeting is by age only. No browsing, location or network data is used.
@@ -141,6 +148,9 @@ Member app (header `Authorization: Bearer <token from signup>`):
 | `POST` | `/v1/me/views` | Start a sponsored message. Returns the campaign and a view token |
 | `POST` | `/v1/me/views/:viewId/complete` | `{ viewToken }` after the message has played. Credits data, or starts a sponsored month |
 | `GET` | `/v1/me/offers` | Sponsored months the member can join now |
+| `GET` | `/v1/me/polls` | Sponsored polls the member can answer now, and how many more today |
+| `POST` | `/v1/me/polls/:campaignId/start` | Start a poll: its questions, a view token, and the data it gives |
+| `POST` | `/v1/me/views/:viewId/answers` | `{ viewToken, answers }`: one choice per question. Credits data |
 | `POST` | `/v1/me/offers/:campaignId/claim` | Join a sponsored month: starts a view of the brand's message, completed like any other |
 | `POST` | `/v1/me/premium` | Start premium. Returns a checkout URL and who pays |
 | `DELETE` | `/v1/me/premium` | Cancel premium. It runs to the end of the paid month |
@@ -184,8 +194,8 @@ npm run staff -- disable stf_...        # her token stops working at once
 ```
 
 - **Pilot**: whether the free plan paid for itself over the last 30 days (what it brought in and cost, the margin in force, the data a message gives at common prices, and the lowest prices campaigns can have); then the three numbers that decide the pilot (sponsor revenue and data given per free member per month, premium share), plus members, sponsored months, eSIM fees and premium payments for the last 7, 30 or 90 days.
-- **Campaigns**: add a campaign of messages (price per 1,000 finished views, budget in views) or a sponsored month (data and price per member, budget in members), with dates, targeting (age range, countries, genders) and the sponsor login that may see it; pause and resume. A campaign stops by itself when it ends or its budget is used.
-- **Report**: exactly what the sponsor sees: totals per day, and per age group, gender and country with small groups folded together, plus a CSV for the invoice.
+- **Campaigns**: add a campaign of messages (price per 1,000 finished views, budget in views), a sponsored month (data and price per member, budget in members) or a poll (questions and price per answer, budget in answers), with dates, targeting (age range, countries, genders) and the sponsor login that may see it; pause and resume. A campaign stops by itself when it ends or its budget is used.
+- **Report**: exactly what the sponsor sees: totals per day, and per age group, gender and country with small groups folded together, plus a CSV for the invoice. For a closed poll, the answers per choice, overall and per group.
 - **Sponsors**: create a login for an advertiser (the token is shown once) or disable one.
 - **Members**: find a member by BOLT number, recovery number or id; see their plan, orders, data earned and history.
 - **Refunds**: refund duplicate eSIM payments through the payment provider.

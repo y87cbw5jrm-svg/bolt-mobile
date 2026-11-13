@@ -104,7 +104,38 @@
   }
 
   function gb(mb) { return mb == null ? '–' : mb >= 1000 ? (mb / 1000).toLocaleString('en-GB', { maximumFractionDigits: 1 }) + ' GB' : mb + ' MB'; }
-  function price(c) { return c.kind === 'month' ? euros(c.monthPriceCents) + ' per member' : euros(c.cpmCents) + ' per 1,000'; }
+  function price(c) {
+    if (c.kind === 'month') return euros(c.monthPriceCents) + ' per member';
+    if (c.kind === 'poll') return euros(c.pollPriceCents) + ' per answer';
+    return euros(c.cpmCents) + ' per 1,000';
+  }
+  /** Poll answers as the sponsor sees them: totals only, after the poll has closed. */
+  function pollSection(p, minGroupSize) {
+    if (!p) return '';
+    if (!p.available) {
+      return '<h3>Answers</h3><div class="notice">' + (p.reason === 'open'
+        ? 'Answers are shown once the poll has closed (it ends, or its budget is used), so nobody can be singled out by comparing results from day to day. ' + num(p.responses) + ' answers so far.'
+        : 'Fewer than ' + minGroupSize + ' people answered (' + num(p.responses) + '), so the answers are not shown.') + '</div>';
+    }
+    var share = function (n) { return p.responses ? ' <span class="muted">' + Math.round((100 * n) / p.responses) + '%</span>' : ''; };
+    var label = function (g) { return g.ageBand + ' · ' + (GENDER[g.gender] || g.gender) + ' · ' + g.country; };
+    return '<h3>Answers (' + num(p.responses) + ')</h3>' + p.questions.map(function (q, i) {
+      var cols = q.groups.map(function (g) { return '<th class="num">' + esc(label(g)) + ' (' + num(g.responses) + ')</th>'; }).join('') +
+        (q.otherGroups ? '<th class="num">Other groups (' + num(q.otherGroups.responses) + ')</th>' : '');
+      return '<p><b>' + (i + 1) + '. ' + esc(q.text) + '</b></p><div class="scroll"><table><thead><tr><th>Choice</th><th class="num">Everyone</th>' + cols + '</tr></thead><tbody>' +
+        q.options.map(function (o, k) {
+          return '<tr><td>' + esc(o) + '</td><td class="num">' + num(q.totals[k]) + share(q.totals[k]) + '</td>' +
+            q.groups.map(function (g) { return '<td class="num">' + num(g.counts[k]) + '</td>'; }).join('') +
+            (q.otherGroups ? '<td class="num">' + num(q.otherGroups.counts[k]) + '</td>' : '') + '</tr>';
+        }).join('') + '</tbody></table></div>';
+    }).join('') + '<p class="muted">Totals only. Groups with fewer than ' + minGroupSize + ' answers are added together (with more groups if needed so that total is ' + minGroupSize + ' or more too), and answers to different questions are never linked.</p>';
+  }
+  /** What a campaign counts: views, members who joined, or answers. */
+  function units(kind) {
+    return kind === 'month' ? { unit: 'members', finished: 'Members who joined', started: 'Started watching to join', col: 'Joined' }
+      : kind === 'poll' ? { unit: 'answers', finished: 'Answers', started: 'Started the poll', col: 'Answers' }
+      : { unit: 'views', finished: 'Finished views', started: 'Started views', col: 'Finished' };
+  }
 
   function targeting(t) {
     var parts = [t.minAge + (t.maxAge == null ? '+' : '–' + t.maxAge) + ' years'];
@@ -120,8 +151,9 @@
         return '<div class="card"><div class="row" style="justify-content:space-between;align-items:center"><h3>' + esc(c.name) + '</h3>' +
           '<span class="chip ' + esc(c.state) + '">' + esc(c.state.replace('_', ' ')) + '</span></div>' +
           (c.kind === 'month' ? '<div>Sponsored month: you give each member who joins ' + esc(gb(c.monthMb)) + ' at full speed for 30 days.</div>' : '') +
+          (c.kind === 'poll' ? '<div>Poll: ' + (c.questions || []).length + ' questions. You see the answers as totals once it closes.</div>' : '') +
           '<div class="muted">' + esc(targeting(c.targeting)) + ' · ' + day(c.startsAt) + ' → ' + day(c.endsAt) + '</div>' +
-          '<div class="tiles"><div class="tile"><span class="v">' + num(c.finished) + '</span><span class="k">' + (c.kind === 'month' ? 'Members who joined' : 'Finished views') + (c.maxViews ? ' of ' + num(c.maxViews) : '') + '</span></div>' +
+          '<div class="tiles"><div class="tile"><span class="v">' + num(c.finished) + '</span><span class="k">' + units(c.kind).finished + (c.maxViews ? ' of ' + num(c.maxViews) : '') + '</span></div>' +
           '<div class="tile"><span class="v">' + euros(c.owedCents) + '</span><span class="k">Owed at ' + esc(price(c)) + '</span></div></div>' +
           '<div><button class="btn ghost" data-report="' + esc(c.id) + '">See the report</button></div></div>';
       }).join('') : '<p class="muted">No campaigns yet. BOLT links your campaigns to this login.</p>');
@@ -132,19 +164,18 @@
   function report(id, from, to) {
     var q = (from ? 'from=' + from + '&' : '') + (to ? 'to=' + to : '');
     api('/sponsor/api/campaigns/' + encodeURIComponent(id) + '/report?' + q).then(function (r) {
-      var month = r.campaign.kind === 'month';
-      var unit = month ? 'members' : 'views';
+      var u = units(r.campaign.kind), unit = u.unit, month = r.campaign.kind === 'month';
       main.innerHTML =
         '<div class="row" style="align-items:center"><button class="btn ghost" id="back">← Your campaigns</button><h2>' + esc(r.campaign.name) + '</h2></div>' +
         '<form class="row" id="range"><label>From<input type="date" name="from" value="' + esc(from || '') + '"></label>' +
         '<label>To<input type="date" name="to" value="' + esc(to || '') + '"></label>' +
         '<button class="btn ghost" type="submit">Show</button><button class="btn volt" type="button" id="csv">Download CSV</button></form>' +
         '<div class="tiles">' +
-        '<div class="tile"><span class="v">' + num(r.totals.finished) + '</span><span class="k">' + (month ? 'Members who joined' : 'Finished views') + '</span></div>' +
-        '<div class="tile"><span class="v">' + num(r.totals.started) + '</span><span class="k">' + (month ? 'Started watching to join' : 'Started views') + '</span></div>' +
+        '<div class="tile"><span class="v">' + num(r.totals.finished) + '</span><span class="k">' + u.finished + '</span></div>' +
+        '<div class="tile"><span class="v">' + num(r.totals.started) + '</span><span class="k">' + u.started + '</span></div>' +
         '<div class="tile"><span class="v">' + euros(r.totals.revenueCents) + '</span><span class="k">Owed at ' + esc(price(r.campaign)) + '</span></div>' +
         '<div class="tile"><span class="v">' + gb(r.totals.mbGiven) + '</span><span class="k">' + (month ? 'Data you gave' : 'Data your viewers earned') + '</span></div></div>' +
-        '<h3>' + (month ? 'Who joined' : 'Who watched') + '</h3><div class="scroll"><table><thead><tr><th>Age</th><th>Gender</th><th>Country</th><th class="num">' + (month ? 'Joined' : 'Finished') + '</th><th class="num">MB</th><th class="num">Owed</th></tr></thead><tbody>' +
+        '<h3>' + (month ? 'Who joined' : r.campaign.kind === 'poll' ? 'Who answered' : 'Who watched') + '</h3><div class="scroll"><table><thead><tr><th>Age</th><th>Gender</th><th>Country</th><th class="num">' + u.col + '</th><th class="num">MB</th><th class="num">Owed</th></tr></thead><tbody>' +
         r.groups.map(function (g) {
           return '<tr><td>' + esc(g.ageBand) + '</td><td>' + esc(GENDER[g.gender] || g.gender) + '</td><td>' + esc(g.country) + '</td><td class="num">' + num(g.finished) + '</td><td class="num">' + num(g.mbGiven) + '</td><td class="num">' + euros(g.revenueCents) + '</td></tr>';
         }).join('') +
@@ -153,8 +184,8 @@
         '</tbody></table></div>' +
         '<h3>Per day</h3><div class="scroll"><table><thead><tr><th>Day</th><th class="num">Started</th><th class="num">Finished</th><th class="num">Owed</th></tr></thead><tbody>' +
         r.days.map(function (d) { return '<tr><td class="mono">' + esc(d.day) + '</td><td class="num">' + num(d.started) + '</td><td class="num">' + num(d.finished) + '</td><td class="num">' + euros(d.revenueCents) + '</td></tr>'; }).join('') +
-        '</tbody></table></div>' +
-        '<p class="muted">BOLT shares only age group, gender and country, as totals. Groups with fewer than ' + r.minGroupSize + ' ' + unit + ' are added together so no one can be singled out. You never see who ' + (month ? 'joined' : 'watched') + '.</p>';
+        '</tbody></table></div>' + pollSection(r.poll, r.minGroupSize) +
+        '<p class="muted">BOLT shares only age group, gender and country, as totals. Groups with fewer than ' + r.minGroupSize + ' ' + unit + ' are added together so no one can be singled out. You never see who ' + (month ? 'joined' : r.campaign.kind === 'poll' ? 'answered or how any one person answered' : 'watched') + '.</p>';
       document.getElementById('back').addEventListener('click', campaigns);
       document.getElementById('range').addEventListener('submit', function (e) {
         e.preventDefault();

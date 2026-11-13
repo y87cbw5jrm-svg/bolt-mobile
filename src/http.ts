@@ -3,7 +3,7 @@ import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest }
 import type { Admin } from './admin.js';
 import type { CampaignPatch, Campaigns } from './campaigns.js';
 import { GENDERS, TARGETABLE_GENDERS, type Gender } from './core/campaigns.js';
-import { Bolt, BoltError, type CampaignInput } from './bolt.js';
+import { Bolt, BoltError } from './bolt.js';
 import type { Config } from './config.js';
 import type { PaymentEvent } from './core/subscription.js';
 import { safeEqual } from './core/tokens.js';
@@ -195,6 +195,37 @@ export function buildApp(
   // Sponsored months: a brand pays for a member's month of data. Joining starts a view of the brand's message;
   // completing it (POST /v1/me/views/:viewId/complete) starts the month.
   app.get('/v1/me/offers', async (req) => bolt.offers(member(req)));
+
+  // Sponsored polls: a few multiple-choice questions a brand pays for per answer. Answers only ever reach
+  // the brand as totals per age group, gender and country, after the poll closes.
+  app.get('/v1/me/polls', async (req) => bolt.polls(member(req)));
+  app.post(
+    '/v1/me/polls/:campaignId/start',
+    { schema: { params: { type: 'object', required: ['campaignId'], properties: { campaignId: { type: 'string', maxLength: 60 } } } } },
+    async (req, reply) => reply.status(201).send(bolt.startPoll(member(req), (req.params as { campaignId: string }).campaignId)),
+  );
+  app.post(
+    '/v1/me/views/:viewId/answers',
+    {
+      schema: {
+        params: { type: 'object', required: ['viewId'], properties: { viewId: { type: 'string', maxLength: 60 } } },
+        body: {
+          type: 'object',
+          required: ['viewToken', 'answers'],
+          additionalProperties: false,
+          properties: {
+            viewToken: { type: 'string', minLength: 1 },
+            answers: { type: 'array', items: { type: 'integer', minimum: 0, maximum: 10 }, minItems: 1, maxItems: 10 },
+          },
+        },
+      },
+    },
+    async (req) => {
+      const { viewId } = req.params as { viewId: string };
+      const { viewToken, answers } = req.body as { viewToken: string; answers: number[] };
+      return bolt.answerPoll(member(req), viewId, viewToken, answers);
+    },
+  );
   app.post(
     '/v1/me/offers/:campaignId/claim',
     { schema: { params: { type: 'object', required: ['campaignId'], properties: { campaignId: { type: 'string', maxLength: 60 } } } } },
@@ -373,7 +404,21 @@ export function buildApp(
       countries: { type: ['array', 'null'], items: { type: 'string', pattern: '^[A-Za-z]{2}$' }, maxItems: 50 },
       genders: { type: ['array', 'null'], items: { type: 'string', enum: [...TARGETABLE_GENDERS] }, maxItems: 3 },
       cpmCents: { type: 'integer', minimum: 0, maximum: 1_000_000 },
-      kind: { type: 'string', enum: ['views', 'month'] },
+      kind: { type: 'string', enum: ['views', 'month', 'poll'] },
+      pollPriceCents: { type: ['integer', 'null'], minimum: 1, maximum: 100_000 },
+      pollQuestions: {
+        type: ['array', 'null'],
+        maxItems: 10,
+        items: {
+          type: 'object',
+          required: ['text', 'options'],
+          additionalProperties: false,
+          properties: {
+            text: { type: 'string', minLength: 1, maxLength: 200 },
+            options: { type: 'array', minItems: 1, maxItems: 10, items: { type: 'string', minLength: 1, maxLength: 100 } },
+          },
+        },
+      },
       monthMb: { type: ['integer', 'null'], minimum: 100, maximum: 1_000_000 },
       monthPriceCents: { type: ['integer', 'null'], minimum: 1, maximum: 100_000 },
       startsAt: nullableDate,
@@ -413,10 +458,11 @@ export function buildApp(
 
     app.post(
       '/admin/api/campaigns',
-      { schema: { body: { type: 'object', required: ['sponsor', 'creativeUrl', 'durationSec', 'category'], additionalProperties: false, properties: campaignProps } } },
+      // A poll has no video: creativeUrl and durationSec are only required for messages and months (checked in Campaigns.create).
+      { schema: { body: { type: 'object', required: ['sponsor', 'category'], additionalProperties: false, properties: campaignProps } } },
       async (req, reply) => {
         const who = staff(req);
-        const created = campaigns.create(req.body as CampaignInput);
+        const created = campaigns.create(req.body as Parameters<Campaigns['create']>[0]);
         staffAccounts.record(who, 'campaign.created', created.id);
         return reply.status(201).send(created);
       },
@@ -552,6 +598,8 @@ function forSponsor(c: import('./campaigns.js').CampaignSummary) {
     cpmCents: c.cpmCents,
     monthMb: c.monthMb,
     monthPriceCents: c.monthPriceCents,
+    pollPriceCents: c.pollPriceCents,
+    questions: c.pollQuestions,
     startsAt: c.startsAt,
     endsAt: c.endsAt,
     maxViews: c.maxViews,

@@ -119,6 +119,14 @@ describe('API client', () => {
     assert.equal(last.init?.method, 'POST');
   });
 
+  it('sends one answer per poll question with the view token', async () => {
+    const api = createApi('http://bolt.test', () => 'tok', respond(200, { outcome: 'credited', mb: 233 }) as typeof fetch);
+    await api.answerPoll('view_a', 'vt', [2, 0]);
+    const last = calls.at(-1)!;
+    assert.equal(last.url, 'http://bolt.test/v1/me/views/view_a/answers');
+    assert.equal(last.init?.body, JSON.stringify({ viewToken: 'vt', answers: [2, 0] }));
+  });
+
   it('posts the view token to complete a message', async () => {
     const api = createApi('http://bolt.test', () => 'tok', respond(200, { outcome: 'credited', mb: 50 }) as typeof fetch);
     await api.completeView('view_a/b', 'vt');

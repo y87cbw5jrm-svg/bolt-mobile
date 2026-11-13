@@ -38,7 +38,12 @@ export class FakeNetwork implements NetworkGateway {
   down = false;
   readonly provisioned = new Map<string, { simId: string; msisdn: string; activationCode: string }>();
   private readonly appliedKeys = new Set<string>();
-  private seq = 0;
+  private seq: number;
+
+  /** `firstNumber`: where SIM and phone numbers start. The development server picks a random start, so a restart keeps a saved database's numbers unique. */
+  constructor(opts: { firstNumber?: number } = {}) {
+    this.seq = opts.firstNumber ?? 0;
+  }
 
   async provisionEsim(memberId: string) {
     this.check();

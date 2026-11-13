@@ -142,6 +142,11 @@ const en = {
     offerBody: (data: string, days: number, seconds: number) =>
       `${data} at full speed for ${days} days. Watch one ${seconds}-second message to join. Their messages come first that month.`,
     offerCta: (data: string) => `Join · ${data} free`,
+    pollsTitle: 'Quick polls',
+    pollCard: (sponsor: string, questions: number) => `${sponsor} asks ${questions === 1 ? 'one quick question' : `${questions} quick questions`}`,
+    pollBody: 'Your answers are anonymous: the brand only sees totals.',
+    pollCta: (data: string) => `Answer · +${data}`,
+    pollsDone: "That's today's polls. More tomorrow.",
     dataLeft: 'Sponsored data left',
     watch: (mb: number) => `Watch a sponsored message · +${mb} MB`,
     watchPlain: 'Watch a sponsored message',
@@ -175,6 +180,19 @@ const en = {
     notCredited: "This one didn't count. You can watch another.",
     placeholder: "Sponsor's video (placeholder)",
     premiumNoAds: "Premium members don't get sponsored messages.",
+  },
+  poll: {
+    label: (sponsor: string) => `Sponsored poll · ${sponsor}`,
+    loading: 'Getting the poll…',
+    anonymous: (sponsor: string) =>
+      `Your answers are anonymous. ${sponsor} only sees totals per age group, gender and country, after the poll closes. Never who answered what.`,
+    send: (data: string) => `Send answers · +${data}`,
+    readFirst: (seconds: number) => `You can send in ${seconds} s`,
+    credited: (data: string) => `+${data} added`,
+    thanks: 'Thanks for answering.',
+    dailyCap: "That's today's polls. More tomorrow.",
+    gone: "This poll isn't available any more.",
+    notCredited: "Your answers were sent, but this one didn't add data.",
   },
   premium: {
     title: 'BOLT premium',
@@ -347,6 +365,11 @@ const nl: Copy = {
     offerBody: (data: string, days: number, seconds: number) =>
       `${data} op volle snelheid, ${days} dagen lang. Kijk één bericht van ${seconds} seconden om mee te doen. Hun berichten komen die maand eerst.`,
     offerCta: (data: string) => `Doe mee · ${data} gratis`,
+    pollsTitle: 'Snelle polls',
+    pollCard: (sponsor: string, questions: number) => `${sponsor} stelt ${questions === 1 ? 'één korte vraag' : `${questions} korte vragen`}`,
+    pollBody: 'Je antwoorden zijn anoniem: het merk ziet alleen totalen.',
+    pollCta: (data: string) => `Beantwoorden · +${data}`,
+    pollsDone: 'Dat waren de polls van vandaag. Morgen meer.',
     dataLeft: 'Gesponsorde data over',
     watch: (mb: number) => `Kijk een gesponsord bericht · +${mb} MB`,
     watchPlain: 'Kijk een gesponsord bericht',
@@ -380,6 +403,19 @@ const nl: Copy = {
     notCredited: 'Deze telde niet mee. Je kunt een ander bericht kijken.',
     placeholder: 'Video van de sponsor (voorbeeld)',
     premiumNoAds: 'Premium-leden krijgen geen gesponsorde berichten.',
+  },
+  poll: {
+    label: (sponsor: string) => `Gesponsorde poll · ${sponsor}`,
+    loading: 'Poll ophalen…',
+    anonymous: (sponsor: string) =>
+      `Je antwoorden zijn anoniem. ${sponsor} ziet alleen totalen per leeftijdsgroep, gender en land, en pas als de poll is afgelopen. Nooit wie wat antwoordde.`,
+    send: (data: string) => `Antwoorden versturen · +${data}`,
+    readFirst: (seconds: number) => `Versturen kan over ${seconds} s`,
+    credited: (data: string) => `+${data} toegevoegd`,
+    thanks: 'Bedankt voor je antwoorden.',
+    dailyCap: 'Dat waren de polls van vandaag. Morgen meer.',
+    gone: 'Deze poll is niet meer beschikbaar.',
+    notCredited: 'Je antwoorden zijn verstuurd, maar deze leverde geen data op.',
   },
   premium: {
     title: 'BOLT premium',

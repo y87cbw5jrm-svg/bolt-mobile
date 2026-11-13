@@ -8,7 +8,9 @@ import {
   GENDERS,
   SPONSORED_MONTH_DAYS,
   type Campaign,
+  type CampaignKind,
   type Gender,
+  type PollQuestion,
   type Viewer,
 } from './core/campaigns.js';
 import { loginCodeSms, recoveryCodeSms, replacementRequestedSms, SMS, type Lang } from './core/messages.js';
@@ -82,7 +84,7 @@ export interface MemberStatus {
   rewardMbPerMessage: number;
 }
 
-type CreditSource = 'welcome' | 'courtesy' | 'admob' | 'direct' | 'sponsor_month';
+type CreditSource = 'welcome' | 'courtesy' | 'admob' | 'direct' | 'sponsor_month' | 'poll';
 type CreditOutcome = 'credited' | 'daily_cap' | 'not_eligible';
 
 /** A member as stored: personal fields sealed. */
@@ -150,9 +152,11 @@ export interface CampaignRow {
   target_countries: string | null;
   target_genders: string | null;
   sponsor_account_id: string | null;
-  kind: 'views' | 'month';
+  kind: CampaignKind;
   month_mb: number | null;
   month_price_cents: number | null;
+  poll_price_cents: number | null;
+  poll_questions: string | null;
 }
 
 export interface CampaignInput {
@@ -170,9 +174,11 @@ export interface CampaignInput {
   countries?: string[] | null;
   genders?: Gender[] | null;
   sponsorAccountId?: string | null;
-  kind?: 'views' | 'month';
+  kind?: CampaignKind;
   monthMb?: number | null;
   monthPriceCents?: number | null;
+  pollPriceCents?: number | null;
+  pollQuestions?: PollQuestion[] | null;
 }
 
 interface ViewRow {
@@ -212,6 +218,8 @@ export const toCampaign = (r: CampaignRow): Campaign => ({
   kind: r.kind,
   monthMb: r.month_mb,
   monthPriceCents: r.month_price_cents,
+  pollPriceCents: r.poll_price_cents,
+  pollQuestions: r.poll_questions ? (JSON.parse(r.poll_questions) as PollQuestion[]) : null,
 });
 
 export class Bolt {
@@ -541,6 +549,113 @@ export class Bolt {
     return next ?? null;
   }
 
+  // ---------------------------------------------------------- sponsored polls
+
+  /**
+   * Sponsored polls this member can answer now, and how many more they can answer today. Each
+   * gives what its price per answer pays for after the margin. Each poll can be answered once.
+   */
+  polls(memberId: string) {
+    const m = this.member(memberId);
+    if (!m.sim_id || this.status(memberId).plan === 'premium') return { leftToday: 0, polls: [] };
+    const leftToday = Math.max(0, this.config.dailyPollCap - this.pollsToday(memberId));
+    const answered = new Set(
+      (
+        this.db
+          .prepare('SELECT DISTINCT campaign_id FROM views WHERE member_id = ? AND completed_at IS NOT NULL')
+          .all(memberId) as { campaign_id: string }[]
+      ).map((r) => r.campaign_id),
+    );
+    const margin = this.freePlan.margin().marginPercent;
+    const polls = this.runningCampaignsFor(m, 'poll')
+      .filter((c) => !answered.has(c.id))
+      .map((c) => ({
+        id: c.id,
+        sponsor: c.sponsor,
+        questions: c.pollQuestions?.length ?? 0,
+        seconds: c.durationSec,
+        rewardMb: this.freePlan.rewardForPoll(c.pollPriceCents ?? 0, margin),
+      }))
+      .filter((p) => p.rewardMb > 0);
+    return { leftToday, polls };
+  }
+
+  /** Start answering a poll: returns its questions and a one-time token, like a message view. */
+  startPoll(memberId: string, campaignId: string) {
+    const m = this.member(memberId);
+    const { leftToday, polls } = this.polls(memberId);
+    if (m.sim_id && leftToday <= 0) throw new BoltError('daily_cap', 429, "You've answered today's polls. More tomorrow.");
+    const poll = polls.find((p) => p.id === campaignId);
+    const campaign = this.runningCampaignsFor(m, 'poll').find((c) => c.id === campaignId);
+    if (!poll || !campaign) throw new BoltError('poll_unavailable', 409, "This poll isn't available to you right now.");
+    const view = this.beginView(m, campaign, poll.rewardMb);
+    return {
+      viewId: view.viewId,
+      viewToken: view.viewToken,
+      sponsor: campaign.sponsor,
+      questions: campaign.pollQuestions ?? [],
+      minSeconds: campaign.durationSec,
+      rewardMb: poll.rewardMb,
+      expiresAt: view.expiresAt,
+    };
+  }
+
+  /**
+   * Finish a poll. The answers are added to anonymous totals (per question, choice, age group,
+   * gender and country) and never stored with the member; then the data is credited.
+   */
+  async answerPoll(memberId: string, viewId: string, viewToken: string, answers: number[]) {
+    const view = this.db.prepare('SELECT * FROM views WHERE id = ? AND member_id = ?').get(viewId, memberId) as ViewRow | undefined;
+    if (!view) throw new BoltError('unknown_view', 404, 'That poll was not found.');
+    if (!safeEqual(view.token_hash, hashToken(viewToken))) throw new BoltError('bad_view_token', 403, 'The poll token does not match.');
+    if (view.completed_at) throw new BoltError('already_completed', 409, 'You have already answered this poll.');
+    const campaign = toCampaign(this.db.prepare('SELECT * FROM campaigns WHERE id = ?').get(view.campaign_id) as unknown as CampaignRow);
+    const questions = campaign.pollQuestions;
+    if (campaign.kind !== 'poll' || !questions) throw new BoltError('not_a_poll', 400, 'That is not a poll.');
+    if (answers.length !== questions.length || answers.some((a, i) => !Number.isInteger(a) || a < 0 || a >= questions[i]!.options.length)) {
+      throw new BoltError('invalid_answers', 400, 'Pick one answer for every question.');
+    }
+    const elapsedMs = this.now().getTime() - Date.parse(view.started_at);
+    if (elapsedMs < view.duration_sec * 1000) throw new BoltError('too_early', 409, 'Take a moment to read the questions.');
+    if (elapsedMs > this.config.viewTokenTtlSec * 1000) throw new BoltError('view_expired', 410, 'This poll expired. Start it again.');
+
+    const now = this.now();
+    const result = transaction(this.db, () => {
+      if (this.pollsToday(memberId) >= this.config.dailyPollCap) {
+        throw new BoltError('daily_cap', 429, "You've answered today's polls. More tomorrow.");
+      }
+      const marked = this.db.prepare('UPDATE views SET completed_at = ? WHERE id = ? AND completed_at IS NULL').run(now.toISOString(), viewId);
+      if (Number(marked.changes) !== 1) throw new BoltError('already_completed', 409, 'You have already answered this poll.');
+      const member = this.member(memberId);
+      const viewer = this.viewer(member);
+      const band = ageBand(viewer.age);
+      // Only totals. Nothing here says who answered, when, or how they answered the other questions.
+      const add = this.db.prepare(
+        `INSERT INTO poll_answers (campaign_id, question, option, age_band, gender, country, count) VALUES (?, ?, ?, ?, ?, ?, 1)
+         ON CONFLICT (campaign_id, question, option, age_band, gender, country) DO UPDATE SET count = count + 1`,
+      );
+      answers.forEach((option, question) => add.run(campaign.id, question, option, band, viewer.gender, viewer.country));
+
+      const eligible = Boolean(member.sim_id) && !isPremium(this.premiumEnds(this.subscription(memberId)), now);
+      const mb = eligible ? view.reward_mb : 0;
+      this.insertCredit(memberId, `poll:${viewId}`, 'poll', eligible ? 'credited' : 'not_eligible', mb, now);
+      if (mb > 0) this.db.prepare('UPDATE members SET bucket_mb = bucket_mb + ?, bucket_updated_at = ? WHERE id = ?').run(mb, now.toISOString(), memberId);
+      this.countForSponsor(campaign.id, viewer, { started: 0, finished: 1, mb });
+      this.freePlan.pollAnswered(campaign.pollPriceCents ?? 0, mb);
+      return { outcome: eligible ? ('credited' as const) : ('not_eligible' as const), mb };
+    });
+    if (result.mb > 0) await this.reconcile(memberId);
+    return { ...result, status: this.status(memberId) };
+  }
+
+  private pollsToday(memberId: string): number {
+    return (
+      this.db
+        .prepare("SELECT COUNT(*) AS n FROM credits WHERE member_id = ? AND local_day = ? AND source = 'poll' AND outcome = 'credited'")
+        .get(memberId, this.today()) as { n: number }
+    ).n;
+  }
+
   // ------------------------------------------------------ sponsored months
 
   /** Sponsored months this member can join now. */
@@ -599,7 +714,7 @@ export class Bolt {
   }
 
   /** Campaigns of a kind that may be shown to this member now. */
-  private runningCampaignsFor(m: MemberRow, kind: 'views' | 'month'): Campaign[] {
+  private runningCampaignsFor(m: MemberRow, kind: CampaignKind): Campaign[] {
     const viewer = this.viewer(m);
     const finished = this.finishedViewsByCampaign();
     const now = this.now();
@@ -643,11 +758,11 @@ export class Bolt {
     if (elapsedMs < view.duration_sec * 1000) throw new BoltError('too_early', 409, "The message hasn't finished yet.");
     if (elapsedMs > this.config.viewTokenTtlSec * 1000) throw new BoltError('view_expired', 410, 'This message expired. Start a new one.');
 
+    const campaign = toCampaign(this.db.prepare('SELECT * FROM campaigns WHERE id = ?').get(view.campaign_id) as unknown as CampaignRow);
+    if (campaign.kind === 'poll') throw new BoltError('answers_required', 400, 'Answer the poll to finish it.');
+
     const marked = this.db.prepare('UPDATE views SET completed_at = ? WHERE id = ? AND completed_at IS NULL').run(this.now().toISOString(), viewId);
     if (Number(marked.changes) !== 1) throw new BoltError('already_completed', 409, 'This message has already been rewarded.');
-
-    const campaignRow = this.db.prepare('SELECT * FROM campaigns WHERE id = ?').get(view.campaign_id) as unknown as CampaignRow;
-    const campaign = toCampaign(campaignRow);
     const result =
       campaign.kind === 'month'
         ? await this.startSponsoredMonth(memberId, campaign, viewId)
@@ -943,8 +1058,8 @@ export class Bolt {
     this.db
       .prepare(
         `INSERT INTO campaigns (id, sponsor, creative_url, duration_sec, category, min_age, cpm_cents, starts_at, ends_at, max_views,
-           max_age, target_countries, target_genders, sponsor_account_id, kind, month_mb, month_price_cents)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           max_age, target_countries, target_genders, sponsor_account_id, kind, month_mb, month_price_cents, poll_price_cents, poll_questions)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -964,6 +1079,8 @@ export class Bolt {
         input.kind ?? 'views',
         input.kind === 'month' ? (input.monthMb ?? null) : null,
         input.kind === 'month' ? (input.monthPriceCents ?? null) : null,
+        input.kind === 'poll' ? (input.pollPriceCents ?? null) : null,
+        input.kind === 'poll' && input.pollQuestions ? JSON.stringify(input.pollQuestions) : null,
       );
     return { id };
   }
