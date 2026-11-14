@@ -156,6 +156,9 @@ const en = {
     watch: (mb: number) => `Watch a sponsored message · +${mb} MB`,
     watchPlain: 'Watch a sponsored message',
     adPending: 'Thanks! Your data is on its way.',
+    androidAdId:
+      "These ads come from Google. On Android, Google can see your phone's advertising ID and uses it to count ads and stop fraud. You can delete it: Settings → Google → Ads → Delete advertising ID.",
+    adSettings: 'Open ad settings',
     messagesLeft: (n: number) => (n === 1 ? '1 message left today' : `${n} messages left today`),
     capReached: "That's today's messages. More tomorrow.",
     goPremium: (price: string) => `Go premium · ${price} a month`,
@@ -385,6 +388,9 @@ const nl: Copy = {
     watch: (mb: number) => `Kijk een gesponsord bericht · +${mb} MB`,
     watchPlain: 'Kijk een gesponsord bericht',
     adPending: 'Bedankt! Je data komt eraan.',
+    androidAdId:
+      'Deze advertenties komen van Google. Op Android kan Google de advertentie-ID van je telefoon zien en gebruikt die om advertenties te tellen en fraude te stoppen. Je kunt hem verwijderen: Instellingen → Google → Advertenties → Advertentie-ID verwijderen.',
+    adSettings: 'Advertentie-instellingen openen',
     messagesLeft: (n: number) => (n === 1 ? 'Nog 1 bericht vandaag' : `Nog ${n} berichten vandaag`),
     capReached: 'Dat waren de berichten van vandaag. Morgen meer.',
     goPremium: (price: string) => `Neem premium · ${price} per maand`,

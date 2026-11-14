@@ -1,7 +1,7 @@
 import { Redirect, router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Offer, PollList } from '../lib/api';
-import { Pressable, View } from 'react-native';
+import { Linking, Platform, Pressable, View } from 'react-native';
 import { Button, Card, Logo, Meter, Notice, Row, Screen, Txt } from '../components/ui';
 import { adsAvailable, showRewardedAd } from '../lib/ads';
 import { formatDay, formatDayTime, formatEuros, formatMb } from '../lib/format';
@@ -51,6 +51,15 @@ export default function Home() {
     askedNotifications.current = true;
     void enableNotifications();
   }, [session?.esimInstalled, status, enableNotifications]);
+
+  /** Android's own ad settings, where the advertising ID can be deleted. Falls back to the app's settings. */
+  async function openAdSettings() {
+    try {
+      await Linking.sendIntent('com.google.android.gms.settings.ADS_PRIVACY');
+    } catch {
+      await Linking.openSettings().catch(() => undefined);
+    }
+  }
 
   /** Show an ad-network ad. Google tells BOLT's server when it was watched; the data follows a moment later. */
   async function watchAd() {
@@ -234,6 +243,16 @@ export default function Home() {
             {status.messagesLeftToday > 0 ? t.home.messagesLeft(status.messagesLeftToday) : t.home.capReached}
           </Txt>
           {adNote ? <Notice>{adNote}</Notice> : null}
+          {useAdNetwork && Platform.OS === 'android' ? (
+            <Notice>
+              <Txt variant="small">{t.home.androidAdId}</Txt>
+              <Pressable accessibilityRole="link" hitSlop={8} onPress={() => void openAdSettings()}>
+                <Txt variant="small" style={{ textDecorationLine: 'underline', marginTop: 6 }}>
+                  {t.home.adSettings}
+                </Txt>
+              </Pressable>
+            </Notice>
+          ) : null}
         </View>
       ) : null}
 
