@@ -38,6 +38,17 @@ describe('joining', () => {
     const m = await h.join(14, { parentalConsentRef: 'consent-ref-001' });
     const me = (await h.app.inject({ method: 'GET', url: '/v1/me', headers: m.auth })).json();
     assert.equal(me.isMinor, true);
+    // Under the Dutch age of consent, ad networks treat the member as a child.
+    assert.equal(me.adAge, 'child');
+  });
+
+  it('tells the app how ad networks treat the member: 16 and 17 as teens', async () => {
+    const h = harness();
+    const adAge = async (age: number) => {
+      const m = await h.join(age);
+      return (await h.app.inject({ method: 'GET', url: '/v1/me', headers: m.auth })).json().adAge;
+    };
+    assert.deepEqual([await adAge(16), await adAge(17), await adAge(18), await adAge(30)], ['teen', 'teen', 'adult', 'adult']);
   });
 
   it('rejects impossible birth dates', async () => {

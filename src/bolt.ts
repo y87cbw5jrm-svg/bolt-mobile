@@ -1,7 +1,7 @@
 import { randomInt } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Config } from './config.js';
-import { ADULT_AGE, ageOn, checkAge, isValidDate, localDate } from './core/age.js';
+import { ADULT_AGE, adAgeOf, ageOn, checkAge, isValidDate, localDate, type AdAge } from './core/age.js';
 import {
   ageBand,
   campaignState,
@@ -91,6 +91,8 @@ export interface MemberStatus {
   /** A brand paying for this member's data for a week (at 1 Mbit/s, like all free data), until endsAt. */
   sponsoredWeek: { sponsor: string; endsAt: string } | null;
   isMinor: boolean;
+  /** How ad networks treat this member: Google's age treatment in the app. */
+  adAge: AdAge;
   messagesLeftToday: number;
   /** Data one finished sponsored message adds, for the app's button. */
   rewardMbPerMessage: number;
@@ -578,6 +580,7 @@ export class Bolt {
       replacement: this.waitingReplacement(memberId),
       sponsoredWeek: week ? { sponsor: week.sponsor, endsAt: week.endsAt } : null,
       isMinor: ageOn(m.birth_date, this.today()) < ADULT_AGE,
+      adAge: adAgeOf(ageOn(m.birth_date, this.today())),
       messagesLeftToday: premium || !hasSim ? 0 : Math.max(0, this.config.dailyMessageCap - this.adCreditsToday(memberId)),
       // What the next message would give: it depends on what its sponsor pays.
       rewardMbPerMessage: premium || !hasSim ? 0 : (this.nextMessage(m)?.rewardMb ?? 0),

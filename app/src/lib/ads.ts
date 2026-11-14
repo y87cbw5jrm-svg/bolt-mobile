@@ -1,11 +1,21 @@
 import { Platform } from 'react-native';
-import mobileAds, { AdEventType, AdsConsent, MaxAdContentRating, RewardedAd, RewardedAdEventType, TestIds } from 'react-native-google-mobile-ads';
+import mobileAds, {
+  AdEventType,
+  AdsConsent,
+  AgeRestrictedTreatment,
+  MaxAdContentRating,
+  RewardedAd,
+  RewardedAdEventType,
+  TestIds,
+} from 'react-native-google-mobile-ads';
+import type { MemberStatus } from './api';
 
 /**
  * AdMob rewarded ads: the ad network finds the advertisers, so BOLT doesn't have to.
  *
  * - Non-personalised only: AdMob doesn't build a profile from BOLT's members.
- * - Under-18s are flagged (under the age of consent), and content is limited to rating T.
+ * - Google's age treatment: 16–17-year-olds as teens, under-16s (if ever allowed) as children, the age of
+ *   consent in the Netherlands being 16. Content is limited to rating T for everyone.
  * - The data is credited by BOLT's server when Google calls it back (server-side verification,
  *   with the member id as user id), never by the app. The app only shows the ad.
  */
@@ -14,18 +24,26 @@ const UNIT = Platform.select({
   android: process.env.EXPO_PUBLIC_ADMOB_REWARDED_ANDROID,
 });
 
-let ready: Promise<boolean> | null = null;
+type AdAge = MemberStatus['adAge'];
+const TREATMENT: Record<AdAge, AgeRestrictedTreatment> = {
+  child: AgeRestrictedTreatment.CHILD,
+  teen: AgeRestrictedTreatment.TEEN,
+  adult: AgeRestrictedTreatment.UNSPECIFIED,
+};
 
-/** Ask for consent where the law needs it (Google's consent form), then start the SDK. Once per launch. */
-function prepare(isMinor: boolean): Promise<boolean> {
-  ready ??= (async () => {
+let ready: { adAge: AdAge; done: Promise<boolean> } | null = null;
+
+/** Ask for consent where the law needs it (Google's consent form), then start the SDK. Once per launch and member age. */
+function prepare(adAge: AdAge): Promise<boolean> {
+  if (ready?.adAge === adAge) return ready.done;
+  const done = (async () => {
     try {
-      await AdsConsent.requestInfoUpdate({ tagForUnderAgeOfConsent: isMinor });
+      // Under the age of consent a parent decides, so Google doesn't ask the member.
+      await AdsConsent.requestInfoUpdate({ tagForUnderAgeOfConsent: adAge === 'child' });
       const info = await AdsConsent.loadAndShowConsentFormIfRequired();
       await mobileAds().setRequestConfiguration({
         maxAdContentRating: MaxAdContentRating.T,
-        tagForUnderAgeOfConsent: isMinor,
-        tagForChildDirectedTreatment: false,
+        ageRestrictedTreatment: TREATMENT[adAge],
       });
       await mobileAds().initialize();
       return info.canRequestAds;
@@ -34,7 +52,8 @@ function prepare(isMinor: boolean): Promise<boolean> {
       return false;
     }
   })();
-  return ready;
+  ready = { adAge, done };
+  return done;
 }
 
 /** Whether ad-network ads can be shown on this phone at all. */
@@ -49,9 +68,9 @@ export type AdOutcome = 'earned' | 'closed' | 'unavailable';
  * `ticket` is a one-time value from BOLT for this ad only. Google sends it back to BOLT in its callback, so it never
  * gets the member id or anything else that stays the same from one ad to the next.
  */
-export async function showRewardedAd(ticket: string, isMinor: boolean): Promise<AdOutcome> {
+export async function showRewardedAd(ticket: string, adAge: AdAge): Promise<AdOutcome> {
   const unit = UNIT ?? (__DEV__ ? TestIds.REWARDED : null);
-  if (!unit || !(await prepare(isMinor))) return 'unavailable';
+  if (!unit || !(await prepare(adAge))) return 'unavailable';
   const ad = RewardedAd.createForAdRequest(unit, {
     requestNonPersonalizedAdsOnly: true,
     serverSideVerificationOptions: { userId: ticket },

@@ -2,6 +2,16 @@
 export const DIGITAL_CONSENT_AGE = 16;
 export const ADULT_AGE = 18;
 
+/**
+ * How ad networks have to treat a member. Under the age of digital consent: as a child (no personalised ads,
+ * no outside ad vendors, a parent decides). Under 18: as a teen (no personalised ads, teen protections).
+ */
+export type AdAge = 'child' | 'teen' | 'adult';
+export function adAgeOf(age: number): AdAge {
+  if (age < DIGITAL_CONSENT_AGE) return 'child';
+  return age < ADULT_AGE ? 'teen' : 'adult';
+}
+
 /** Calendar date (YYYY-MM-DD) of an instant in the given time zone. */
 export function localDate(now: Date, timeZone: string): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);

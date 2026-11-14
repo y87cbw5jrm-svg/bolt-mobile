@@ -43,6 +43,8 @@ export interface MemberStatus {
   /** A brand paying for this member's data for a week, until endsAt. */
   sponsoredWeek: { sponsor: string; endsAt: string } | null;
   isMinor: boolean;
+  /** How ad networks treat this member: under 16 as a child, 16–17 as a teen. */
+  adAge: 'child' | 'teen' | 'adult';
   messagesLeftToday: number;
   rewardMbPerMessage: number;
   /** Data one ad-network (AdMob) ad adds. 0 when there are none. */

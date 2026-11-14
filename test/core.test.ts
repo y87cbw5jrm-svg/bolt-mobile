@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { ageOn, checkAge, isValidDate, localDate } from '../src/core/age.js';
+import { adAgeOf, ageOn, checkAge, isValidDate, localDate } from '../src/core/age.js';
 import { eligibleFor } from '../src/core/campaigns.js';
 import { decideProfile, PROFILES } from '../src/core/policy.js';
 import { applyPaymentEvent, premiumEndsAt, type Subscription } from '../src/core/subscription.js';
@@ -122,6 +122,10 @@ describe('age rules', () => {
     assert.deepEqual(checkAge('2012-01-01', '2026-11-11', 13, false), { allowed: false, age: 14, reason: 'parental_consent_required' });
     assert.deepEqual(checkAge('2012-01-01', '2026-11-11', 13, true), { allowed: true, age: 14, isMinor: true });
     assert.deepEqual(checkAge('2000-01-01', '2026-11-11', 16, false), { allowed: true, age: 26, isMinor: false });
+  });
+
+  it('treats under-16s as children and 16-17 as teens for ads', () => {
+    assert.deepEqual([13, 15, 16, 17, 18].map(adAgeOf), ['child', 'child', 'teen', 'teen', 'adult']);
   });
 
   it('uses Amsterdam days for daily limits', () => {
