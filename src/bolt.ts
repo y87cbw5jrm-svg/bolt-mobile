@@ -69,8 +69,8 @@ export interface MemberStatus {
   bucketMb: number;
   /** Data used at the 32 kbit/s floor that the next data the member earns pays back first, in MB. */
   floorOwedMb: number;
-  /** Polls: attention checks still allowed to go wrong before polls stop, and whether they have stopped. */
-  polls: { strikesLeft: number; blocked: boolean };
+  /** Polls: attention checks that may still go wrong before polls switch off, and until when they're off. */
+  polls: { strikesLeft: number; blocked: boolean; blockedUntil: string | null };
   /** End of the paid period. Premium can run a few days past it while a renewal settles. */
   premiumUntil: string | null;
   renewalPending: boolean;
@@ -106,7 +106,7 @@ interface StoredMember {
   bucket_mb: number;
   floor_owed_kb: number;
   poll_strikes: number;
-  polls_blocked_at: string | null;
+  polls_blocked_until: string | null;
   bucket_updated_at: string;
   applied_profile: Profile | null;
   created_at: string;
@@ -128,7 +128,7 @@ interface MemberRow {
   bucket_mb: number;
   floor_owed_kb: number;
   poll_strikes: number;
-  polls_blocked_at: string | null;
+  polls_blocked_until: string | null;
   bucket_updated_at: string;
   applied_profile: Profile | null;
   created_at: string;
@@ -539,7 +539,7 @@ export class Bolt {
       // What the member can use at full or 1 Mbit/s speed: the hidden 32 kbit/s reserve isn't shown.
       bucketMb: Math.max(0, m.bucket_mb - this.config.floorReserveMb),
       floorOwedMb: Math.ceil(m.floor_owed_kb / 1000),
-      polls: this.pollStanding(m),
+      polls: (({ strikesLeft, blocked, blockedUntil }) => ({ strikesLeft, blocked, blockedUntil }))(this.pollStanding(m)),
       premiumUntil: premium ? (sub?.paidThrough ?? null) : null,
       renewalPending: premium && sub?.paidThrough != null && Date.parse(sub.paidThrough) <= this.now().getTime(),
       subscription: sub?.status ?? null,
@@ -594,10 +594,11 @@ export class Bolt {
    * Sponsored polls this member can answer now, and how many more they can answer today. Each
    * gives what its price per answer pays for after the margin. Each poll can be answered once.
    */
-  polls(memberId: string): { leftToday: number; blocked: boolean; polls: PollOffer[] } {
+  polls(memberId: string): { leftToday: number; blocked: boolean; blockedUntil: string | null; polls: PollOffer[] } {
     const m = this.member(memberId);
-    if (m.polls_blocked_at) return { leftToday: 0, blocked: true, polls: [] };
-    if (!m.sim_id || this.status(memberId).plan === 'premium') return { leftToday: 0, blocked: false, polls: [] };
+    const standing = this.pollStanding(m);
+    if (standing.blocked) return { leftToday: 0, blocked: true, blockedUntil: standing.blockedUntil, polls: [] };
+    if (!m.sim_id || this.status(memberId).plan === 'premium') return { leftToday: 0, blocked: false, blockedUntil: null, polls: [] };
     const leftToday = Math.max(0, this.config.dailyPollCap - this.pollsToday(memberId));
     const answered = new Set(
       (
@@ -617,18 +618,24 @@ export class Bolt {
         rewardMb: this.freePlan.rewardForPoll(c.pollPriceCents ?? 0, margin),
       }))
       .filter((p) => p.rewardMb > 0);
-    return { leftToday, blocked: false, polls };
+    return { leftToday, blocked: false, blockedUntil: null, polls };
   }
 
-  /** How many attention checks a member may still get wrong, and whether polls have stopped for them. */
+  /**
+   * Where a member stands with polls: how many attention checks they may still get wrong, and until when
+   * polls are off. Once that time has passed, polls are back and the count starts again from zero.
+   */
   private pollStanding(m: MemberRow) {
-    return { strikesLeft: Math.max(0, this.config.pollStrikeLimit - m.poll_strikes), blocked: m.polls_blocked_at !== null };
+    const until = m.polls_blocked_until;
+    if (until && Date.parse(until) > this.now().getTime()) return { strikes: m.poll_strikes, strikesLeft: 0, blocked: true, blockedUntil: until };
+    const strikes = until ? 0 : m.poll_strikes;
+    return { strikes, strikesLeft: Math.max(0, this.config.pollStrikeLimit - strikes), blocked: false, blockedUntil: null };
   }
 
   /** Staff: give a member polls back after a mistaken block. Their strikes start again from zero. */
   restorePolls(memberId: string) {
     this.member(memberId);
-    this.db.prepare('UPDATE members SET poll_strikes = 0, polls_blocked_at = NULL WHERE id = ?').run(memberId);
+    this.db.prepare('UPDATE members SET poll_strikes = 0, polls_blocked_until = NULL WHERE id = ?').run(memberId);
     this.logEvent(memberId, 'polls.restored', {});
     return this.status(memberId);
   }
@@ -637,7 +644,7 @@ export class Bolt {
   startPoll(memberId: string, campaignId: string) {
     const m = this.member(memberId);
     const { leftToday, blocked, polls } = this.polls(memberId);
-    if (blocked) throw new BoltError('polls_blocked', 403, 'Polls are off for your account: answers showed the questions weren\'t read.');
+    if (blocked) throw new BoltError('polls_blocked', 403, "Polls are off for a day: answers showed the questions weren't read.");
     if (m.sim_id && leftToday <= 0) throw new BoltError('daily_cap', 429, "You've answered today's polls. More tomorrow.");
     const poll = polls.find((p) => p.id === campaignId);
     const campaign = this.runningCampaignsFor(m, 'poll').find((c) => c.id === campaignId);
@@ -676,7 +683,7 @@ export class Bolt {
 
     const now = this.now();
     const result = transaction(this.db, () => {
-      if (this.member(memberId).polls_blocked_at) throw new BoltError('polls_blocked', 403, "Polls are off for your account: answers showed the questions weren't read.");
+      if (this.pollStanding(this.member(memberId)).blocked) throw new BoltError('polls_blocked', 403, "Polls are off for a day: answers showed the questions weren't read.");
       if (this.pollsToday(memberId) >= this.config.dailyPollCap) {
         throw new BoltError('daily_cap', 429, "You've answered today's polls. More tomorrow.");
       }
@@ -685,15 +692,13 @@ export class Bolt {
       const member = this.member(memberId);
 
       // An attention check answered wrong: the answers aren't counted, the brand doesn't pay, the member gets
-      // no data and a strike. At the limit, polls stop for them. Only the count is kept, never the answers.
+      // no data and a strike. At the limit, polls switch off for a day. Only the count is kept, never the answers.
       if (!passesChecks(questions, answers)) {
-        const strikes = member.poll_strikes + 1;
-        const block = strikes >= this.config.pollStrikeLimit;
-        this.db
-          .prepare('UPDATE members SET poll_strikes = ?, polls_blocked_at = COALESCE(polls_blocked_at, ?) WHERE id = ?')
-          .run(strikes, block ? now.toISOString() : null, memberId);
-        this.logEvent(memberId, block ? 'polls.blocked' : 'poll.check_failed', {});
-        return { outcome: block ? ('polls_blocked' as const) : ('failed_check' as const), mb: 0, keptMb: 0 };
+        const strikes = this.pollStanding(member).strikes + 1;
+        const until = strikes >= this.config.pollStrikeLimit ? new Date(now.getTime() + this.config.pollBlockHours * 3_600_000).toISOString() : null;
+        this.db.prepare('UPDATE members SET poll_strikes = ?, polls_blocked_until = ? WHERE id = ?').run(strikes, until, memberId);
+        this.logEvent(memberId, until ? 'polls.paused' : 'poll.check_failed', until ? { until } : {});
+        return { outcome: until ? ('polls_blocked' as const) : ('failed_check' as const), mb: 0, keptMb: 0 };
       }
       const viewer = this.viewer(member);
       const band = ageBand(viewer.age);
@@ -719,7 +724,7 @@ export class Bolt {
     });
     if (result.mb + result.keptMb > 0) await this.reconcile(memberId);
     const status = this.status(memberId);
-    return { ...result, strikesLeft: status.polls.strikesLeft, status };
+    return { ...result, strikesLeft: status.polls.strikesLeft, blockedUntil: status.polls.blockedUntil, status };
   }
 
   private pollsToday(memberId: string): number {
@@ -1318,7 +1323,7 @@ export class Bolt {
       bucket_mb: row.bucket_mb,
       floor_owed_kb: row.floor_owed_kb,
       poll_strikes: row.poll_strikes,
-      polls_blocked_at: row.polls_blocked_at,
+      polls_blocked_until: row.polls_blocked_until,
       bucket_updated_at: row.bucket_updated_at,
       applied_profile: row.applied_profile,
       created_at: row.created_at,

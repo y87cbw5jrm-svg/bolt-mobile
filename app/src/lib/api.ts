@@ -27,8 +27,8 @@ export interface MemberStatus {
   bucketMb: number;
   /** Data used at the 32 kbit/s floor, paid back first from the next data the member earns. In MB. */
   floorOwedMb: number;
-  /** Polls: attention checks that may still go wrong before polls stop, and whether they have. */
-  polls: { strikesLeft: number; blocked: boolean };
+  /** Polls: attention checks that may still go wrong before polls switch off for a day, and until when they're off. */
+  polls: { strikesLeft: number; blocked: boolean; blockedUntil: string | null };
   premiumUntil: string | null;
   renewalPending: boolean;
   subscription: SubscriptionStatus | null;
@@ -125,8 +125,9 @@ export interface PollSummary {
 export interface PollList {
   /** Polls the member can still answer today. */
   leftToday: number;
-  /** Polls are off for this member: they got too many attention checks wrong. */
+  /** Polls are off for this member until blockedUntil: they got too many attention checks wrong. */
   blocked: boolean;
+  blockedUntil: string | null;
   polls: PollSummary[];
 }
 
@@ -150,10 +151,11 @@ export interface CreditResult {
   status: MemberStatus;
 }
 
-/** A poll's answers: credited like a message, or an attention check gone wrong (no data, a strike; at the limit, polls stop). */
+/** A poll's answers: credited like a message, or an attention check gone wrong (no data, a strike; at the limit, polls are off for a day). */
 export type PollResult = Omit<CreditResult, 'outcome'> & {
   outcome: CreditResult['outcome'] | 'failed_check' | 'polls_blocked';
   strikesLeft: number;
+  blockedUntil: string | null;
 };
 
 export interface PremiumStart {

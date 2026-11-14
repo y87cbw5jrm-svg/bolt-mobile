@@ -250,6 +250,7 @@ export function buildApp(
         mb: result.mb,
         keptMb: result.keptMb,
         strikesLeft: result.strikesLeft,
+        blockedUntil: result.blockedUntil,
         profile: status.profile,
         bucketMb: status.bucketMb,
         floorOwedMb: status.floorOwedMb,
@@ -567,7 +568,7 @@ export function buildApp(
       return detail;
     });
 
-    // Give a member polls back after a block that was a mistake (they explained it to support).
+    // Switch a member's polls back on before the day is over, after a block that was a mistake.
     app.post('/admin/api/members/:id/restore-polls', async (req) => {
       const who = staff(req);
       const { id } = req.params as { id: string };

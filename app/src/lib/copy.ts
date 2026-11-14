@@ -205,10 +205,11 @@ const en = {
     gone: "This poll isn't available any more.",
     notCredited: "Your answers were sent, but this one didn't add data.",
     honest: (left: number) =>
-      `Answer truthfully. Some polls have a question that checks you're reading. A wrong answer there gives no data, and ${left === 1 ? 'one more' : left} wrong means you lose polls.`,
+      `Answer truthfully. Some polls have a question that checks you're reading. A wrong answer there gives no data. ${left === 1 ? 'One more' : `${left} wrong answers`} and polls switch off for a day.`,
     failedCheck: (left: number) =>
-      `One answer showed you didn't read the question, so this poll gives no data. ${left === 1 ? 'One more' : `${left} more`} and you lose polls.`,
-    blocked: "Polls are off for your account: answers showed the questions weren't read. Think that's a mistake? Contact BOLT support.",
+      `One answer showed you didn't read the question, so this poll gives no data. ${left === 1 ? 'One more' : `${left} more`} and polls switch off for a day.`,
+    blocked: (until: string | null) =>
+      `Polls are off${until ? ` until ${until}` : ' for a day'}: answers showed the questions weren't read. Then they switch back on by themselves.`,
   },
   premium: {
     title: 'BOLT premium',
@@ -444,10 +445,11 @@ const nl: Copy = {
     gone: 'Deze poll is niet meer beschikbaar.',
     notCredited: 'Je antwoorden zijn verstuurd, maar deze leverde geen data op.',
     honest: (left: number) =>
-      `Antwoord eerlijk. Sommige polls hebben een vraag die checkt of je leest. Een fout antwoord daar levert geen data op, en ${left === 1 ? 'nog één fout' : `${left} fouten`} betekent dat je polls kwijtraakt.`,
+      `Antwoord eerlijk. Sommige polls hebben een vraag die checkt of je leest. Een fout antwoord daar levert geen data op. ${left === 1 ? 'Nog één' : `${left} fouten`} en polls gaan een dag uit.`,
     failedCheck: (left: number) =>
-      `Eén antwoord liet zien dat je de vraag niet las, dus deze poll levert geen data op. Nog ${left === 1 ? 'één' : left} en je raakt polls kwijt.`,
-    blocked: 'Polls staan uit voor je account: antwoorden lieten zien dat de vragen niet gelezen werden. Denk je dat dit niet klopt? Neem contact op met BOLT.',
+      `Eén antwoord liet zien dat je de vraag niet las, dus deze poll levert geen data op. Nog ${left === 1 ? 'één' : left} en polls gaan een dag uit.`,
+    blocked: (until: string | null) =>
+      `Polls staan uit${until ? ` tot ${until}` : ' voor een dag'}: antwoorden lieten zien dat de vragen niet gelezen werden. Daarna gaan ze vanzelf weer aan.`,
   },
   premium: {
     title: 'BOLT premium',

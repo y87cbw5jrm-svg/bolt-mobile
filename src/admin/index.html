@@ -280,7 +280,7 @@
         '<label data-kind="month" hidden>Data per member (GB, 30 days at full speed)<input name="monthGb" type="number" min="0.1" step="0.1" value="2"></label>' +
         '<label data-kind="month" hidden>€ per member who joins (at least ' + euros(minimum.monthCentsPerGb) + ' per GB)<input name="monthPrice" type="number" min="0.01" step="0.01" value="5.00"></label>' +
         '<label data-kind="poll" hidden>€ per answer (at least ' + euros(minimum.pollCents) + ')<input name="pollPrice" type="number" min="0.01" step="0.01" value="0.50"></label>' +
-        '<label data-kind="poll" hidden style="grid-column:1/-1">Questions: one per line, then its choices, split by |. For one attention check, put * before its right choice: members who pick another get no data and a strike, and the brand doesn\'t pay for or see it.<textarea name="pollQuestions" rows="5" data-req="1" ' +
+        '<label data-kind="poll" hidden style="grid-column:1/-1">Questions: one per line, then its choices, split by |. For one attention check, put * before its right choice: members who pick another get no data and a strike (three switch their polls off for a day), and the brand doesn\'t pay for or see it.<textarea name="pollQuestions" rows="5" data-req="1" ' +
         'placeholder="How do you get to school or work? | Bike | Bus or train | Walk | Other&#10;To show you\'re reading, pick Crisps | Fruit | *Crisps | Chocolate&#10;Which snack do you like most? | Fruit | Crisps | Chocolate"></textarea></label>' +
         '<label>Starts (optional)<input name="startsAt" type="date"></label>' +
         '<label>Ends (optional)<input name="endsAt" type="date"></label>' +
@@ -445,7 +445,7 @@
         '<dt>Passkeys</dt><dd>' + num(s.passkeys) + '</dd>' +
         '<dt>Notifications</dt><dd>' + (s.notifications ? 'on' : 'off') + '</dd>' +
         '<dt>Data left</dt><dd>' + num(s.bucketMb) + ' MB</dd>' +
-        '<dt>Polls</dt><dd>' + (s.polls.blocked ? 'off: attention checks failed <button class="btn ghost" id="restore-polls">Give polls back</button>' : 'on, ' + num(s.polls.strikesLeft) + ' failed check(s) left') + '</dd>' +
+        '<dt>Polls</dt><dd>' + (s.polls.blocked ? 'off until ' + esc(String(s.polls.blockedUntil).replace('T', ' ').slice(0, 16)) + ' UTC: attention checks wrong <button class="btn ghost" id="restore-polls">Switch polls back on</button>' : 'on, ' + num(s.polls.strikesLeft) + ' wrong check(s) left before a day off') + '</dd>' +
         '<dt>Subscription</dt><dd>' + esc(s.subscription || 'none') + (s.premiumUntil ? ', paid until ' + day(s.premiumUntil) : '') + '</dd>' +
         '<dt>Under 18</dt><dd>' + (s.isMinor ? 'yes' : 'no') + '</dd>' +
         '<dt>Network in sync</dt><dd>' + (s.networkSynced ? 'yes' : 'no, retrying') + '</dd></dl></div>' +

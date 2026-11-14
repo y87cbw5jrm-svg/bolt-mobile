@@ -145,7 +145,7 @@ describe('the 32 kbit/s floor', () => {
 
     const list = await h.app.inject({ method: 'GET', url: '/v1/me/polls', headers: m.auth });
     const { start, done } = await answerPoll(h, m, pollId, true);
-    assert.deepEqual(Object.keys(done.json()).sort(), ['bucketMb', 'floorOwedMb', 'keptMb', 'mb', 'outcome', 'profile', 'strikesLeft']);
+    assert.deepEqual(Object.keys(done.json()).sort(), ['blockedUntil', 'bucketMb', 'floorOwedMb', 'keptMb', 'mb', 'outcome', 'profile', 'strikesLeft']);
     assert.equal(done.json().profile, 'FREE_1M');
 
     // What comes back over the air: bodies plus headers, for all three calls. The requests the phone sends are

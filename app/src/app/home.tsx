@@ -14,7 +14,7 @@ export default function Home() {
   const { colors } = usePalette();
   const [refreshing, setRefreshing] = useState(false);
   const [offers, setOffers] = useState<Offer[]>([]);
-  const [polls, setPolls] = useState<PollList>({ leftToday: 0, blocked: false, polls: [] });
+  const [polls, setPolls] = useState<PollList>({ leftToday: 0, blocked: false, blockedUntil: null, polls: [] });
   const [adBusy, setAdBusy] = useState(false);
   const [adNote, setAdNote] = useState<string | null>(null);
 
@@ -233,7 +233,9 @@ export default function Home() {
         </View>
       ) : null}
 
-      {status && !premium && polls.blocked ? <Notice tone="bad">{t.poll.blocked}</Notice> : null}
+      {status && !premium && polls.blocked ? (
+        <Notice tone="bad">{t.poll.blocked(polls.blockedUntil ? formatDayTime(polls.blockedUntil, lang) : null)}</Notice>
+      ) : null}
 
       {status && !premium && !videos ? <Notice>{t.home.videosWifiOnly}</Notice> : null}
 
