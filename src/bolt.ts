@@ -1,7 +1,7 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Config } from './config.js';
-import { ADULT_AGE, adAgeOf, ageOn, checkAge, DIGITAL_CONSENT_AGE, isValidDate, localDate, type AdAge } from './core/age.js';
+import { ADULT_AGE, adAgeOf, ageGroupOf, ageOn, checkAge, DIGITAL_CONSENT_AGE, isValidDate, localDate, youngerLimit, type AdAge } from './core/age.js';
 import {
   ageBand,
   campaignRevenueCents,
@@ -371,6 +371,18 @@ export class Bolt {
 
   // ---------------------------------------------------------- parents
 
+  /** Sponsored messages (BOLT's own and ad-network ads) this member can watch per day: fewer for younger members. */
+  private messageCap(m: MemberRow): number {
+    const c = this.config;
+    return youngerLimit(ageGroupOf(ageOn(m.birth_date, this.today())), { adult: c.dailyMessageCap, under18: c.dailyMessageCapUnder18, under16: c.dailyMessageCapUnder16 });
+  }
+
+  /** Polls this member can answer per day: fewer for younger members. */
+  private pollCap(m: MemberRow): number {
+    const c = this.config;
+    return youngerLimit(ageGroupOf(ageOn(m.birth_date, this.today())), { adult: c.dailyPollCap, under18: c.dailyPollCapUnder18, under16: c.dailyPollCapUnder16 });
+  }
+
   /** Under the age of digital consent (16 in the Netherlands): a parent has to agree before BOLT starts. */
   private needsParent(m: MemberRow): boolean {
     return ageOn(m.birth_date, this.today()) < DIGITAL_CONSENT_AGE;
@@ -409,6 +421,9 @@ export class Bolt {
     const m = this.member(this.memberForParentToken(token));
     return {
       age: ageOn(m.birth_date, this.today()),
+      // The limits that apply to their child, so the page states them as they are.
+      dailyMessages: this.messageCap(m),
+      dailyPolls: this.pollCap(m),
       consentGiven: m.parent_consent_at !== null,
       consentedAt: m.parent_consent_at,
       esimPriceCents: this.config.esimPriceCents,
@@ -702,7 +717,7 @@ export class Bolt {
       isMinor: ageOn(m.birth_date, this.today()) < ADULT_AGE,
       parentConsent: this.needsParent(m) ? (m.parent_consent_at ? 'given' : 'needed') : null,
       adAge: adAgeOf(ageOn(m.birth_date, this.today())),
-      messagesLeftToday: premium || !hasSim ? 0 : Math.max(0, this.config.dailyMessageCap - this.adCreditsToday(memberId)),
+      messagesLeftToday: premium || !hasSim ? 0 : Math.max(0, this.messageCap(m) - this.adCreditsToday(memberId)),
       // What the next message would give: it depends on what its sponsor pays.
       rewardMbPerMessage: premium || !hasSim ? 0 : (this.nextMessage(m)?.rewardMb ?? 0),
       adRewardMb: premium || !hasSim || this.config.admobAdUnits.length === 0 ? 0 : this.freePlan.admobReward(),
@@ -718,7 +733,7 @@ export class Bolt {
     const st = this.status(memberId);
     if (st.profile === 'PREMIUM_MAX') throw new BoltError('premium_member', 409, "No sponsored messages while you have premium data left.");
     if (st.messagesLeftToday <= 0) {
-      throw new BoltError('daily_cap', 429, `You've watched today's ${this.config.dailyMessageCap} messages. More tomorrow.`);
+      throw new BoltError('daily_cap', 429, `You've watched today's ${this.messageCap(m)} messages. More tomorrow.`);
     }
 
     const next = this.nextMessage(m);
@@ -755,7 +770,7 @@ export class Bolt {
     const standing = this.pollStanding(m);
     if (standing.blocked) return { leftToday: 0, blocked: true, blockedUntil: standing.blockedUntil, polls: [] };
     if (!m.sim_id || this.onPremiumData(m)) return { leftToday: 0, blocked: false, blockedUntil: null, polls: [] };
-    const leftToday = Math.max(0, this.config.dailyPollCap - this.pollsToday(memberId));
+    const leftToday = Math.max(0, this.pollCap(m) - this.pollsToday(memberId));
     const answered = new Set(
       (
         this.db
@@ -855,7 +870,7 @@ export class Bolt {
     const now = this.now();
     const result = transaction(this.db, () => {
       if (this.pollStanding(this.member(memberId)).blocked) throw new BoltError('polls_blocked', 403, "Polls are off for a day: answers showed the questions weren't read.");
-      if (this.pollsToday(memberId) >= this.config.dailyPollCap) {
+      if (this.pollsToday(memberId) >= this.pollCap(this.member(memberId))) {
         throw new BoltError('daily_cap', 429, "You've answered today's polls. More tomorrow.");
       }
       const marked = this.db.prepare('UPDATE views SET completed_at = ? WHERE id = ? AND completed_at IS NULL').run(now.toISOString(), viewId);
@@ -907,10 +922,11 @@ export class Bolt {
 
   // ------------------------------------------------------ sponsored weeks
 
-  /** Sponsored weeks this member can join now. */
+  /** Sponsored weeks this member can join now. Not under 16: a brand's name on all their data for a week is too much. */
   offers(memberId: string) {
     const m = this.member(memberId);
     if (!m.sim_id || this.onPremiumData(m) || this.activeSponsoredWeek(memberId)) return [];
+    if (ageGroupOf(ageOn(m.birth_date, this.today())) === 'under16') return [];
     const joined = new Set(
       (this.db.prepare('SELECT campaign_id FROM sponsored_weeks WHERE member_id = ?').all(memberId) as { campaign_id: string }[]).map((r) => r.campaign_id),
     );
@@ -1704,7 +1720,7 @@ export class Bolt {
       } else if (this.onPremiumData(member)) {
         outcome = 'not_eligible';
         mb = 0;
-      } else if (this.adCreditsToday(memberId) >= this.config.dailyMessageCap) {
+      } else if (this.adCreditsToday(memberId) >= this.messageCap(member)) {
         outcome = 'daily_cap';
         mb = 0;
       }

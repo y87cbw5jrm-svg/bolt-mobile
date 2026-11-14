@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { ageGroupOf, youngerLimit } from '../src/core/age.js';
 import { categoryMinAge, eligibleFor, type Campaign } from '../src/core/campaigns.js';
 import { harness, RICH_CPM, STAFF } from './helpers.js';
 
@@ -73,5 +74,62 @@ describe('every ad and poll is age-appropriate, for members of every age', () =>
     const start = async (auth: Record<string, string>) => (await h.app.inject({ method: 'POST', url: '/v1/me/views', headers: auth })).statusCode;
     assert.notEqual(await start(teen.auth), 201, 'nothing for the 17-year-old');
     assert.equal(await start(adult.auth), 201);
+  });
+});
+
+describe('stricter rules for under-18s, and stricter still under 16', () => {
+  it('gives each younger group fewer messages and polls a day, whatever the settings say', async () => {
+    assert.deepEqual(
+      (['adult', 'under18', 'under16'] as const).map((g) => youngerLimit(g, { adult: 6, under18: 4, under16: 3 })),
+      [6, 4, 3],
+    );
+    // Settings that would let a younger group do more are capped by the older group's.
+    assert.deepEqual(
+      (['adult', 'under18', 'under16'] as const).map((g) => youngerLimit(g, { adult: 2, under18: 9, under16: 10 })),
+      [2, 2, 2],
+    );
+    assert.deepEqual([13, 15, 16, 17, 18, 70].map(ageGroupOf), ['under16', 'under16', 'under18', 'under18', 'adult', 'adult']);
+
+    const h = harness();
+    const left = async (age: number) => {
+      const m = await h.join(age);
+      const me = (await h.app.inject({ method: 'GET', url: '/v1/me', headers: m.auth })).json();
+      const polls = (await h.app.inject({ method: 'GET', url: '/v1/me/polls', headers: m.auth })).json();
+      return [me.messagesLeftToday, polls.leftToday];
+    };
+    assert.deepEqual([await left(14), await left(17), await left(30)], [[3, 3], [4, 4], [6, 5]]);
+  });
+
+  it('enforces the cap when a minor keeps watching', async () => {
+    const h = harness();
+    const m = await h.join(14);
+    let started = 0;
+    for (let i = 0; i < 5; i++) {
+      const v = await h.app.inject({ method: 'POST', url: '/v1/me/views', headers: m.auth });
+      if (v.statusCode !== 201) {
+        assert.equal(v.json().error, 'daily_cap');
+        break;
+      }
+      started++;
+      const view = v.json();
+      h.clock.advance(view.campaign.durationSec * 1000);
+      await h.app.inject({ method: 'POST', url: `/v1/me/views/${view.viewId}/complete`, headers: m.auth, payload: { viewToken: view.viewToken } });
+    }
+    assert.equal(started, 3);
+  });
+
+  it('offers no sponsored weeks under 16', async () => {
+    const h = harness();
+    h.bolt.addCampaign({ id: 'cmp_week', sponsor: 'Snack brand (example)', creativeUrl: 'https://cdn.example.invalid/w.mp4', durationSec: 15, category: 'food', kind: 'week', weekMb: 1000, weekPriceCents: 250 });
+    const offers = async (age: number) => {
+      const m = await h.join(age);
+      return (await h.app.inject({ method: 'GET', url: '/v1/me/offers', headers: m.auth })).json().length;
+    };
+    assert.deepEqual([await offers(15), await offers(16), await offers(30)], [0, 1, 1]);
+  });
+
+  it('keeps energy drinks from under-16s, and credit, crypto and dating from under-18s', () => {
+    assert.deepEqual([15, 16].map((age) => sees(age, campaign('energy_drinks'))), [false, true]);
+    for (const category of ['credit', 'crypto', 'dating']) assert.deepEqual([17, 18].map((age) => sees(age, campaign(category))), [false, true], category);
   });
 });

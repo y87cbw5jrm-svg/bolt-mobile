@@ -13,9 +13,17 @@ export const CATEGORY_MIN_AGE = {
   travel: 0,
   finance: 0,
   public: 0,
+  // BOLT's own rule, stricter than the law (the Netherlands has none): no energy drinks under 16. The Voedingscentrum
+  // advises none under 13; England and Norway ban sales to under-16s.
+  energy_drinks: 16,
   // Never aimed at minors (Reclamecode voor Alcoholhoudende Dranken).
   alcohol: 18,
-  // Online gambling: no advertising aimed at under-24s (Besluit ongerichte reclame kansspelen op afstand, 2023).
+  // BOLT's own rules: minors can't take out credit, open crypto accounts or use dating services, so no ads for them.
+  credit: 18,
+  crypto: 18,
+  dating: 18,
+  // Gambling and lotteries: licensed operators may not aim ads at minors or at 18-24-year-olds (Wet op de
+  // kansspelen art. 4a, Besluit werving, reclame en verslavingspreventie kansspelen; 2023 rule on online gambling).
   gambling: 24,
   // Advertising tobacco and e-cigarettes is banned (Tabaks- en rookwarenwet; EU Tobacco Products Directive art. 20).
   tobacco: null,

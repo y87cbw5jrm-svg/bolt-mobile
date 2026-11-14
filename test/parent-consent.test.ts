@@ -30,7 +30,7 @@ describe('members under 16: a parent agrees first', () => {
     assert.equal(`${url.origin}${url.pathname}`, `${h.config.publicBaseUrl}/parent`);
     assert.equal(url.search, '');
     const page = (await h.app.inject({ method: 'GET', url: '/v1/parent', headers: parent })).json();
-    assert.deepEqual(page, { age: 14, consentGiven: false, consentedAt: null, esimPriceCents: 500, premiumPriceCents: 2000, premiumDataMb: 10_000 });
+    assert.deepEqual(page, { age: 14, dailyMessages: 3, dailyPolls: 3, consentGiven: false, consentedAt: null, esimPriceCents: 500, premiumPriceCents: 2000, premiumDataMb: 10_000 });
     assert.ok(!JSON.stringify(page).includes(kid.memberId), 'nothing that identifies the child');
 
     // The parent agrees: they pay on the payment page, and land back on the parent page.
