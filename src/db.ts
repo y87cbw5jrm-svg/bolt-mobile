@@ -26,6 +26,8 @@ CREATE TABLE IF NOT EXISTS members (
   -- Poll attention checks the member got wrong (never what they answered). At the limit, polls switch
   -- off until polls_blocked_until; after that they're back and the count starts again.
   poll_strikes         INTEGER NOT NULL DEFAULT 0 CHECK (poll_strikes >= 0),
+  -- What's left of this paid month's premium data, in MB. Use counts against it first while premium runs.
+  premium_mb_left      INTEGER NOT NULL DEFAULT 0 CHECK (premium_mb_left >= 0),
   polls_blocked_until  TEXT,
   bucket_updated_at    TEXT NOT NULL,
   applied_profile      TEXT CHECK (applied_profile IN ('FLOOR_32K', 'FREE_1M', 'PREMIUM_MAX')),
@@ -121,7 +123,7 @@ CREATE TABLE IF NOT EXISTS payment_events (
 CREATE TABLE IF NOT EXISTS credits (
   transaction_id TEXT PRIMARY KEY,
   member_id      TEXT NOT NULL REFERENCES members(id),
-  source         TEXT NOT NULL CHECK (source IN ('welcome', 'courtesy', 'admob', 'direct', 'sponsor_week', 'poll')),
+  source         TEXT NOT NULL CHECK (source IN ('welcome', 'courtesy', 'premium', 'admob', 'direct', 'sponsor_week', 'poll')),
   outcome        TEXT NOT NULL CHECK (outcome IN ('credited', 'daily_cap', 'not_eligible')),
   mb             INTEGER NOT NULL CHECK (mb >= 0),
   local_day      TEXT NOT NULL,
@@ -267,7 +269,7 @@ CREATE TABLE IF NOT EXISTS events (
 `;
 
 /** Bump when SCHEMA changes in a way CREATE TABLE IF NOT EXISTS can't apply to an existing file. */
-const SCHEMA_VERSION = 21;
+const SCHEMA_VERSION = 22;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);

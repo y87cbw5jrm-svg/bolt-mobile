@@ -240,6 +240,14 @@ export function fundingProblems(config: Config): string[] {
       `ESIM_PRICE_CENTS (${config.esimPriceCents}, ${esimNet} without VAT) must pay for the eSIM (${costs.esimCents}) and the welcome data and 32 kbit/s reserve (${welcomeCents}).`,
     );
   }
+  // Premium isn't part of the free plan, but its data has to be paid for by its price too.
+  const premiumDataCents = Math.ceil(dataCostMc(config.premiumDataMb, costs) / MC_PER_CENT);
+  const premiumNet = netOfVatCents(config.premiumPriceCents, costs.vatPercent);
+  if (premiumNet < premiumDataCents) {
+    problems.push(
+      `PREMIUM_DATA_MB (${config.premiumDataMb}) costs ${premiumDataCents} cents of data, more than premium brings in without VAT (${premiumNet}). Lower it, or raise PREMIUM_PRICE_CENTS.`,
+    );
+  }
   if (netOfVatCents(config.replacementPriceCents, costs.vatPercent) < costs.esimCents) {
     problems.push(`ESIM_REPLACEMENT_PRICE_CENTS (${config.replacementPriceCents}) must pay for a new eSIM (${costs.esimCents}) without VAT.`);
   }

@@ -12,6 +12,8 @@ export type Profile = (typeof PROFILES)[number];
 export interface LineState {
   /** When premium speed ends (ISO timestamp), or null if the member never paid. See premiumEndsAt. */
   premiumUntil: string | null;
+  /** What's left of this paid month's premium data, in MB. Full speed only while there is some. */
+  premiumMbLeft: number;
   /** Data on the line, in MB, including the hidden reserve. */
   bucketMb: number;
   /**
@@ -26,7 +28,8 @@ export function isPremium(premiumUntil: string | null, now: Date): boolean {
 }
 
 export function decideProfile(line: LineState, now: Date): Profile {
-  if (isPremium(line.premiumUntil, now)) return 'PREMIUM_MAX';
+  // Premium: full speed for this month's premium data. Once it's used, the free rules below until the next payment.
+  if (isPremium(line.premiumUntil, now) && line.premiumMbLeft > 0 && line.bucketMb > line.reserveMb) return 'PREMIUM_MAX';
   // Free data runs at 1 Mbit/s, also a brand's sponsored week: faster, it would be used up in an evening.
   if (line.bucketMb > line.reserveMb) return 'FREE_1M';
   // Out of data the member can see: the 32 kbit/s floor, using the hidden reserve. Never off: messages,

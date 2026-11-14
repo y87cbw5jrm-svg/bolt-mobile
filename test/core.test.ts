@@ -10,10 +10,12 @@ const FUTURE = '2026-12-11T09:00:00.000Z';
 const PAST = '2026-11-01T09:00:00.000Z';
 
 describe('decideProfile', () => {
-  const line = (premiumUntil: string | null, bucketMb: number, reserveMb = 0) => ({ premiumUntil, bucketMb, reserveMb });
+  const line = (premiumUntil: string | null, bucketMb: number, reserveMb = 0, premiumMbLeft = 10_000) => ({ premiumUntil, premiumMbLeft, bucketMb, reserveMb });
 
-  it('gives premium speed only while a paid period is running', () => {
-    assert.equal(decideProfile(line(FUTURE, 0), NOW), 'PREMIUM_MAX');
+  it('gives premium speed only while a paid period is running and its premium data lasts', () => {
+    assert.equal(decideProfile(line(FUTURE, 50), NOW), 'PREMIUM_MAX');
+    assert.equal(decideProfile(line(FUTURE, 50, 0, 0), NOW), 'FREE_1M', 'premium data used: free rules until the next payment');
+    assert.equal(decideProfile(line(FUTURE, 0, 0, 0), NOW), 'FLOOR_32K');
     assert.equal(decideProfile(line(PAST, 0), NOW), 'FLOOR_32K');
     assert.equal(decideProfile(line(PAST, 20), NOW), 'FREE_1M');
     assert.equal(decideProfile(line(null, 1), NOW), 'FREE_1M');
@@ -21,14 +23,14 @@ describe('decideProfile', () => {
 
   it('out of data: the 32 kbit/s floor, never off', () => {
     assert.equal(decideProfile(line(null, 0), NOW), 'FLOOR_32K');
-    assert.equal(decideProfile(line(FUTURE, 0), NOW), 'PREMIUM_MAX');
+    assert.equal(decideProfile(line(FUTURE, 0), NOW), 'FLOOR_32K', 'premium with no data on the line: never off, 32 kbit/s');
   });
 
   it('keeps the hidden reserve for 32 kbit/s: only data above it counts as data left', () => {
     assert.equal(decideProfile(line(null, 20, 20), NOW), 'FLOOR_32K');
     assert.equal(decideProfile(line(null, 7, 20), NOW), 'FLOOR_32K');
     assert.equal(decideProfile(line(null, 21, 20), NOW), 'FREE_1M');
-    assert.equal(decideProfile(line(FUTURE, 0, 20), NOW), 'PREMIUM_MAX');
+    assert.equal(decideProfile(line(FUTURE, 21, 20), NOW), 'PREMIUM_MAX');
   });
 
   it('never returns anything outside the three speed profiles (there is no "barred"), whatever the state', () => {

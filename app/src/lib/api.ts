@@ -29,6 +29,8 @@ export interface MemberStatus {
   floorOwedMb: number;
   /** Polls: attention checks that may still go wrong before polls switch off for a day, and until when they're off. */
   polls: { strikesLeft: number; blocked: boolean; blockedUntil: string | null };
+  /** While paying for premium: this month's premium data left at full speed, in MB. */
+  premiumDataMb: number | null;
   premiumUntil: string | null;
   renewalPending: boolean;
   subscription: SubscriptionStatus | null;
@@ -57,6 +59,8 @@ export interface Pricing {
   currency: 'EUR';
   esimPriceCents: number;
   premiumPriceCents: number;
+  /** Data at full speed each paid premium month, in MB. */
+  premiumDataMb: number;
   replacementPriceCents: number;
   replacementDelayHours: number;
 }

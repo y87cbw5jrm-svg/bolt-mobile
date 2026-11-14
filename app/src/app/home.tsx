@@ -98,6 +98,8 @@ export default function Home() {
   if (!session.activationCode) return <Redirect href="/order" />;
 
   const premium = status?.plan === 'premium';
+  // Full speed on this month's premium data: no sponsored messages or polls until it's used.
+  const onPremiumData = status?.profile === 'PREMIUM_MAX';
   const week = status?.sponsoredWeek ?? null;
   const profile = status ? t.home.profiles[status.profile] : null;
   // What the next message gives: it depends on what its sponsor pays. 0 when there's none right now.
@@ -170,7 +172,20 @@ export default function Home() {
         ) : null}
       </Card>
 
-      {status && !premium ? (
+      {status && premium && status.premiumDataMb !== null ? (
+        <View style={{ gap: 8 }}>
+          <Row style={{ justifyContent: 'space-between' }}>
+            <Txt variant="small">{t.home.premiumDataLeft}</Txt>
+            <Txt variant="mono">{formatMb(status.premiumDataMb, lang)}</Txt>
+          </Row>
+          <Meter value={status.premiumDataMb} max={pricing.premiumDataMb} />
+          <Txt variant="small" tone="muted">
+            {t.home.premiumDataNote}
+          </Txt>
+        </View>
+      ) : null}
+
+      {status && !onPremiumData ? (
         <View style={{ gap: 8 }}>
           <Row style={{ justifyContent: 'space-between' }}>
             <Txt variant="small">{t.home.dataLeft}</Txt>
@@ -185,7 +200,7 @@ export default function Home() {
         </View>
       ) : null}
 
-      {status && !premium && !week && videos
+      {status && !onPremiumData && !week && videos
         ? offers.slice(0, 2).map((offer) => (
             <View key={offer.id} style={{ borderWidth: 2, borderColor: colors.volt, borderRadius: 20, padding: 18, gap: 10 }}>
               <Txt variant="label" tone="muted">
@@ -202,7 +217,7 @@ export default function Home() {
           ))
         : null}
 
-      {status && !premium && polls.polls.length > 0 ? (
+      {status && !onPremiumData && polls.polls.length > 0 ? (
         <View style={{ gap: 10 }}>
           <Txt variant="label" tone="muted">
             {t.home.pollsTitle}
@@ -233,13 +248,13 @@ export default function Home() {
         </View>
       ) : null}
 
-      {status && !premium && polls.blocked ? (
+      {status && !onPremiumData && polls.blocked ? (
         <Notice tone="bad">{t.poll.blocked(polls.blockedUntil ? formatDayTime(polls.blockedUntil, lang) : null)}</Notice>
       ) : null}
 
-      {status && !premium && !videos ? <Notice>{t.home.videosWifiOnly}</Notice> : null}
+      {status && !onPremiumData && !videos ? <Notice>{t.home.videosWifiOnly}</Notice> : null}
 
-      {status && !premium && videos ? (
+      {status && !onPremiumData && videos ? (
         <View style={{ gap: 8 }}>
           <Button
             label={reward > 0 ? t.home.watch(reward) : t.home.watchPlain}

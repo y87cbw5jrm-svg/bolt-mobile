@@ -6,6 +6,7 @@ export type Lang = 'en' | 'nl';
 
 export type Notice =
   | { kind: 'bucketEmpty' }
+  | { kind: 'premiumDataUsed'; gb: string }
   | { kind: 'paymentFailed' }
   | { kind: 'paymentRecovered' }
   | { kind: 'replacementRequested'; when: string }
@@ -18,6 +19,11 @@ const TEXT: Record<Lang, (n: Notice) => { title: string; body: string }> = {
         return {
           title: 'Your data is used up',
           body: "You're still online at 32 kbit/s: messages and notifications get through. Answer a quick poll in BOLT to get data again.",
+        };
+      case 'premiumDataUsed':
+        return {
+          title: 'Your premium data is used up',
+          body: `You've used your ${n.gb} GB at full speed. Until your next payment you're on BOLT free: 1 Mbit/s with any data you have, and polls and messages get you more.`,
         };
       case 'paymentFailed':
         return { title: "Your payment didn't go through", body: "You're on BOLT free until it does. No fees, and you stay online." };
@@ -38,6 +44,11 @@ const TEXT: Record<Lang, (n: Notice) => { title: string; body: string }> = {
         return {
           title: 'Je data is op',
           body: 'Je bent nog online met 32 kbit/s: berichten en meldingen komen door. Beantwoord een korte poll in BOLT voor nieuwe data.',
+        };
+      case 'premiumDataUsed':
+        return {
+          title: 'Je premium-data is op',
+          body: `Je hebt je ${n.gb} GB op volle snelheid gebruikt. Tot je volgende betaling zit je op BOLT free: 1 Mbit/s met de data die je hebt, en met polls en berichten krijg je meer.`,
         };
       case 'paymentFailed':
         return { title: 'Je betaling is niet gelukt', body: 'Tot die binnen is zit je op BOLT free. Zonder extra kosten, en je blijft online.' };

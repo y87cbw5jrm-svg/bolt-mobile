@@ -67,7 +67,8 @@ export class Admin {
     const pollRevenue = perCampaign.filter((r) => r.kind === 'poll').reduce((sum, r) => sum + earned(r), 0);
     const weeksActive = count('SELECT COUNT(DISTINCT member_id) AS n FROM sponsored_weeks WHERE ends_at > ?', now.toISOString());
     const adNetworkViews = count("SELECT COUNT(*) AS n FROM credits WHERE source = 'admob' AND outcome = 'credited' AND created_at >= ?", sinceIso);
-    const mbGiven = count("SELECT COALESCE(SUM(mb), 0) AS n FROM credits WHERE outcome = 'credited' AND created_at >= ?", sinceIso);
+    // Free data only: premium data is paid for by premium members.
+    const mbGiven = count("SELECT COALESCE(SUM(mb), 0) AS n FROM credits WHERE outcome = 'credited' AND source != 'premium' AND created_at >= ?", sinceIso);
 
     const esimPaid = this.db
       .prepare("SELECT COUNT(*) AS n, COALESCE(SUM(amount_cents), 0) AS cents FROM esim_orders WHERE status = 'paid' AND paid_at >= ?")

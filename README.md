@@ -15,7 +15,7 @@ Payments run through **Mollie** (iDEAL first payment, then a monthly SEPA direct
 
 | Profile | Speed | When |
 | --- | --- | --- |
-| `PREMIUM_MAX` | Full 5G | A paid premium period is running |
+| `PREMIUM_MAX` | Full 5G | A paid premium period is running and this month's premium data (`PREMIUM_DATA_MB`, 10 GB) isn't used up |
 | `FREE_1M` | 1 Mbit/s | Free member with sponsored data left, also during a brand's sponsored week |
 | `FLOOR_32K` | 32 kbit/s | Free member whose data is used up (the app shows 0 MB). Still connected: messages, notifications and polls get through. Uses the hidden reserve (below), which is already paid for |
 
@@ -44,7 +44,8 @@ There is no "barred" profile in the code. `decideProfile` in `src/core/policy.ts
 - Through Mollie it is a normal one-off payment, so no direct-debit mandate is set up. Teens can pay with their own iDEAL, or the app shares the payment link with a parent.
 
 **Payments** (`src/core/subscription.ts`, `Bolt.applyPaymentEvent`)
-- Premium speed depends only on when the paid period ends (`premiumEndsAt`). A missed webhook or a failed payment can only fall back to free.
+- Premium speed depends only on when the paid period ends (`premiumEndsAt`) and on the month's premium data. A missed webhook or a failed payment can only fall back to free.
+- **Premium data.** Each successful premium payment gives `PREMIUM_DATA_MB` (10 GB) at full speed. Use counts against it first. Once it's used, the member stays premium but the free rules apply until the next payment: 1 Mbit/s on any free data, then 32 kbit/s, and messages and polls are open to them again; they get a notification. Premium data left at the next payment stays on the line as ordinary data. At €1.50/GB, 10 GB costs €15 of the €16.53 premium brings in without VAT; the server won't start in production if `PREMIUM_DATA_MB` costs more than that. Raise it when data gets cheaper.
 - A SEPA debit takes several business days to settle, so a subscription in good standing keeps premium for a grace period (10 days by default) past its paid month. A failed payment or a cancellation ends the grace at once.
 - A failed payment moves the subscription to `past_due`, sends one service text, and gives a one-off courtesy bucket if the member's bucket is empty.
 - Retries run after 24, 72 and 168 hours by default. After the last one the subscription lapses to free. No fees at any point.
@@ -98,20 +99,20 @@ There is no "barred" profile in the code. `decideProfile` in `src/core/policy.ts
 - AdMob: the server-side verification callback is checked against Google's ECDSA keys. The `ad_unit` must be one of BOLT's own: Google signs every publisher's callbacks with the same keys, so a valid signature alone isn't enough.
 - Every credit is idempotent by transaction id, so replays credit nothing.
 - A daily cap per member, counted in Amsterdam days.
-- Premium members get no messages and earn no ad data.
+- Premium members get no messages and earn no ad data while they have premium data left.
 
 **Sponsored weeks** (`Bolt.offers`, `Bolt.claimOffer`, `Bolt.completeView`)
 - A second way for brands to pay: a brand pays for a member's data for a week, for example 1 GB for €2.50 per member. Staff set it up as a campaign of kind `week` with the data per member (`weekMb`) and the price per member (`weekPriceCents`). It lasts `SPONSORED_DAYS` (7).
 - A member joins by watching the brand's message once, through the same server-issued view and token as any message. Only when it has fully played does the week start: the data is credited. It runs at 1 Mbit/s like all free data: at full speed a phone can stream HD video and use 2 GB in an evening. Polls and other messages stay available during the week.
 - For the 7 days the brand's name is on the member's data in the app, and that brand's other messages come first in the member's rotation.
-- One sponsored week at a time, each campaign once per member, never for premium members or before the eSIM. Joining doesn't count towards the day's message cap.
+- One sponsored week at a time, each campaign once per member, never while a member has premium data left, or before the eSIM. Joining doesn't count towards the day's message cap.
 - When the week ends the data left stays. When the data runs out first, it drops to 32 kbit/s like any free line: never cut off.
 - The sponsor pays per member who joins, and the budget is a number of members. Two quick claims, or premium starting while the message plays, never start a second week or bill the sponsor twice.
 - Sponsors see exactly what they see for messages: how many joined, by age group, gender and country, with small groups folded. Never who.
 
 **Sponsored polls** (`Bolt.polls`, `Bolt.startPoll`, `Bolt.answerPoll`, `Campaigns.report`)
 - The biggest earner for members: a brand pays per completed answer to a short poll (1 to 5 questions, 2 to 6 choices each, no free text). At €0.50 per answer, a member gets 233 MB (€1.50/GB, 30% margin), up to `POLL_MAX_MB`. A message at €15 per 1,000 views gives 7 MB. A poll's price must pay for at least `MIN_MB_PER_POLL` (50 MB: €0.11 per answer at those costs).
-- The server hands out the poll with a one-time token, like a message, and takes the answers only after a few seconds per question. One answer per member per poll, at most `DAILY_POLL_CAP` (5) polls a day, not for premium members or before the eSIM, with the same age, gender, country and under-18 rules as messages.
+- The server hands out the poll with a one-time token, like a message, and takes the answers only after a few seconds per question. One answer per member per poll, at most `DAILY_POLL_CAP` (5) polls a day, not while a member has premium data left or before the eSIM, with the same age, gender, country and under-18 rules as messages.
 - **Honest answers.** Members are told to answer truthfully, or polls switch off for a day. BOLT puts one check question into every poll by itself (`src/core/checks.ts`), new for each member and each poll, at a random place, in the app's language: usually an instruction (To show you're reading, pick "Blue"), and `POLL_LOGIC_PERCENT` (30%) of the time a simple logic question (a sum, the day after Tuesday, the biggest number, which one is an animal). Its right answer stays on the server; the phone gets only the question and its choices, and the brand never sees it. A wrong check: the answers aren't counted, the brand doesn't pay, the member gets no data and a strike. After `POLL_STRIKE_LIMIT` (3) wrong checks, polls are off for `POLL_BLOCK_HOURS` (24); then they're back by themselves and the count starts again. Staff can switch them back on early from the member page (logged). Only the number of wrong checks is kept, never what was answered.
 - **Answers are anonymous.** They're stored only as totals per poll, question, choice, age group, gender and country: no member id, no time, and nothing that links one person's answers to different questions. The member's own records only say they took part.
 - **The brand sees answers only after the poll closes** (it ends or its budget is used), so results can't be compared from day to day to single someone out, and only with at least 10 answers. Groups under 10 are folded into "other groups"; if that fold is under 10 too, the next-smallest groups are folded in so it can't be worked out from the total.

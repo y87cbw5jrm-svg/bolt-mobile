@@ -209,13 +209,16 @@ describe('never cut off', () => {
 
     await h.payment(m.memberId, 'pay-1', 'payment.succeeded', in30Days());
     assert.equal(h.network.profiles.get(sim), 'PREMIUM_MAX');
+    // All of the premium data used (and the rest): one notice that the premium data is used up, at 32 kbit/s now.
     await h.balance(sim, 0);
-    assert.equal(h.push.sent.length, 0, 'no data-empty notice while premium');
+    assert.deepEqual(h.push.sent.map((s) => s.title), [noticeText({ kind: 'premiumDataUsed', gb: '10' }, 'en').title]);
+    assert.equal((await status()).plan, 'premium', 'still premium: the next payment brings new premium data');
+    h.push.sent.length = 0;
 
     // The paid month ends while the renewal debit is still settling: premium stays on.
     h.clock.advance(30 * DAY + HOUR);
     await h.bolt.tick();
-    assert.equal(h.network.profiles.get(sim), 'PREMIUM_MAX');
+    assert.equal((await status()).plan, 'premium');
     assert.equal((await status()).renewalPending, true);
 
     // Renewal fails: courtesy data, one service text, retry tomorrow.
@@ -324,7 +327,37 @@ describe('premium', () => {
     assert.equal(h.network.profiles.get(m.esim.simId), 'FREE_1M');
   });
 
-  it('premium members get no sponsored messages and earn no data from ads', async () => {
+  it('premium gives 10 GB at full speed a paid month; once it is used, the free rules apply until the next payment', async () => {
+    const h = harness();
+    const m = await h.join(20);
+    const sim = m.esim.simId;
+    const me = async () => (await h.app.inject({ method: 'GET', url: '/v1/me', headers: m.auth })).json();
+    await h.payment(m.memberId, 'pay-1', 'payment.succeeded', '2026-12-11T09:00:00Z');
+    let s = await me();
+    assert.deepEqual([s.plan, s.profile, s.premiumDataMb, s.bucketMb], ['premium', 'PREMIUM_MAX', 10_000, 50 + 10_000]);
+    assert.equal(h.network.buckets.get(sim), 55 + 10_000);
+
+    // Use counts against the premium data first.
+    await h.balance(sim, 3055);
+    s = await me();
+    assert.deepEqual([s.profile, s.premiumDataMb], ['PREMIUM_MAX', 3000]);
+    await h.balance(sim, 45); // 3,010 MB more: the premium data is used, 40 MB of free data is left
+    s = await me();
+    assert.deepEqual([s.plan, s.profile, s.premiumDataMb, s.bucketMb], ['premium', 'FREE_1M', 0, 40]);
+    assert.equal(h.network.profiles.get(sim), 'FREE_1M');
+    assert.equal(h.push.sent.at(-1)?.title, noticeText({ kind: 'premiumDataUsed', gb: '10' }, 'en').title);
+    // Free rules: messages and polls can bring more data, if the member wants.
+    assert.ok(s.messagesLeftToday > 0);
+    assert.equal((await h.app.inject({ method: 'POST', url: '/v1/me/views', headers: m.auth })).statusCode, 201);
+    assert.equal((await h.app.inject({ method: 'POST', url: '/v1/me/premium', headers: m.auth })).statusCode, 409, 'still subscribed');
+
+    // The next payment: a fresh 10 GB at full speed.
+    await h.payment(m.memberId, 'pay-2', 'payment.succeeded', '2027-01-11T09:00:00Z');
+    s = await me();
+    assert.deepEqual([s.profile, s.premiumDataMb], ['PREMIUM_MAX', 10_000]);
+  });
+
+  it('premium members get no sponsored messages and earn no data from ads while they have premium data', async () => {
     const h = harness();
     const m = await h.join(20);
     await h.payment(m.memberId, 'pay-1', 'payment.succeeded', '2026-12-11T09:00:00Z');

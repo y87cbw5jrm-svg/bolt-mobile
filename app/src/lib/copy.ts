@@ -11,11 +11,11 @@ const en = {
   },
   welcome: {
     title: 'Free mobile data.\nNever cut off.',
-    points: (esimPrice: string, premiumPrice: string) => [
+    points: (esimPrice: string, premiumPrice: string, premiumData: string) => [
       `Your eSIM costs ${esimPrice}, once. No monthly bill.`,
       'Watch a short sponsored message, get data.',
       'Data run out? You stay online at 32 kbit/s for chats and notifications.',
-      `Want full speed without messages? Premium is ${premiumPrice} a month.`,
+      `Want ${premiumData} a month at full speed, without messages? Premium is ${premiumPrice} a month.`,
     ],
     birthLabel: 'Your date of birth',
     day: 'DD',
@@ -150,6 +150,8 @@ const en = {
     pollCta: (data: string) => `Answer · +${data}`,
     pollsDone: "That's today's polls. More tomorrow.",
     dataLeft: 'Sponsored data left',
+    premiumDataLeft: 'Premium data left this month',
+    premiumDataNote: 'Full speed while it lasts. After that, BOLT free until your next payment: polls and messages get you more.',
     floorOwed: (data: string) => `${data} used at 32 kbit/s. Your next data pays it back first.`,
     lowDataPolls: 'Quick polls work at 32 kbit/s: a few kilobytes each.',
     videosWifiOnly: 'Videos play only on Wi-Fi, so watching never uses your data. Polls work anywhere, even at 32 kbit/s.',
@@ -189,7 +191,7 @@ const en = {
     failedToLoad: "This message didn't load. Nothing was lost. Try another one.",
     notCredited: "This one didn't count. You can watch another.",
     placeholder: "Sponsor's video (placeholder)",
-    premiumNoAds: "Premium members don't get sponsored messages.",
+    premiumNoAds: 'No sponsored messages while you have premium data left.',
   },
   poll: {
     label: (sponsor: string) => `Sponsored poll · ${sponsor}`,
@@ -213,9 +215,9 @@ const en = {
   premium: {
     title: 'BOLT premium',
     price: (price: string) => `${price} a month`,
-    points: [
-      'Full speed, no data buckets.',
-      'No sponsored messages.',
+    points: (data: string) => [
+      `${data} at full speed every month, with no sponsored messages.`,
+      "Used it all? You're on BOLT free until your next payment: 1 Mbit/s, and polls and messages get you more.",
       'If a payment fails you drop to BOLT free. Never offline, no late fees.',
       'Cancel any time. Premium runs to the end of the month you paid for.',
     ],
@@ -230,7 +232,7 @@ const en = {
     activeUntil: (date: string) => `Premium until ${date}`,
     renews: (date: string) => `Renews on ${date}`,
     cancel: 'Cancel premium',
-    cancelConfirm: (date: string) => `Cancel premium? You keep full speed until ${date}, then you're on BOLT free.`,
+    cancelConfirm: (date: string) => `Cancel premium? You keep it until ${date}, then you're on BOLT free.`,
     cancelYes: 'Yes, cancel',
     cancelNo: 'Keep premium',
     cancelled: (date: string) => `Cancelled. Premium runs until ${date}.`,
@@ -250,11 +252,11 @@ const nl: Copy = {
   },
   welcome: {
     title: 'Gratis mobiele data.\nNooit afgesloten.',
-    points: (esimPrice: string, premiumPrice: string) => [
+    points: (esimPrice: string, premiumPrice: string, premiumData: string) => [
       `Je eSIM kost eenmalig ${esimPrice}. Geen maandrekening.`,
       'Kijk een kort gesponsord bericht en krijg data.',
       'Data op? Je blijft online met 32 kbit/s voor chats en meldingen.',
-      `Liever volle snelheid zonder berichten? Premium kost ${premiumPrice} per maand.`,
+      `Liever ${premiumData} per maand op volle snelheid, zonder berichten? Premium kost ${premiumPrice} per maand.`,
     ],
     birthLabel: 'Je geboortedatum',
     day: 'DD',
@@ -389,6 +391,8 @@ const nl: Copy = {
     pollCta: (data: string) => `Beantwoorden · +${data}`,
     pollsDone: 'Dat waren de polls van vandaag. Morgen meer.',
     dataLeft: 'Gesponsorde data over',
+    premiumDataLeft: 'Premium-data over deze maand',
+    premiumDataNote: 'Volle snelheid zolang die er is. Daarna BOLT free tot je volgende betaling: met polls en berichten krijg je meer.',
     floorOwed: (data: string) => `${data} gebruikt op 32 kbit/s. Je volgende data betaalt dat eerst terug.`,
     lowDataPolls: 'Korte polls werken op 32 kbit/s: een paar kilobyte per poll.',
     videosWifiOnly: "Video's spelen alleen op wifi, zodat kijken nooit je data kost. Polls werken overal, ook op 32 kbit/s.",
@@ -428,7 +432,7 @@ const nl: Copy = {
     failedToLoad: 'Dit bericht laadde niet. Je bent niets kwijt. Probeer een ander.',
     notCredited: 'Deze telde niet mee. Je kunt een ander bericht kijken.',
     placeholder: 'Video van de sponsor (voorbeeld)',
-    premiumNoAds: 'Premium-leden krijgen geen gesponsorde berichten.',
+    premiumNoAds: 'Geen gesponsorde berichten zolang je premium-data hebt.',
   },
   poll: {
     label: (sponsor: string) => `Gesponsorde poll · ${sponsor}`,
@@ -452,9 +456,9 @@ const nl: Copy = {
   premium: {
     title: 'BOLT premium',
     price: (price: string) => `${price} per maand`,
-    points: [
-      'Volle snelheid, zonder databundels.',
-      'Geen gesponsorde berichten.',
+    points: (data: string) => [
+      `${data} op volle snelheid per maand, zonder gesponsorde berichten.`,
+      'Alles op? Dan zit je op BOLT free tot je volgende betaling: 1 Mbit/s, en met polls en berichten krijg je meer.',
       'Mislukt een betaling, dan ga je naar BOLT free. Nooit offline, geen boetes.',
       'Altijd opzegbaar. Premium loopt door tot het eind van de maand die je betaald hebt.',
     ],
@@ -469,7 +473,7 @@ const nl: Copy = {
     activeUntil: (date: string) => `Premium tot ${date}`,
     renews: (date: string) => `Wordt verlengd op ${date}`,
     cancel: 'Premium opzeggen',
-    cancelConfirm: (date: string) => `Premium opzeggen? Je houdt volle snelheid tot ${date}, daarna zit je op BOLT free.`,
+    cancelConfirm: (date: string) => `Premium opzeggen? Je houdt het tot ${date}, daarna zit je op BOLT free.`,
     cancelYes: 'Ja, opzeggen',
     cancelNo: 'Premium houden',
     cancelled: (date: string) => `Opgezegd. Premium loopt tot ${date}.`,

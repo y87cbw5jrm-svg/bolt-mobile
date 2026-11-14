@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { StyleSheet, TextInput, View } from 'react-native';
 import { Button, Chips, Logo, Notice, Row, Screen, Txt } from '../components/ui';
 import { ApiError, type Gender } from '../lib/api';
-import { formatEuros, toIsoDate } from '../lib/format';
+import { formatEuros, formatMb, toIsoDate } from '../lib/format';
 import { useSession } from '../lib/session';
 import { fonts, usePalette } from '../lib/theme';
 
@@ -77,7 +77,7 @@ export default function Welcome() {
       </View>
       <Txt variant="display">{t.welcome.title}</Txt>
       <View style={{ gap: 10 }}>
-        {t.welcome.points(formatEuros(pricing.esimPriceCents, lang), formatEuros(pricing.premiumPriceCents, lang)).map((point) => (
+        {t.welcome.points(formatEuros(pricing.esimPriceCents, lang), formatEuros(pricing.premiumPriceCents, lang), formatMb(pricing.premiumDataMb, lang)).map((point) => (
           <Row key={point} style={{ alignItems: 'flex-start' }}>
             <View style={[styles.dot, { backgroundColor: colors.volt }]} />
             <Txt style={{ flex: 1 }}>{point}</Txt>

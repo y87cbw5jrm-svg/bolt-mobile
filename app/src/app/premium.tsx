@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { Pressable, Share, View } from 'react-native';
 import { Button, Card, Notice, Row, Screen, Txt } from '../components/ui';
 import { ApiError, type PremiumStart } from '../lib/api';
-import { formatDay, formatEuros } from '../lib/format';
+import { formatDay, formatEuros, formatMb } from '../lib/format';
 import { useSession } from '../lib/session';
 import { usePalette } from '../lib/theme';
 
@@ -105,7 +105,7 @@ export default function Premium() {
           {status?.subscription === 'past_due' ? <Notice tone="bad">{t.premium.pastDue}</Notice> : null}
           <Txt variant="title">{t.premium.price(price)}</Txt>
           <View style={{ gap: 10 }}>
-            {t.premium.points.map((point) => (
+            {t.premium.points(formatMb(pricing.premiumDataMb, lang)).map((point) => (
               <Row key={point} style={{ alignItems: 'flex-start' }}>
                 <View style={{ width: 10, height: 10, borderRadius: 2, marginTop: 7, backgroundColor: colors.volt }} />
                 <Txt style={{ flex: 1 }}>{point}</Txt>

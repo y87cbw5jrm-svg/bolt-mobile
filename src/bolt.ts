@@ -74,6 +74,8 @@ export interface MemberStatus {
   polls: { strikesLeft: number; blocked: boolean; blockedUntil: string | null };
   /** End of the paid period. Premium can run a few days past it while a renewal settles. */
   premiumUntil: string | null;
+  /** While paying for premium: this month's premium data left at full speed, in MB. Null otherwise. */
+  premiumDataMb: number | null;
   renewalPending: boolean;
   subscription: SubscriptionStatus | null;
   /** A new eSIM waiting to take over after a lost phone. */
@@ -88,7 +90,7 @@ export interface MemberStatus {
   adRewardMb: number;
 }
 
-type CreditSource = 'welcome' | 'courtesy' | 'admob' | 'direct' | 'sponsor_week' | 'poll';
+type CreditSource = 'welcome' | 'courtesy' | 'premium' | 'admob' | 'direct' | 'sponsor_week' | 'poll';
 type CreditOutcome = 'credited' | 'daily_cap' | 'not_eligible';
 
 /** A member as stored: personal fields sealed. */
@@ -108,6 +110,7 @@ interface StoredMember {
   floor_owed_kb: number;
   poll_strikes: number;
   polls_blocked_until: string | null;
+  premium_mb_left: number;
   bucket_updated_at: string;
   applied_profile: Profile | null;
   created_at: string;
@@ -130,6 +133,7 @@ interface MemberRow {
   floor_owed_kb: number;
   poll_strikes: number;
   polls_blocked_until: string | null;
+  premium_mb_left: number;
   bucket_updated_at: string;
   applied_profile: Profile | null;
   created_at: string;
@@ -409,6 +413,7 @@ export class Bolt {
       currency: 'EUR',
       esimPriceCents: this.config.esimPriceCents,
       premiumPriceCents: this.config.premiumPriceCents,
+      premiumDataMb: this.config.premiumDataMb,
       replacementPriceCents: this.config.replacementPriceCents,
       replacementDelayHours: this.config.replacementDelayHours,
     };
@@ -522,6 +527,9 @@ export class Bolt {
     const m = this.member(memberId);
     const sub = this.subscription(memberId);
     const profile = decideProfile(this.lineState(m), this.now());
+    // Paying for premium, and whether this month's premium data is left: sponsored messages and polls only
+    // come back once it's used.
+    const paying = isPremium(this.premiumEnds(sub), this.now());
     const premium = profile === 'PREMIUM_MAX';
     const hasSim = m.sim_id !== null;
     const week = this.activeSponsoredWeek(memberId);
@@ -537,15 +545,16 @@ export class Bolt {
       notifications: m.push_token !== null,
       gender: (m.gender as Gender | null) ?? 'undisclosed',
       country: m.country ?? 'NL',
-      plan: premium ? 'premium' : 'free',
+      plan: paying ? 'premium' : 'free',
       profile,
       networkSynced: !hasSim || (m.applied_profile === profile && this.unpushedCredits(memberId).length === 0),
       // What the member can use at full or 1 Mbit/s speed: the hidden 32 kbit/s reserve isn't shown.
       bucketMb: Math.max(0, m.bucket_mb - this.config.floorReserveMb),
       floorOwedMb: Math.ceil(m.floor_owed_kb / 1000),
       polls: (({ strikesLeft, blocked, blockedUntil }) => ({ strikesLeft, blocked, blockedUntil }))(this.pollStanding(m)),
-      premiumUntil: premium ? (sub?.paidThrough ?? null) : null,
-      renewalPending: premium && sub?.paidThrough != null && Date.parse(sub.paidThrough) <= this.now().getTime(),
+      premiumUntil: paying ? (sub?.paidThrough ?? null) : null,
+      premiumDataMb: paying ? m.premium_mb_left : null,
+      renewalPending: paying && sub?.paidThrough != null && Date.parse(sub.paidThrough) <= this.now().getTime(),
       subscription: sub?.status ?? null,
       replacement: this.waitingReplacement(memberId),
       sponsoredWeek: week ? { sponsor: week.sponsor, endsAt: week.endsAt } : null,
@@ -564,7 +573,7 @@ export class Bolt {
     const m = this.member(memberId);
     if (!m.sim_id) throw new BoltError('no_esim', 409, 'Your eSIM is not ready yet.');
     const st = this.status(memberId);
-    if (st.plan === 'premium') throw new BoltError('premium_member', 409, "Premium members don't get sponsored messages.");
+    if (st.profile === 'PREMIUM_MAX') throw new BoltError('premium_member', 409, "No sponsored messages while you have premium data left.");
     if (st.messagesLeftToday <= 0) {
       throw new BoltError('daily_cap', 429, `You've watched today's ${this.config.dailyMessageCap} messages. More tomorrow.`);
     }
@@ -602,7 +611,7 @@ export class Bolt {
     const m = this.member(memberId);
     const standing = this.pollStanding(m);
     if (standing.blocked) return { leftToday: 0, blocked: true, blockedUntil: standing.blockedUntil, polls: [] };
-    if (!m.sim_id || this.status(memberId).plan === 'premium') return { leftToday: 0, blocked: false, blockedUntil: null, polls: [] };
+    if (!m.sim_id || this.onPremiumData(m)) return { leftToday: 0, blocked: false, blockedUntil: null, polls: [] };
     const leftToday = Math.max(0, this.config.dailyPollCap - this.pollsToday(memberId));
     const answered = new Set(
       (
@@ -729,7 +738,7 @@ export class Bolt {
       // Only the brand's questions. The check question isn't an opinion: it's never counted.
       own.forEach((option, question) => add.run(campaign.id, question, option, band, viewer.gender, viewer.country));
 
-      const eligible = Boolean(member.sim_id) && !isPremium(this.premiumEnds(this.subscription(memberId)), now);
+      const eligible = Boolean(member.sim_id) && !this.onPremiumData(member);
       const mb = eligible ? view.reward_mb : 0;
       // The 32 kbit/s reserve is topped up first; the member sees the rest.
       const { added, shownMb, keptMb } = this.settle(memberId, mb);
@@ -757,7 +766,7 @@ export class Bolt {
   /** Sponsored weeks this member can join now. */
   offers(memberId: string) {
     const m = this.member(memberId);
-    if (!m.sim_id || this.status(memberId).plan === 'premium' || this.activeSponsoredWeek(memberId)) return [];
+    if (!m.sim_id || this.onPremiumData(m) || this.activeSponsoredWeek(memberId)) return [];
     const joined = new Set(
       (this.db.prepare('SELECT campaign_id FROM sponsored_weeks WHERE member_id = ?').all(memberId) as { campaign_id: string }[]).map((r) => r.campaign_id),
     );
@@ -781,7 +790,7 @@ export class Bolt {
     const result = transaction(this.db, () => {
       // Checked again here: two quick claims must not both win, and premium may have started meanwhile.
       const member = this.member(memberId);
-      if (!member.sim_id || this.activeSponsoredWeek(memberId) || isPremium(this.premiumEnds(this.subscription(memberId)), now)) {
+      if (!member.sim_id || this.activeSponsoredWeek(memberId) || this.onPremiumData(member)) {
         this.insertCredit(memberId, `week:${viewId}`, 'sponsor_week', 'not_eligible', 0, now);
         return { outcome: 'not_eligible' as const, mb: 0, keptMb: 0 };
       }
@@ -981,13 +990,20 @@ export class Bolt {
     // Credits the network hasn't received yet are not in its balance; keep them.
     const pending = this.unpushedCredits(m.id).reduce((sum, c) => sum + c.mb, 0);
     const bucketMb = input.remainingMb + pending;
+    // While premium runs, what was used since the last report comes out of the premium data first.
+    const used = Math.max(0, m.bucket_mb - bucketMb);
+    const premiumMbLeft = isPremium(line.premiumUntil, now) ? Math.max(0, m.premium_mb_left - used) : m.premium_mb_left;
     this.db
-      .prepare('UPDATE members SET bucket_mb = ?, bucket_updated_at = ? WHERE id = ?')
-      .run(bucketMb, new Date(observed).toISOString(), m.id);
-    const after = decideProfile({ ...line, bucketMb }, now);
+      .prepare('UPDATE members SET bucket_mb = ?, premium_mb_left = ?, bucket_updated_at = ? WHERE id = ?')
+      .run(bucketMb, premiumMbLeft, new Date(observed).toISOString(), m.id);
+    const after = decideProfile({ ...line, bucketMb, premiumMbLeft }, now);
 
     await this.reconcile(m.id);
-    if (after === 'FLOOR_32K' && before !== 'FLOOR_32K' && before !== 'PREMIUM_MAX') await this.notify(m, { kind: 'bucketEmpty' });
+    if (before === 'PREMIUM_MAX' && after !== 'PREMIUM_MAX' && premiumMbLeft === 0) {
+      await this.notify(m, { kind: 'premiumDataUsed', gb: String(Math.round(this.config.premiumDataMb / 100) / 10) });
+    } else if (after === 'FLOOR_32K' && before !== 'FLOOR_32K') {
+      await this.notify(m, { kind: 'bucketEmpty' });
+    }
     return { applied: true, status: this.status(m.id) };
   }
 
@@ -1080,6 +1096,16 @@ export class Bolt {
       const prev = this.subscription(m.id);
       const next = applyPaymentEvent(prev, event, now, this.config.retryDelaysHours);
       if (next) this.saveSubscription(m.id, next, now);
+
+      // Each paid month: a fresh allowance of premium data at full speed. Premium data left from last month
+      // stays on the line as ordinary data.
+      if (event.type === 'payment.succeeded' && this.config.premiumDataMb > 0) {
+        const mb = this.config.premiumDataMb;
+        this.insertCredit(m.id, `premium:${input.eventId}`, 'premium', 'credited', mb, now);
+        this.db
+          .prepare('UPDATE members SET bucket_mb = bucket_mb + ?, premium_mb_left = ?, bucket_updated_at = ? WHERE id = ?')
+          .run(mb, mb, now.toISOString(), m.id);
+      }
 
       const droppedToFree = event.type === 'payment.failed' && next?.failedAttempts === 1 && !isPremium(this.premiumEnds(next), now);
       if (droppedToFree && m.bucket_mb <= this.config.floorReserveMb && this.config.courtesyBucketMb > 0) {
@@ -1193,7 +1219,7 @@ export class Bolt {
       if (!member.sim_id) {
         outcome = 'not_eligible';
         mb = 0;
-      } else if (isPremium(this.premiumEnds(this.subscription(memberId)), now)) {
+      } else if (this.onPremiumData(member)) {
         outcome = 'not_eligible';
         mb = 0;
       } else if (this.adCreditsToday(memberId) >= this.config.dailyMessageCap) {
@@ -1316,9 +1342,15 @@ export class Bolt {
   private lineState(m: MemberRow): LineState {
     return {
       premiumUntil: this.premiumEnds(this.subscription(m.id)),
+      premiumMbLeft: m.premium_mb_left,
       bucketMb: m.bucket_mb,
       reserveMb: this.config.floorReserveMb,
     };
+  }
+
+  /** On premium speed now: paying, with this month's premium data left. No sponsored messages or polls then. */
+  private onPremiumData(m: MemberRow): boolean {
+    return decideProfile(this.lineState(m), this.now()) === 'PREMIUM_MAX';
   }
 
   private premiumEnds(sub: Subscription | null): string | null {
@@ -1358,6 +1390,7 @@ export class Bolt {
       bucket_mb: row.bucket_mb,
       floor_owed_kb: row.floor_owed_kb,
       poll_strikes: row.poll_strikes,
+      premium_mb_left: row.premium_mb_left,
       polls_blocked_until: row.polls_blocked_until,
       bucket_updated_at: row.bucket_updated_at,
       applied_profile: row.applied_profile,
