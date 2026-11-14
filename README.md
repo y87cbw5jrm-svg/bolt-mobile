@@ -152,6 +152,7 @@ Member app (header `Authorization: Bearer <token from signup>`):
 | `POST` | `/v1/me/recovery-code` | A new recovery code; the old one stops working |
 | `PUT` | `/v1/me/push-token` | `{ token, lang? }`: this phone's Expo push token, or `null` to stop notifications |
 | `POST` | `/v1/me/views` | Start a sponsored message. Returns the campaign and a view token |
+| `POST` | `/v1/me/ad-ticket` | A one-time ticket for the next AdMob ad. The app gives it to Google as the reward's user id instead of the member id; it credits one ad and expires after an hour |
 | `POST` | `/v1/me/views/:viewId/complete` | `{ viewToken }` after the message has played. Credits data, or starts a sponsored month |
 | `GET` | `/v1/me/offers` | Sponsored months the member can join now |
 | `GET` | `/v1/me/polls` | Sponsored polls the member can answer now, and how many more today |
@@ -173,7 +174,7 @@ Ad network:
 
 | Method | Path | What it does |
 | --- | --- | --- |
-| `GET` | `/v1/rewards/admob` | AdMob server-side verification callback |
+| `GET` | `/v1/rewards/admob` | AdMob server-side verification callback. Its `user_id` is an ad ticket |
 
 Payment provider:
 

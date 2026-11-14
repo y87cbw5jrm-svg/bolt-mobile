@@ -44,13 +44,17 @@ export function adsAvailable(): boolean {
 
 export type AdOutcome = 'earned' | 'closed' | 'unavailable';
 
-/** Load and show one rewarded ad. Resolves when it's closed; 'earned' means Google will call BOLT to credit the data. */
-export async function showRewardedAd(memberId: string, isMinor: boolean): Promise<AdOutcome> {
+/**
+ * Load and show one rewarded ad. Resolves when it's closed; 'earned' means Google will call BOLT to credit the data.
+ * `ticket` is a one-time value from BOLT for this ad only. Google sends it back to BOLT in its callback, so it never
+ * gets the member id or anything else that stays the same from one ad to the next.
+ */
+export async function showRewardedAd(ticket: string, isMinor: boolean): Promise<AdOutcome> {
   const unit = UNIT ?? (__DEV__ ? TestIds.REWARDED : null);
   if (!unit || !(await prepare(isMinor))) return 'unavailable';
   const ad = RewardedAd.createForAdRequest(unit, {
     requestNonPersonalizedAdsOnly: true,
-    serverSideVerificationOptions: { userId: memberId },
+    serverSideVerificationOptions: { userId: ticket },
   });
   return new Promise<AdOutcome>((resolve) => {
     let earned = false;

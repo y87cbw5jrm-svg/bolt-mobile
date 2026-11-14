@@ -112,6 +112,7 @@ describe('the 32 kbit/s floor', () => {
     assert.deepEqual([done.mb, done.keptMb], [0, 14], '10 MB pays back what was owed, 4 refills the reserve');
     assert.equal(done.status.profile, 'FLOOR_32K', 'still at the floor: nothing to see yet');
     assert.equal(owedKb(h, m), 0);
+    assert.equal(h.network.buckets.get(m.esim.simId), 55 + 4, 'the 4 MB for the reserve goes to the network straight away');
     done = await view();
     assert.deepEqual([done.mb, done.keptMb], [13, 1]);
     assert.equal(done.status.profile, 'FREE_1M');

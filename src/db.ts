@@ -53,6 +53,16 @@ CREATE TABLE IF NOT EXISTS passkeys (
 CREATE INDEX IF NOT EXISTS passkeys_member ON passkeys(member_id);
 
 -- One-time challenges for creating or using a passkey. They expire after a few minutes.
+-- One-time tickets the app passes to AdMob instead of the member id, so Google never gets an id that
+-- stays the same from one ad to the next. Each one credits at most one ad, and only for an hour.
+CREATE TABLE IF NOT EXISTS ad_tickets (
+  ticket_hash    TEXT PRIMARY KEY,
+  member_id      TEXT NOT NULL REFERENCES members(id),
+  created_at     TEXT NOT NULL,
+  transaction_id TEXT
+);
+CREATE INDEX IF NOT EXISTS ad_tickets_member ON ad_tickets (member_id, created_at);
+
 CREATE TABLE IF NOT EXISTS passkey_challenges (
   id         TEXT PRIMARY KEY,
   purpose    TEXT NOT NULL CHECK (purpose IN ('register', 'login')),
@@ -248,7 +258,7 @@ CREATE TABLE IF NOT EXISTS events (
 `;
 
 /** Bump when SCHEMA changes in a way CREATE TABLE IF NOT EXISTS can't apply to an existing file. */
-const SCHEMA_VERSION = 15;
+const SCHEMA_VERSION = 16;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);

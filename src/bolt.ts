@@ -195,6 +195,10 @@ interface ViewRow {
   completed_at: string | null;
 }
 
+/** How long a one-time AdMob ticket works: long enough for the ad and Google's callback. */
+const AD_TICKET_TTL_MS = 3_600_000;
+/** More tickets than anyone watches ads in an hour; stops one account filling the table. */
+const MAX_AD_TICKETS_PER_HOUR = 30;
 
 export const toCampaign = (r: CampaignRow): Campaign => ({
   id: r.id,
@@ -663,7 +667,7 @@ export class Bolt {
       this.freePlan.pollAnswered(campaign.pollPriceCents ?? 0, mb);
       return { outcome: eligible ? ('credited' as const) : ('not_eligible' as const), mb: shownMb, keptMb };
     });
-    if (result.mb > 0) await this.reconcile(memberId);
+    if (result.mb + result.keptMb > 0) await this.reconcile(memberId);
     return { ...result, status: this.status(memberId) };
   }
 
@@ -719,7 +723,7 @@ export class Bolt {
       this.logEvent(memberId, 'sponsored_month.started', { campaignId: campaign.id });
       return { outcome: 'credited' as const, mb: shownMb, keptMb };
     });
-    if (result.mb > 0) await this.reconcile(memberId);
+    if (result.mb + result.keptMb > 0) await this.reconcile(memberId);
     return { ...result, status: this.status(memberId) };
   }
 
@@ -799,6 +803,40 @@ export class Bolt {
 
   // ------------------------------------------------- sponsored messages: AdMob
 
+  /**
+   * A one-time ticket for one rewarded ad. The app gives it to AdMob as the "user id" Google sends back
+   * in its callback, so Google only ever sees a random value that changes with every ad, never the member id.
+   */
+  newAdTicket(memberId: string): { ticket: string; expiresAt: string } {
+    this.member(memberId);
+    const now = this.now();
+    const recent = (
+      this.db.prepare('SELECT COUNT(*) AS n FROM ad_tickets WHERE member_id = ? AND created_at > ?').get(memberId, new Date(now.getTime() - AD_TICKET_TTL_MS).toISOString()) as {
+        n: number;
+      }
+    ).n;
+    if (recent >= MAX_AD_TICKETS_PER_HOUR) throw new BoltError('too_many_ads', 429, 'That was a lot of ads. Try again in a while.');
+    const ticket = `adt_${newToken()}`;
+    this.db.prepare('INSERT INTO ad_tickets (ticket_hash, member_id, created_at) VALUES (?, ?, ?)').run(hashToken(ticket), memberId, now.toISOString());
+    return { ticket, expiresAt: new Date(now.getTime() + AD_TICKET_TTL_MS).toISOString() };
+  }
+
+  /** The member an AdMob callback is for. A ticket counts for one ad: Google's retries of that same ad are let through as duplicates. */
+  private memberForAdTicket(ticket: string, transactionId: string): string {
+    const row = this.db.prepare('SELECT member_id, created_at, transaction_id FROM ad_tickets WHERE ticket_hash = ?').get(hashToken(ticket)) as
+      | { member_id: string; created_at: string; transaction_id: string | null }
+      | undefined;
+    if (!row) throw new BoltError('unknown_ticket', 403, 'Unknown ad ticket.');
+    if (row.transaction_id !== null) {
+      if (row.transaction_id !== transactionId) throw new BoltError('ticket_used', 409, 'This ad ticket was already used.');
+      return row.member_id;
+    }
+    if (Date.parse(row.created_at) + AD_TICKET_TTL_MS < this.now().getTime()) throw new BoltError('ticket_expired', 410, 'This ad ticket expired.');
+    const used = this.db.prepare('UPDATE ad_tickets SET transaction_id = ? WHERE ticket_hash = ? AND transaction_id IS NULL').run(transactionId, hashToken(ticket));
+    if (Number(used.changes) !== 1) throw new BoltError('ticket_used', 409, 'This ad ticket was already used.');
+    return row.member_id;
+  }
+
   /** Handle an AdMob server-side verification callback. rawQuery is the query string exactly as received. */
   async handleAdmobCallback(rawQuery: string) {
     let reward;
@@ -813,7 +851,8 @@ export class Bolt {
       throw new BoltError('unknown_ad_unit', 403, 'This ad unit does not belong to BOLT.');
     }
     // Sized from the floor BOLT sets in AdMob, so what AdMob pays always covers the data.
-    const result = await this.creditAd(reward.userId, 'admob', `admob:${reward.transactionId}`, this.freePlan.admobReward());
+    const memberId = this.memberForAdTicket(reward.userId, reward.transactionId);
+    const result = await this.creditAd(memberId, 'admob', `admob:${reward.transactionId}`, this.freePlan.admobReward());
     if (result.outcome !== 'duplicate') this.freePlan.messageEarned(this.config.admobFloorEcpmCents);
     return { outcome: result.outcome, mb: result.mb };
   }
@@ -1080,7 +1119,7 @@ export class Bolt {
       if (mb > 0) this.freePlan.messageData(mb);
       return { outcome, mb: shownMb, keptMb };
     });
-    if (result.mb > 0) await this.reconcile(memberId);
+    if (result.mb + result.keptMb > 0) await this.reconcile(memberId);
     return { ...result, status: this.status(memberId) };
   }
 

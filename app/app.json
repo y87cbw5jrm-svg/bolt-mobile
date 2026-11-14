@@ -22,6 +22,7 @@
       },
       "predictiveBackGestureEnabled": false,
       "allowBackup": false,
+      "blockedPermissions": ["com.google.android.gms.permission.AD_ID"],
       "package": "example.boltmobile.app"
     },
     "web": {

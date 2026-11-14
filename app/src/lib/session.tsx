@@ -1,6 +1,6 @@
 import { useLocales } from 'expo-localization';
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import { createApi, type Api, type Gender, type LoginResult, type MemberStatus, type Pricing } from './api';
 import { COPY, langFor, type Copy } from './copy';
 import type { Lang } from './format';
@@ -10,9 +10,11 @@ import { load, remove, save } from './storage';
 const STORAGE_KEY = 'bolt.session.v1';
 export const API_URL = process.env.EXPO_PUBLIC_API_URL ?? 'http://127.0.0.1:3000';
 
-// Release builds talk to BOLT over HTTPS only. Plain HTTP is for a computer on the local network during development.
+// Release builds on phones talk to BOLT over HTTPS only. Plain HTTP is for development builds, and for the web
+// preview against a server on the same computer or local network.
 const LOCAL_HTTP = /^http:\/\/(localhost|127\.0\.0\.1|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+)(:\d+)?(\/|$)/;
-if (!__DEV__ && !API_URL.startsWith('https://') && !LOCAL_HTTP.test(API_URL)) {
+const webPreview = Platform.OS === 'web' && LOCAL_HTTP.test(API_URL);
+if (!__DEV__ && !API_URL.startsWith('https://') && !webPreview) {
   throw new Error('EXPO_PUBLIC_API_URL must use https:// in release builds.');
 }
 

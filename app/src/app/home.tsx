@@ -58,7 +58,8 @@ export default function Home() {
     setAdBusy(true);
     setAdNote(null);
     const before = status.bucketMb;
-    const outcome = await showRewardedAd(session.memberId, status.isMinor);
+    const ticket = await api.adTicket().catch(() => null);
+    const outcome = ticket ? await showRewardedAd(ticket.ticket, status.isMinor) : 'unavailable';
     if (outcome === 'earned') {
       setAdNote(t.home.adPending);
       for (let i = 0; i < 6; i++) {

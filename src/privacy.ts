@@ -16,7 +16,7 @@ import type { Vault } from './vault.js';
  * - Retention: data nobody needs any more is removed on a schedule.
  */
 export const RETENTION = {
-  /** One-time passkey challenges (they expire after five minutes anyway). */
+  /** One-time passkey challenges (they expire after five minutes anyway) and AdMob tickets (after an hour). */
   challengeDays: 1,
   /** Sign-ups that never paid for an eSIM. */
   abandonedSignupDays: 30,
@@ -130,6 +130,7 @@ export class Privacy {
       if (sub) this.db.prepare("UPDATE subscriptions SET status = 'cancelled', next_retry_at = NULL, updated_at = ? WHERE member_id = ?").run(now, memberId);
       this.db.prepare("UPDATE esim_replacements SET status = 'cancelled' WHERE member_id = ? AND status = 'waiting'").run(memberId);
       this.db.prepare('DELETE FROM passkey_challenges WHERE member_id = ?').run(memberId);
+      this.db.prepare('DELETE FROM ad_tickets WHERE member_id = ?').run(memberId);
       this.db.prepare('DELETE FROM passkeys WHERE member_id = ?').run(memberId);
       this.db.prepare('DELETE FROM views WHERE member_id = ?').run(memberId);
       this.db.prepare('DELETE FROM sponsored_months WHERE member_id = ?').run(memberId);
@@ -146,6 +147,7 @@ export class Privacy {
 
     return transaction(this.db, () => {
       const challenges = this.db.prepare('DELETE FROM passkey_challenges WHERE created_at < ?').run(before(RETENTION.challengeDays)).changes;
+      this.db.prepare('DELETE FROM ad_tickets WHERE created_at < ?').run(before(RETENTION.challengeDays));
       const views = this.db.prepare('DELETE FROM views WHERE started_at < ?').run(before(RETENTION.viewDays)).changes;
       const months = this.db.prepare('DELETE FROM sponsored_months WHERE ends_at < ?').run(before(RETENTION.viewDays)).changes;
       const events = this.db.prepare('DELETE FROM events WHERE at < ?').run(before(RETENTION.eventDays)).changes;
@@ -161,7 +163,7 @@ export class Privacy {
           .all(before(RETENTION.abandonedSignupDays)) as { id: string }[]
       ).map((r) => r.id);
       for (const id of abandoned) {
-        for (const table of ['passkey_challenges', 'passkeys', 'payment_events', 'esim_replacements', 'esim_orders', 'payment_accounts', 'sponsored_months', 'events']) {
+        for (const table of ['passkey_challenges', 'ad_tickets', 'passkeys', 'payment_events', 'esim_replacements', 'esim_orders', 'payment_accounts', 'sponsored_months', 'events']) {
           this.db.prepare(`DELETE FROM ${table} WHERE member_id = ?`).run(id);
         }
         this.db.prepare('DELETE FROM views WHERE member_id = ?').run(id);

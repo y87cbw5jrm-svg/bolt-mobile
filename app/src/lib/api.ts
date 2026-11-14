@@ -207,6 +207,8 @@ export function createApi(baseUrl: string, getToken: () => string | null, fetchI
     exportData: () => call<Record<string, unknown>>('GET', '/v1/me/export'),
     deleteAccount: () => call<{ deleted: true }>('DELETE', '/v1/me', { confirm: 'DELETE' }),
     startView: () => call<ViewStart>('POST', '/v1/me/views'),
+    /** A one-time ticket for the next ad-network ad, given to Google instead of the member id. */
+    adTicket: () => call<{ ticket: string; expiresAt: string }>('POST', '/v1/me/ad-ticket'),
     offers: () => call<Offer[]>('GET', '/v1/me/offers'),
     /** Starts a view of the brand's message; completing it (completeView) starts the month. */
     claimOffer: (campaignId: string) => call<ViewStart>('POST', `/v1/me/offers/${encodeURIComponent(campaignId)}/claim`),

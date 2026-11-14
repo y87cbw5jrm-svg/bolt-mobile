@@ -35,7 +35,7 @@ export function signAdmobQuery(params: Record<string, string>, privateKey: KeyOb
   return `${signed}&signature=${signature}&key_id=${keyId}`;
 }
 
-export function harness(overrides: Partial<Config> = {}, opts: { mollie?: boolean } = {}) {
+export function harness(overrides: Partial<Config> = {}, opts: { mollie?: boolean; log?: string[] } = {}) {
   let now = new Date('2026-11-11T09:00:00Z'); // 10:00 in Amsterdam
   const clock = {
     now: () => now,
@@ -91,7 +91,8 @@ export function harness(overrides: Partial<Config> = {}, opts: { mollie?: boolea
     hashToken('admin-test-token'),
     clock.now().toISOString(),
   );
-  const app = buildApp(bolt, config, { mollie, admin, campaigns, staffAccounts, privacy });
+  const log = opts.log;
+  const app = buildApp(bolt, config, { mollie, admin, campaigns, staffAccounts, privacy, logger: log ? { stream: { write: (line) => void log.push(line) } } : undefined });
 
   // Priced high enough that each message pays for the full 50 MB whatever the margin (see src/free-plan.ts).
   bolt.addCampaign({ id: 'cmp_bikes', sponsor: 'Bike repair (example)', creativeUrl: 'https://cdn.example.invalid/a.mp4', durationSec: 15, category: 'retail', cpmCents: RICH_CPM });
@@ -151,6 +152,13 @@ export function harness(overrides: Partial<Config> = {}, opts: { mollie?: boolea
     return app.inject({ method: 'POST', url: '/internal/network-events', headers: INTERNAL, payload: { simId, remainingMb, observedAt } });
   }
 
+  /** The one-time ticket the app gives AdMob for the next ad (Google sends it back as user_id). */
+  async function adTicket(auth: Record<string, string>): Promise<string> {
+    const res = await app.inject({ method: 'POST', url: '/v1/me/ad-ticket', headers: auth });
+    if (res.statusCode !== 201) throw new Error(`ad ticket refused: ${res.statusCode} ${res.body}`);
+    return (res.json() as { ticket: string }).ticket;
+  }
+
   /** Mollie posts only the payment id, form-encoded. */
   async function mollieWebhook(paymentId: string) {
     return app.inject({
@@ -161,5 +169,5 @@ export function harness(overrides: Partial<Config> = {}, opts: { mollie?: boolea
     });
   }
 
-  return { clock, config, db, vault, network, payments, push, mollieMock, bolt, privacy, campaigns, staffAccounts, app, privateKey, signup, payOrder, join, payment, balance, mollieWebhook };
+  return { clock, config, db, vault, network, payments, push, mollieMock, bolt, privacy, campaigns, staffAccounts, app, privateKey, signup, payOrder, join, payment, balance, mollieWebhook, adTicket };
 }

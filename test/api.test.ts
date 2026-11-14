@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { noticeText } from '../src/core/messages.js';
 import { PROFILES } from '../src/core/policy.js';
-import { ADMOB_UNIT, harness, HOUR, INTERNAL, signAdmobQuery } from './helpers.js';
+import { ADMOB_UNIT, harness, HOUR, INTERNAL, signAdmobQuery, STAFF } from './helpers.js';
 
 const DAY = 24 * HOUR;
 
@@ -122,7 +122,7 @@ describe('AdMob rewarded ads', () => {
   it('credits a verified callback once, and refuses replays, forgeries and other publishers', async () => {
     const h = harness();
     const m = await h.join(20);
-    const params = { ad_network: '5450213213286189855', ad_unit: ADMOB_UNIT, transaction_id: 'tx-1', user_id: m.memberId, reward_amount: '1', reward_item: 'message', timestamp: '1762851600000' };
+    const params = { ad_network: '5450213213286189855', ad_unit: ADMOB_UNIT, transaction_id: 'tx-1', user_id: await h.adTicket(m.auth), reward_amount: '1', reward_item: 'message', timestamp: '1762851600000' };
 
     const first = await callback(h, params);
     assert.equal(first.statusCode, 200);
@@ -131,7 +131,7 @@ describe('AdMob rewarded ads', () => {
     const replay = await callback(h, params);
     assert.deepEqual(replay.json(), { outcome: 'duplicate', mb: 0 });
 
-    const otherApp = await callback(h, { ...params, ad_unit: '9999999999', transaction_id: 'tx-2' });
+    const otherApp = await callback(h, { ...params, ad_unit: '9999999999', transaction_id: 'tx-2', user_id: await h.adTicket(m.auth) });
     assert.equal(otherApp.statusCode, 403);
     assert.equal(otherApp.json().error, 'unknown_ad_unit');
 
@@ -142,6 +142,42 @@ describe('AdMob rewarded ads', () => {
 
     const me = (await h.app.inject({ method: 'GET', url: '/v1/me', headers: m.auth })).json();
     assert.equal(me.bucketMb, 100);
+  });
+
+  it('gives Google a one-time ticket per ad, never the member id', async () => {
+    const h = harness();
+    const m = await h.join(20);
+    const ad = (userId: string, tx: string) => callback(h, { ad_unit: ADMOB_UNIT, transaction_id: tx, user_id: userId });
+
+    // The member id itself no longer works as the user id.
+    const byId = await ad(m.memberId, 'tx-id');
+    assert.equal(byId.statusCode, 403);
+    assert.equal(byId.json().error, 'unknown_ticket');
+
+    const ticket = await h.adTicket(m.auth);
+    const second = await h.adTicket(m.auth);
+    assert.notEqual(ticket, second, 'a new value for every ad');
+    for (const t of [ticket, second]) assert.ok(!t.includes(m.memberId) && !t.includes(m.memberId.slice(4)), 'nothing in it points at the member');
+
+    assert.equal((await ad(ticket, 'tx-a')).json().outcome, 'credited');
+    assert.equal((await ad(ticket, 'tx-a')).json().outcome, 'duplicate', "Google's retry of the same ad");
+    const reused = await ad(ticket, 'tx-b');
+    assert.equal(reused.statusCode, 409, 'one ticket, one ad');
+    assert.equal(reused.json().error, 'ticket_used');
+
+    h.clock.advance(2 * HOUR);
+    const late = await ad(second, 'tx-c');
+    assert.equal(late.statusCode, 410);
+    assert.equal(late.json().error, 'ticket_expired');
+
+    // Nobody else's ticket store fills up: one account gets a limited number per hour.
+    let refused = 0;
+    for (let i = 0; i < 40; i++) {
+      const res = await h.app.inject({ method: 'POST', url: '/v1/me/ad-ticket', headers: m.auth });
+      if (res.statusCode === 429) refused++;
+    }
+    assert.equal(refused, 10);
+    assert.equal((await h.app.inject({ method: 'POST', url: '/v1/me/ad-ticket' })).statusCode, 401);
   });
 });
 
@@ -297,9 +333,27 @@ describe('premium', () => {
 
     const res = await h.app.inject({
       method: 'GET',
-      url: `/v1/rewards/admob?${signAdmobQuery({ ad_unit: ADMOB_UNIT, transaction_id: 'tx-p', user_id: m.memberId }, h.privateKey)}`,
+      url: `/v1/rewards/admob?${signAdmobQuery({ ad_unit: ADMOB_UNIT, transaction_id: 'tx-p', user_id: await h.adTicket(m.auth) }, h.privateKey)}`,
     });
     assert.deepEqual(res.json(), { outcome: 'not_eligible', mb: 0 });
+  });
+});
+
+describe('server logs', () => {
+  it('log the path of each request, never its query string or tokens', async () => {
+    const log: string[] = [];
+    const h = harness({}, { log });
+    const m = await h.join(20);
+    await h.app.inject({ method: 'GET', url: '/admin/api/members?q=0612345678', headers: STAFF });
+    const ticket = await h.adTicket(m.auth);
+    await h.app.inject({ method: 'GET', url: `/v1/rewards/admob?${signAdmobQuery({ ad_unit: ADMOB_UNIT, transaction_id: 'tx-log', user_id: ticket }, h.privateKey)}` });
+
+    const text = log.join('');
+    assert.match(text, /"path":"\/admin\/api\/members"/);
+    assert.match(text, /"path":"\/v1\/rewards\/admob"/);
+    for (const secret of ['0612345678', ticket, m.token, 'admin-test-token', 'signature=', m.memberId]) {
+      assert.ok(!text.includes(secret), `the log must not contain ${secret}`);
+    }
   });
 });
 

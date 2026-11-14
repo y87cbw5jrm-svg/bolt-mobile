@@ -19,7 +19,8 @@ export function buildApp(
   bolt: Bolt,
   config: Config,
   opts: {
-    logger?: boolean;
+    /** true, or a stream to write the log to (tests). */
+    logger?: boolean | { stream: { write(line: string): void } };
     mollie?: MolliePayments;
     admin?: Admin;
     campaigns?: Campaigns;
@@ -32,7 +33,7 @@ export function buildApp(
   // A number means "trust this many proxy hops", given to Fastify as a trust function.
   const trustProxy = typeof proxy === 'number' ? (_address: string, hop: number) => hop < proxy : proxy;
   // Nothing BOLT accepts is bigger than a few kilobytes.
-  const app = Fastify({ logger: opts.logger ?? false, trustProxy, bodyLimit: 64 * 1024 });
+  const app = Fastify({ logger: loggerOptions(opts.logger), trustProxy, bodyLimit: 64 * 1024 });
   registerSecurityHeaders(app);
   registerRateLimits(app, opts.limiter);
 
@@ -284,6 +285,9 @@ export function buildApp(
   app.post('/v1/me/premium', async (req, reply) => reply.status(201).send(await bolt.startPremium(member(req))));
 
   app.delete('/v1/me/premium', async (req) => bolt.cancelPremium(member(req)));
+
+  // A one-time ticket for the next AdMob ad: the app passes it to Google instead of the member id.
+  app.post('/v1/me/ad-ticket', async (req, reply) => reply.status(201).send(bolt.newAdTicket(member(req))));
 
   // ------------------------------------------------------- ad network callback
 
@@ -605,6 +609,19 @@ export function buildApp(
   }
 
   return app;
+}
+
+/**
+ * Request logs carry the path but never the query string: a staff search can be a phone number, and
+ * callbacks carry tickets and signatures. Tokens are in headers, which aren't logged at all.
+ */
+export function logRequest(req: { method?: string; url?: string; ip?: string }) {
+  return { method: req.method, path: (req.url ?? '').split('?')[0], remoteAddress: req.ip };
+}
+
+function loggerOptions(logger: boolean | { stream: { write(line: string): void } } | undefined) {
+  if (!logger) return false;
+  return { ...(logger === true ? {} : { stream: logger.stream }), serializers: { req: logRequest } };
 }
 
 /** The campaign as its sponsor sees it: no internal ids or switches. */

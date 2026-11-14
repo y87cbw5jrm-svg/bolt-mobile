@@ -5,6 +5,6 @@ export function adsAvailable(): boolean {
 
 export type AdOutcome = 'earned' | 'closed' | 'unavailable';
 
-export async function showRewardedAd(_memberId: string, _isMinor: boolean): Promise<AdOutcome> {
+export async function showRewardedAd(_ticket: string, _isMinor: boolean): Promise<AdOutcome> {
   return 'unavailable';
 }

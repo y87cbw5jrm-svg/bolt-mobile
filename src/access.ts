@@ -96,8 +96,8 @@ export class Access {
     const options = await generateRegistrationOptions({
       rpName: passkeyRpName,
       rpID: passkeyRpId,
-      // Opaque to the phone's passkey list: no name, number or email.
-      userID: new TextEncoder().encode(memberId),
+      // No userID: the library makes a random one, so Apple's or Google's passkey store never holds the
+      // member id. Logins find the account by the passkey's own id. No name, number or email either.
       userName: `BOLT ${memberId.slice(-6)}`,
       userDisplayName: 'BOLT mobile',
       attestationType: 'none',

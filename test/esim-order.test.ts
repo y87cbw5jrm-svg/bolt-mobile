@@ -34,7 +34,7 @@ describe('buying the eSIM', () => {
     assert.equal((await h.app.inject({ method: 'POST', url: '/v1/me/premium', headers: m.auth })).json().error, 'no_esim');
     const ad = await h.app.inject({
       method: 'GET',
-      url: `/v1/rewards/admob?${signAdmobQuery({ ad_unit: ADMOB_UNIT, transaction_id: 'tx-u', user_id: m.memberId }, h.privateKey)}`,
+      url: `/v1/rewards/admob?${signAdmobQuery({ ad_unit: ADMOB_UNIT, transaction_id: 'tx-u', user_id: await h.adTicket(m.auth) }, h.privateKey)}`,
     });
     assert.deepEqual(ad.json(), { outcome: 'not_eligible', mb: 0 });
   });
