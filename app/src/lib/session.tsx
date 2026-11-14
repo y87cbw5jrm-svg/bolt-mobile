@@ -23,7 +23,7 @@ const auth = { token: null as string | null, session: null as StoredSession | nu
 const api = createApi(API_URL, () => auth.token);
 
 /** Shown until the server's prices arrive; the backend's defaults. */
-const DEFAULT_PRICING: Pricing = { currency: 'EUR', esimPriceCents: 500, premiumPriceCents: 2000, premiumDataMb: 10_000, replacementPriceCents: 500, replacementDelayHours: 24 };
+const DEFAULT_PRICING: Pricing = { currency: 'EUR', esimPriceCents: 500, premiumPriceCents: 2000, premiumDataMb: 10_000, physicalSimPriceCents: 750, replacementPriceCents: 500, replacementDelayHours: 24 };
 
 /** What the app keeps on the phone between launches. */
 export interface StoredSession {

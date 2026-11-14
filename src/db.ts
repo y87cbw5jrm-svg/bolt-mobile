@@ -28,6 +28,13 @@ CREATE TABLE IF NOT EXISTS members (
   poll_strikes         INTEGER NOT NULL DEFAULT 0 CHECK (poll_strikes >= 0),
   -- What's left of this paid month's premium data, in MB. Use counts against it first while premium runs.
   premium_mb_left      INTEGER NOT NULL DEFAULT 0 CHECK (premium_mb_left >= 0),
+  -- Only used when the network charges a monthly fee per line. What this line has paid towards it, in
+  -- millicents: the eSIM fee's leftover, then BOLT's share of what this member's own ads and polls bring in.
+  -- Charged daily (line_fund_day); when it's empty the line is closed (line_closed_at), so the fee stops.
+  line_fund_mc         INTEGER NOT NULL DEFAULT 0,
+  line_fund_day        TEXT,
+  line_warned_at       TEXT,
+  line_closed_at       TEXT,
   polls_blocked_until  TEXT,
   bucket_updated_at    TEXT NOT NULL,
   applied_profile      TEXT CHECK (applied_profile IN ('FLOOR_32K', 'FREE_1M', 'PREMIUM_MAX')),
@@ -269,7 +276,7 @@ CREATE TABLE IF NOT EXISTS events (
 `;
 
 /** Bump when SCHEMA changes in a way CREATE TABLE IF NOT EXISTS can't apply to an existing file. */
-const SCHEMA_VERSION = 22;
+const SCHEMA_VERSION = 23;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);

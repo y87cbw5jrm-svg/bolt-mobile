@@ -7,6 +7,8 @@ export type Lang = 'en' | 'nl';
 export type Notice =
   | { kind: 'bucketEmpty' }
   | { kind: 'premiumDataUsed'; gb: string }
+  | { kind: 'lineFundLow'; days: number }
+  | { kind: 'lineClosed' }
   | { kind: 'paymentFailed' }
   | { kind: 'paymentRecovered' }
   | { kind: 'replacementRequested'; when: string }
@@ -24,6 +26,16 @@ const TEXT: Record<Lang, (n: Notice) => { title: string; body: string }> = {
         return {
           title: 'Your premium data is used up',
           body: `You've used your ${n.gb} GB at full speed. Until your next payment you're on BOLT free: 1 Mbit/s with any data you have, and polls and messages get you more.`,
+        };
+      case 'lineFundLow':
+        return {
+          title: 'Keep your BOLT line',
+          body: `Your line pays for itself through the polls and messages you do. It has about ${n.days} days left: answer a poll or watch a message to keep it.`,
+        };
+      case 'lineClosed':
+        return {
+          title: 'Your BOLT line is closed',
+          body: "It wasn't used for a while, so it stopped paying for itself and was closed. Your account is still here: order a new eSIM in the app to come back.",
         };
       case 'paymentFailed':
         return { title: "Your payment didn't go through", body: "You're on BOLT free until it does. No fees, and you stay online." };
@@ -49,6 +61,16 @@ const TEXT: Record<Lang, (n: Notice) => { title: string; body: string }> = {
         return {
           title: 'Je premium-data is op',
           body: `Je hebt je ${n.gb} GB op volle snelheid gebruikt. Tot je volgende betaling zit je op BOLT free: 1 Mbit/s met de data die je hebt, en met polls en berichten krijg je meer.`,
+        };
+      case 'lineFundLow':
+        return {
+          title: 'Houd je BOLT-lijn',
+          body: `Je lijn betaalt zichzelf met de polls en berichten die je doet. Er zijn nog ongeveer ${n.days} dagen over: beantwoord een poll of kijk een bericht om hem te houden.`,
+        };
+      case 'lineClosed':
+        return {
+          title: 'Je BOLT-lijn is gesloten',
+          body: 'Hij werd een tijd niet gebruikt, betaalde zichzelf niet meer en is gesloten. Je account is er nog: bestel een nieuwe eSIM in de app om terug te komen.',
         };
       case 'paymentFailed':
         return { title: 'Je betaling is niet gelukt', body: 'Tot die binnen is zit je op BOLT free. Zonder extra kosten, en je blijft online.' };

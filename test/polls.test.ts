@@ -230,7 +230,7 @@ describe('honest answers', () => {
     assert.ok(places.size > 1 && texts.size > 1, 'not the same check every time');
     const dutch = await h.join(20);
     const nl = (await h.app.inject({ method: 'POST', url: `/v1/me/polls/${id}/start?lang=nl`, headers: dutch.auth })).json();
-    assert.match(nl.questions[checkPos(h, nl.viewId)].text, /kies|Hoeveel|Welke/);
+    assert.match(nl.questions[checkPos(h, nl.viewId)].text, /^(Laat zien dat je leest|Hoeveel is|Welke dag|Welk getal|Welke hiervan)/);
 
     // Answered right: credited, and only the brand's two questions are counted.
     const m = await h.join(20);

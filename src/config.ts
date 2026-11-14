@@ -43,6 +43,17 @@ export interface Config {
   premiumPriceCents: number;
   /** Data at full speed each paid premium month, in MB. After it, BOLT free rules until the next payment. */
   premiumDataMb: number;
+  /**
+   * Only when the network charges a monthly fee per line (LINE_COST_CENTS_PER_MONTH): warn a member when their
+   * line's fund covers this many days or fewer. When it's empty the line is closed, so the fee stops.
+   */
+  lineWarnDays: number;
+  /** A physical SIM card (made and personalised), in cents. */
+  simCardCostCents: number;
+  /** Sending a physical SIM: postage, envelope and handling, in cents. */
+  simDeliveryCostCents: number;
+  /** What a member pays for a physical SIM, delivered: at least the eSIM price plus delivery. */
+  physicalSimPriceCents: number;
   /** Countries members can join from (ISO 3166-1 alpha-2). */
   countries: string[];
   /** One-time price of the eSIM, including VAT. 0 gives the eSIM away at sign-up. */
@@ -136,6 +147,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const minAge = int(env, 'MIN_AGE', 16);
   if (minAge < 13) throw new Error('MIN_AGE cannot be below 13');
 
+  const esimPriceCents = int(env, 'ESIM_PRICE_CENTS', 500);
   const retryDelaysHours = list(env, 'RETRY_DELAYS_HOURS', ['24', '72', '168']).map(Number);
   if (retryDelaysHours.some((h) => !Number.isFinite(h) || h <= 0)) {
     throw new Error('RETRY_DELAYS_HOURS must be a comma-separated list of positive numbers');
@@ -170,8 +182,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     dailyMessageCap: int(env, 'DAILY_MESSAGE_CAP', 6),
     premiumPriceCents: int(env, 'PREMIUM_PRICE_CENTS', 2000),
     premiumDataMb: int(env, 'PREMIUM_DATA_MB', 10_000),
+    lineWarnDays: int(env, 'LINE_WARN_DAYS', 14),
+    simCardCostCents: int(env, 'SIM_CARD_COST_CENTS', 150),
+    simDeliveryCostCents: int(env, 'SIM_DELIVERY_COST_CENTS', 250),
     countries: list(env, 'COUNTRIES', ['NL']).map((c) => c.toUpperCase()),
-    esimPriceCents: int(env, 'ESIM_PRICE_CENTS', 500),
+    esimPriceCents,
+    physicalSimPriceCents: int(env, 'PHYSICAL_SIM_PRICE_CENTS', esimPriceCents + int(env, 'SIM_DELIVERY_COST_CENTS', 250)),
     replacementPriceCents: int(env, 'ESIM_REPLACEMENT_PRICE_CENTS', 500),
     replacementDelayHours: int(env, 'ESIM_REPLACEMENT_DELAY_HOURS', 24),
     retryDelaysHours,

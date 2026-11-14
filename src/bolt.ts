@@ -16,6 +16,7 @@ import {
   type Viewer,
 } from './core/campaigns.js';
 import { makeCheck } from './core/checks.js';
+import { dataCostMc, MC_PER_CENT, netOfVatCents } from './core/economics.js';
 import { noticeText, type Lang, type Notice } from './core/messages.js';
 import { decideProfile, isPremium, type LineState, type Profile } from './core/policy.js';
 import { FreePlan } from './free-plan.js';
@@ -76,6 +77,13 @@ export interface MemberStatus {
   premiumUntil: string | null;
   /** While paying for premium: this month's premium data left at full speed, in MB. Null otherwise. */
   premiumDataMb: number | null;
+  /**
+   * Only when the network charges a monthly fee per line, for free lines: how many days this line's fund still
+   * pays for, and whether it's time to warn. When it runs out the line is closed.
+   */
+  line: { daysLeft: number; warn: boolean } | null;
+  /** The line was closed because it stopped paying for itself. A new eSIM brings the member back. */
+  lineClosed: boolean;
   renewalPending: boolean;
   subscription: SubscriptionStatus | null;
   /** A new eSIM waiting to take over after a lost phone. */
@@ -111,6 +119,10 @@ interface StoredMember {
   poll_strikes: number;
   polls_blocked_until: string | null;
   premium_mb_left: number;
+  line_fund_mc: number;
+  line_fund_day: string | null;
+  line_warned_at: string | null;
+  line_closed_at: string | null;
   bucket_updated_at: string;
   applied_profile: Profile | null;
   created_at: string;
@@ -134,6 +146,10 @@ interface MemberRow {
   poll_strikes: number;
   polls_blocked_until: string | null;
   premium_mb_left: number;
+  line_fund_mc: number;
+  line_fund_day: string | null;
+  line_warned_at: string | null;
+  line_closed_at: string | null;
   bucket_updated_at: string;
   applied_profile: Profile | null;
   created_at: string;
@@ -414,6 +430,7 @@ export class Bolt {
       esimPriceCents: this.config.esimPriceCents,
       premiumPriceCents: this.config.premiumPriceCents,
       premiumDataMb: this.config.premiumDataMb,
+      physicalSimPriceCents: this.config.physicalSimPriceCents,
       replacementPriceCents: this.config.replacementPriceCents,
       replacementDelayHours: this.config.replacementDelayHours,
     };
@@ -554,6 +571,8 @@ export class Bolt {
       polls: (({ strikesLeft, blocked, blockedUntil }) => ({ strikesLeft, blocked, blockedUntil }))(this.pollStanding(m)),
       premiumUntil: paying ? (sub?.paidThrough ?? null) : null,
       premiumDataMb: paying ? m.premium_mb_left : null,
+      line: hasSim && !paying ? this.lineStanding(m) : null,
+      lineClosed: !hasSim && m.line_closed_at !== null,
       renewalPending: paying && sub?.paidThrough != null && Date.parse(sub.paidThrough) <= this.now().getTime(),
       subscription: sub?.status ?? null,
       replacement: this.waitingReplacement(memberId),
@@ -746,6 +765,7 @@ export class Bolt {
       if (added > 0) this.db.prepare('UPDATE members SET bucket_mb = bucket_mb + ?, bucket_updated_at = ? WHERE id = ?').run(added, now.toISOString(), memberId);
       this.countForSponsor(campaign.id, viewer, { started: 0, finished: 1, mb });
       this.freePlan.pollAnswered(campaign.pollPriceCents ?? 0, mb);
+      this.fundLine(memberId, (campaign.pollPriceCents ?? 0) * MC_PER_CENT, mb);
       return { outcome: eligible ? ('credited' as const) : ('not_eligible' as const), mb: shownMb, keptMb };
     });
     if (result.mb + result.keptMb > 0) await this.reconcile(memberId);
@@ -802,6 +822,7 @@ export class Bolt {
       this.insertCredit(memberId, `week:${viewId}`, 'sponsor_week', 'credited', added, now);
       this.db.prepare('UPDATE members SET bucket_mb = bucket_mb + ?, bucket_updated_at = ? WHERE id = ?').run(added, now.toISOString(), memberId);
       this.freePlan.weekJoined(campaign.weekPriceCents ?? 0, mb);
+      this.fundLine(memberId, (campaign.weekPriceCents ?? 0) * MC_PER_CENT, mb);
       this.logEvent(memberId, 'sponsored_week.started', { campaignId: campaign.id });
       return { outcome: 'credited' as const, mb: shownMb, keptMb };
     });
@@ -891,7 +912,7 @@ export class Bolt {
     const result =
       campaign.kind === 'week'
         ? await this.startSponsoredWeek(memberId, campaign, viewId)
-        : await this.creditAd(memberId, 'direct', `view:${viewId}`, view.reward_mb);
+        : await this.creditAd(memberId, 'direct', `view:${viewId}`, view.reward_mb, campaign.cpmCents);
     // A sponsored week counts as finished (and billed) only when the week actually started.
     if (result.outcome === 'credited' || campaign.kind === 'views') {
       // The sponsor paid for all of it: what the member sees plus what topped up their reserve.
@@ -953,7 +974,8 @@ export class Bolt {
     }
     // Sized from the floor BOLT sets in AdMob, so what AdMob pays always covers the data.
     const memberId = this.memberForAdTicket(reward.userId, reward.transactionId);
-    const result = await this.creditAd(memberId, 'admob', `admob:${reward.transactionId}`, this.freePlan.admobReward());
+    // What AdMob pays per view at the floor set on BOLT's ad units: cents per 1,000 views = millicents per view.
+    const result = await this.creditAd(memberId, 'admob', `admob:${reward.transactionId}`, this.freePlan.admobReward(), this.config.admobFloorEcpmCents);
     if (result.outcome !== 'duplicate') this.freePlan.messageEarned(this.config.admobFloorEcpmCents);
     return { outcome: result.outcome, mb: result.mb };
   }
@@ -1161,7 +1183,93 @@ export class Bolt {
     const replacements = await this.processReplacements();
     const sync = await this.reconcileAll();
     this.freePlan.accrueLineFees(this.freeLineCount());
-    return { retries, replacements, ...sync };
+    const linesClosed = await this.chargeLineFunds();
+    return { retries, replacements, ...sync, ...(linesClosed > 0 ? { linesClosed } : {}) };
+  }
+
+  // ------------------------------------------------------------ line fees
+
+  /** Today's share of the monthly line fee, in millicents. 0 when the network charges no fee per line. */
+  private dailyLineFeeMc(): number {
+    return (this.config.costs.lineCentsPerMonth * MC_PER_CENT) / 30;
+  }
+
+  /** How many days a line's fund still pays for, and whether to warn the member. */
+  private lineStanding(m: MemberRow): { daysLeft: number; warn: boolean } | null {
+    const daily = this.dailyLineFeeMc();
+    if (daily <= 0) return null;
+    const daysLeft = Math.max(0, Math.floor(m.line_fund_mc / daily));
+    return { daysLeft, warn: daysLeft <= this.config.lineWarnDays };
+  }
+
+  /**
+   * BOLT's share of what this member's own messages, polls and sponsored weeks bring in (what's left after
+   * their data) goes to their line's fund. Call inside the crediting transaction.
+   */
+  private fundLine(memberId: string, revenueMc: number, mb: number) {
+    const kept = Math.round(revenueMc - dataCostMc(mb, this.config.costs));
+    if (kept <= 0) return;
+    this.db.prepare('UPDATE members SET line_fund_mc = line_fund_mc + ? WHERE id = ?').run(kept, memberId);
+    // Back above the warning level: a later dip warns again.
+    const m = this.member(memberId);
+    const standing = this.lineStanding(m);
+    if (standing && !standing.warn && m.line_warned_at) this.db.prepare('UPDATE members SET line_warned_at = NULL WHERE id = ?').run(memberId);
+  }
+
+  /**
+   * Charge every free line its daily share of the line fee, from its own fund. Premium lines aren't charged:
+   * their price pays for it (checked at start-up). A line whose fund gets low is warned once; a line whose fund
+   * can't pay for the next day is closed at the network, so nobody pays for a line nobody uses. Returns how many
+   * lines were closed. Safe to call on every tick.
+   */
+  async chargeLineFunds(): Promise<number> {
+    const daily = this.dailyLineFeeMc();
+    if (daily <= 0) return 0;
+    const today = this.today();
+    const now = this.now();
+    let closed = 0;
+    const lines = this.db.prepare('SELECT id FROM members WHERE sim_id IS NOT NULL AND deleted_at IS NULL').all() as { id: string }[];
+    for (const { id } of lines) {
+      if (isPremium(this.premiumEnds(this.subscription(id)), now)) continue;
+      // One charge per day per line, however often this runs.
+      const charged = this.db
+        .prepare('UPDATE members SET line_fund_mc = line_fund_mc - ?, line_fund_day = ? WHERE id = ? AND (line_fund_day IS NULL OR line_fund_day < ?)')
+        .run(Math.round(daily), today, id, today);
+      const m = this.member(id);
+      if (m.line_fund_mc < daily) {
+        if (await this.closeLine(m)) closed++;
+        continue;
+      }
+      if (Number(charged.changes) === 1 && m.line_warned_at === null && this.lineStanding(m)?.warn) {
+        this.db.prepare('UPDATE members SET line_warned_at = ? WHERE id = ?').run(now.toISOString(), id);
+        await this.notify(m, { kind: 'lineFundLow', days: this.lineStanding(m)!.daysLeft });
+      }
+    }
+    return closed;
+  }
+
+  /** Close a line that stopped paying for itself. The account stays; a new eSIM order brings the member back. */
+  private async closeLine(m: MemberRow): Promise<boolean> {
+    if (!m.sim_id) return false;
+    try {
+      await this.deps.network.terminateLine(m.sim_id);
+    } catch (err) {
+      this.logEvent(m.id, 'line.close_failed', { error: String(err) });
+      return false; // tried again on the next tick
+    }
+    const now = this.now().toISOString();
+    transaction(this.db, () => {
+      this.db
+        .prepare(
+          `UPDATE members SET sim_id = NULL, msisdn_enc = NULL, msisdn_idx = NULL, activation_code_enc = NULL, bucket_mb = 0, premium_mb_left = 0,
+             floor_owed_kb = 0, applied_profile = NULL, line_fund_mc = 0, line_warned_at = NULL, line_closed_at = ?, bucket_updated_at = ? WHERE id = ?`,
+        )
+        .run(now, now, m.id);
+      this.db.prepare("UPDATE esim_replacements SET status = 'cancelled' WHERE member_id = ? AND status = 'waiting'").run(m.id);
+      this.logEvent(m.id, 'line.closed', { reason: 'line fee not covered' });
+    });
+    await this.notify(m, { kind: 'lineClosed' });
+    return true;
   }
 
   /** Lines with an eSIM that aren't on premium: the ones the free plan pays the line fee for. */
@@ -1207,7 +1315,7 @@ export class Bolt {
 
   // ---------------------------------------------------------------- helpers
 
-  private async creditAd(memberId: string, source: 'admob' | 'direct', transactionId: string, rewardMb: number) {
+  private async creditAd(memberId: string, source: 'admob' | 'direct', transactionId: string, rewardMb: number, revenueMc: number) {
     const now = this.now();
     const result = transaction(this.db, () => {
       if (this.db.prepare('SELECT 1 FROM credits WHERE transaction_id = ?').get(transactionId)) {
@@ -1235,6 +1343,7 @@ export class Bolt {
           .run(added, now.toISOString(), memberId);
       }
       if (mb > 0) this.freePlan.messageData(mb);
+      this.fundLine(memberId, revenueMc, mb);
       return { outcome, mb: shownMb, keptMb };
     });
     if (result.mb + result.keptMb > 0) await this.reconcile(memberId);
@@ -1243,10 +1352,14 @@ export class Bolt {
 
   /** Create the member's eSIM and give the welcome data. Safe to repeat. Returns false if the network failed. */
   private async provisionEsim(memberId: string): Promise<boolean> {
-    if (this.member(memberId).sim_id) return true;
+    const current = this.member(memberId);
+    if (current.sim_id) return true;
     let esim: { simId: string; msisdn: string; activationCode: string };
     try {
-      esim = await this.deps.network.provisionEsim(memberId);
+      // The network makes one line per key, so a retry never creates two. A line closed because it stopped paying
+      // for itself is gone for good: the member's next eSIM is a new line, with a new key.
+      const lineKey = current.line_closed_at ? `${memberId}:${current.line_closed_at}` : memberId;
+      esim = await this.deps.network.provisionEsim(lineKey);
     } catch (err) {
       this.logEvent(memberId, 'esim.provision_failed', { error: String(err) });
       return false;
@@ -1270,8 +1383,14 @@ export class Bolt {
         );
       if (Number(set.changes) !== 1) return;
       const welcomeMb = this.config.welcomeBucketMb + this.config.floorReserveMb;
-      if (welcomeMb > 0) this.insertCredit(memberId, `welcome:${memberId}`, 'welcome', 'credited', welcomeMb, now);
+      if (welcomeMb > 0) this.insertCredit(memberId, `welcome:${esim.simId}`, 'welcome', 'credited', welcomeMb, now);
       this.freePlan.esimCreated(welcomeMb);
+      // What the eSIM fee leaves after the eSIM and its data prepays this line's monthly fee, if there is one.
+      const leftover =
+        netOfVatCents(this.config.esimPriceCents, this.config.costs.vatPercent) * MC_PER_CENT - this.config.costs.esimCents * MC_PER_CENT - dataCostMc(welcomeMb, this.config.costs);
+      this.db
+        .prepare('UPDATE members SET line_fund_mc = ?, line_fund_day = ?, line_warned_at = NULL, line_closed_at = NULL WHERE id = ?')
+        .run(Math.max(0, Math.round(leftover)), this.today(), memberId);
       this.logEvent(memberId, 'esim.provisioned', { simId: esim.simId });
     });
     await this.reconcile(memberId);
@@ -1280,7 +1399,13 @@ export class Bolt {
 
   /** Whether the member has paid for their first eSIM (replacements don't count). */
   private hasPaidOrder(memberId: string): boolean {
-    return Boolean(this.db.prepare("SELECT 1 FROM esim_orders WHERE member_id = ? AND kind = 'esim' AND status = 'paid'").get(memberId));
+    // A line closed because it stopped paying for itself needs a new order: the old one paid for the old line.
+    const closed = (this.db.prepare('SELECT line_closed_at FROM members WHERE id = ?').get(memberId) as { line_closed_at: string | null } | undefined)?.line_closed_at ?? null;
+    return Boolean(
+      this.db
+        .prepare("SELECT 1 FROM esim_orders WHERE member_id = ? AND kind = 'esim' AND status = 'paid' AND (? IS NULL OR paid_at > ?)")
+        .get(memberId, closed, closed),
+    );
   }
 
   private waitingReplacement(memberId: string): { state: 'waiting'; effectiveAt: string } | null {
@@ -1391,6 +1516,10 @@ export class Bolt {
       floor_owed_kb: row.floor_owed_kb,
       poll_strikes: row.poll_strikes,
       premium_mb_left: row.premium_mb_left,
+      line_fund_mc: row.line_fund_mc,
+      line_fund_day: row.line_fund_day,
+      line_warned_at: row.line_warned_at,
+      line_closed_at: row.line_closed_at,
       polls_blocked_until: row.polls_blocked_until,
       bucket_updated_at: row.bucket_updated_at,
       applied_profile: row.applied_profile,

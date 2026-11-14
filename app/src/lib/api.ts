@@ -31,6 +31,10 @@ export interface MemberStatus {
   polls: { strikesLeft: number; blocked: boolean; blockedUntil: string | null };
   /** While paying for premium: this month's premium data left at full speed, in MB. */
   premiumDataMb: number | null;
+  /** If the network charges per line: days this free line still pays for, and whether to warn. Null otherwise. */
+  line: { daysLeft: number; warn: boolean } | null;
+  /** The line was closed because it stopped paying for itself; a new eSIM brings the member back. */
+  lineClosed: boolean;
   premiumUntil: string | null;
   renewalPending: boolean;
   subscription: SubscriptionStatus | null;
@@ -61,6 +65,8 @@ export interface Pricing {
   premiumPriceCents: number;
   /** Data at full speed each paid premium month, in MB. */
   premiumDataMb: number;
+  /** A physical SIM, delivered: the eSIM price plus delivery. */
+  physicalSimPriceCents: number;
   replacementPriceCents: number;
   replacementDelayHours: number;
 }

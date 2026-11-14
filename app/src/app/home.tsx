@@ -248,6 +248,8 @@ export default function Home() {
         </View>
       ) : null}
 
+      {status?.line?.warn ? <Notice tone="bad">{t.home.lineLow(status.line.daysLeft)}</Notice> : null}
+
       {status && !onPremiumData && polls.blocked ? (
         <Notice tone="bad">{t.poll.blocked(polls.blockedUntil ? formatDayTime(polls.blockedUntil, lang) : null)}</Notice>
       ) : null}

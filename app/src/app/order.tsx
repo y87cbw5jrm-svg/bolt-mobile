@@ -103,6 +103,8 @@ export default function Order() {
         ))}
       </View>
 
+      {status?.lineClosed ? <Notice>{t.order.lineClosed}</Notice> : null}
+
       {provisioning ? (
         <Notice>{t.order.provisioning}</Notice>
       ) : (

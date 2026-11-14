@@ -234,18 +234,37 @@ export function fundingProblems(config: Config): string[] {
   const { costs } = config;
   const problems: string[] = [];
   const welcomeCents = Math.ceil(dataCostMc(config.welcomeBucketMb + config.floorReserveMb, costs) / MC_PER_CENT);
+  // A monthly fee per line, if the network charges one: every line has to prepay its first month.
+  const lineMonth = costs.lineCentsPerMonth;
   const esimNet = netOfVatCents(config.esimPriceCents, costs.vatPercent);
-  if (esimNet < costs.esimCents + welcomeCents) {
+  if (esimNet < costs.esimCents + welcomeCents + lineMonth) {
     problems.push(
-      `ESIM_PRICE_CENTS (${config.esimPriceCents}, ${esimNet} without VAT) must pay for the eSIM (${costs.esimCents}) and the welcome data and 32 kbit/s reserve (${welcomeCents}).`,
+      `ESIM_PRICE_CENTS (${config.esimPriceCents}, ${esimNet} without VAT) must pay for the eSIM (${costs.esimCents}), the welcome data and 32 kbit/s reserve (${welcomeCents})` +
+        (lineMonth > 0 ? ` and the first month's line fee (${lineMonth}).` : '.'),
+    );
+  }
+  // A physical SIM: the eSIM price plus delivery, and enough to pay for the card, delivery, data and the first month.
+  if (config.physicalSimPriceCents < config.esimPriceCents + config.simDeliveryCostCents) {
+    problems.push(
+      `PHYSICAL_SIM_PRICE_CENTS (${config.physicalSimPriceCents}) must be at least the eSIM price plus delivery (${config.esimPriceCents} + ${config.simDeliveryCostCents}).`,
+    );
+  }
+  const physicalNet = netOfVatCents(config.physicalSimPriceCents, costs.vatPercent);
+  const physicalCost = config.simCardCostCents + config.simDeliveryCostCents + welcomeCents + lineMonth;
+  if (physicalNet < physicalCost) {
+    problems.push(
+      `PHYSICAL_SIM_PRICE_CENTS (${config.physicalSimPriceCents}, ${physicalNet} without VAT) must pay for the card (${config.simCardCostCents}), delivery (${config.simDeliveryCostCents}), the welcome data and reserve (${welcomeCents})` +
+        (lineMonth > 0 ? ` and the first month's line fee (${lineMonth}).` : '.'),
     );
   }
   // Premium isn't part of the free plan, but its data has to be paid for by its price too.
   const premiumDataCents = Math.ceil(dataCostMc(config.premiumDataMb, costs) / MC_PER_CENT);
   const premiumNet = netOfVatCents(config.premiumPriceCents, costs.vatPercent);
-  if (premiumNet < premiumDataCents) {
+  if (premiumNet < premiumDataCents + lineMonth) {
     problems.push(
-      `PREMIUM_DATA_MB (${config.premiumDataMb}) costs ${premiumDataCents} cents of data, more than premium brings in without VAT (${premiumNet}). Lower it, or raise PREMIUM_PRICE_CENTS.`,
+      `PREMIUM_DATA_MB (${config.premiumDataMb}) costs ${premiumDataCents} cents of data` +
+        (lineMonth > 0 ? ` plus a ${lineMonth} line fee` : '') +
+        `, more than premium brings in without VAT (${premiumNet}). Lower it, or raise PREMIUM_PRICE_CENTS.`,
     );
   }
   if (netOfVatCents(config.replacementPriceCents, costs.vatPercent) < costs.esimCents) {

@@ -9,9 +9,10 @@ export interface NetworkGateway {
   /**
    * Order a consumer eSIM profile (GSMA SGP.22) with a phone number. Returns the
    * ICCID, the number (E.164) and the LPA activation code for the QR. Must be
-   * idempotent by member.
+   * idempotent by `lineKey`: the member id for their first line, and a new key for
+   * a line after one was closed (BOLT adds when it was closed).
    */
-  provisionEsim(memberId: string): Promise<{ simId: string; msisdn: string; activationCode: string }>;
+  provisionEsim(lineKey: string): Promise<{ simId: string; msisdn: string; activationCode: string }>;
   /** Switch the SIM's speed profile. Must be idempotent. */
   setProfile(simId: string, profile: Profile): Promise<void>;
   /** Add data to the SIM's bucket. Must be idempotent by key: the same key never credits twice. */
@@ -42,10 +43,11 @@ export class FakeNetwork implements NetworkGateway {
     this.seq = opts.firstNumber ?? 0;
   }
 
-  async provisionEsim(memberId: string) {
+  async provisionEsim(lineKey: string) {
     this.check();
-    const existing = this.provisioned.get(memberId);
+    const existing = this.provisioned.get(lineKey);
     if (existing) return existing;
+    const memberId = lineKey.split(':')[0]!;
     this.seq += 1;
     // 89 = telecom, 31 = Netherlands
     const esim = {
@@ -53,7 +55,7 @@ export class FakeNetwork implements NetworkGateway {
       msisdn: `+3161${String(this.seq).padStart(7, '0')}`,
       activationCode: `LPA:1$smdp.example.invalid$${memberId.toUpperCase()}`,
     };
-    this.provisioned.set(memberId, esim);
+    this.provisioned.set(lineKey, esim);
     return esim;
   }
 

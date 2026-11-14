@@ -99,6 +99,7 @@ const en = {
   },
   order: {
     title: 'Order your eSIM',
+    lineClosed: "Your old line wasn't used for a while, so it stopped paying for itself and was closed. Your account is still here: order a new eSIM to come back.",
     body: (price: string) => `Your BOLT eSIM costs ${price}, once. That covers the eSIM and setting up your line. After that, data from sponsors is free.`,
     included: [
       'Your BOLT eSIM, ready to install',
@@ -153,6 +154,8 @@ const en = {
     premiumDataLeft: 'Premium data left this month',
     premiumDataNote: 'Full speed while it lasts. After that, BOLT free until your next payment: polls and messages get you more.',
     floorOwed: (data: string) => `${data} used at 32 kbit/s. Your next data pays it back first.`,
+    lineLow: (days: number) =>
+      `Your line pays for itself through the polls and messages you do. It has ${days} ${days === 1 ? 'day' : 'days'} left: answer a poll or watch a message to keep it.`,
     lowDataPolls: 'Quick polls work at 32 kbit/s: a few kilobytes each.',
     videosWifiOnly: 'Videos play only on Wi-Fi, so watching never uses your data. Polls work anywhere, even at 32 kbit/s.',
     watch: (mb: number) => `Watch a sponsored message · +${mb} MB`,
@@ -340,6 +343,7 @@ const nl: Copy = {
   },
   order: {
     title: 'Bestel je eSIM',
+    lineClosed: 'Je oude lijn werd een tijd niet gebruikt, betaalde zichzelf niet meer en is gesloten. Je account is er nog: bestel een nieuwe eSIM om terug te komen.',
     body: (price: string) => `Je BOLT-eSIM kost eenmalig ${price}. Daarmee betaal je de eSIM en het aanzetten van je lijn. Daarna is data van sponsors gratis.`,
     included: [
       'Je BOLT-eSIM, klaar om te installeren',
@@ -394,6 +398,8 @@ const nl: Copy = {
     premiumDataLeft: 'Premium-data over deze maand',
     premiumDataNote: 'Volle snelheid zolang die er is. Daarna BOLT free tot je volgende betaling: met polls en berichten krijg je meer.',
     floorOwed: (data: string) => `${data} gebruikt op 32 kbit/s. Je volgende data betaalt dat eerst terug.`,
+    lineLow: (days: number) =>
+      `Je lijn betaalt zichzelf met de polls en berichten die je doet. Er ${days === 1 ? 'is nog 1 dag' : `zijn nog ${days} dagen`} over: beantwoord een poll of kijk een bericht om hem te houden.`,
     lowDataPolls: 'Korte polls werken op 32 kbit/s: een paar kilobyte per poll.',
     videosWifiOnly: "Video's spelen alleen op wifi, zodat kijken nooit je data kost. Polls werken overal, ook op 32 kbit/s.",
     watch: (mb: number) => `Kijk een gesponsord bericht · +${mb} MB`,
