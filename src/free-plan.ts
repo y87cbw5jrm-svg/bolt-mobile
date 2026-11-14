@@ -36,6 +36,9 @@ export const ACCOUNTS = {
 
 export type Account = keyof typeof ACCOUNTS;
 
+/** Where money comes from, for the fee to get it paid early (see Config.advanceFeePercent). */
+export type MoneySource = 'sponsors' | 'admob' | 'surveys';
+
 const DAY_MS = 86_400_000;
 /** The free plan has to pay for itself over every rolling period of this many days. */
 export const WINDOW_DAYS = 30;
@@ -67,28 +70,40 @@ export class FreePlan {
       .run(day, ACCOUNTS[account], Math.round(amountMc), units);
   }
 
-  // Shorthands for the places that spend or earn.
-  messageEarned(cpmCents: number) {
-    this.record('revMessages', cpmCents, 1);
+  /** What BOLT receives of an amount from `source` after the fee for getting it paid early. */
+  received(source: MoneySource, amount: number): number {
+    return (amount * (100 - this.deps.config.advanceFeePercent[source])) / 100;
+  }
+
+  /** The price that leaves at least `cents` after that fee: for minimum prices. */
+  private beforeFee(source: MoneySource, cents: number): number {
+    const fee = this.deps.config.advanceFeePercent[source];
+    return fee === 0 ? cents : Math.ceil((cents * 100) / (100 - fee));
+  }
+
+  // Shorthands for the places that spend or earn. Amounts are what the sponsor or network pays; the ledger
+  // counts what BOLT receives of it.
+  messageEarned(cpmCents: number, source: MoneySource = 'sponsors') {
+    this.record('revMessages', this.received(source, cpmCents), 1);
   }
   messageData(mb: number) {
     this.record('costMessageData', dataCostMc(mb, this.costs), mb);
   }
   weekJoined(priceCents: number, mb: number) {
-    this.record('revWeeks', priceCents * MC_PER_CENT, 1);
+    this.record('revWeeks', this.received('sponsors', priceCents * MC_PER_CENT), 1);
     this.record('costWeekData', dataCostMc(mb, this.costs), mb);
   }
   pollAnswered(priceCents: number, mb: number) {
-    this.record('revPolls', priceCents * MC_PER_CENT, 1);
+    this.record('revPolls', this.received('sponsors', priceCents * MC_PER_CENT), 1);
     this.record('costPollData', dataCostMc(mb, this.costs), mb);
   }
   surveyEarned(revenueMc: number, mb: number) {
-    this.record('revSurveys', revenueMc, 1);
+    this.record('revSurveys', this.received('surveys', revenueMc), 1);
     this.record('costSurveyData', dataCostMc(mb, this.costs), mb);
   }
   /** The network took a survey's payment back: its data becomes a shared cost until the member pays it back. */
   surveyReversed(revenueMc: number, mb: number) {
-    this.record('revSurveys', -revenueMc, -1);
+    this.record('revSurveys', -this.received('surveys', revenueMc), -1);
     this.record('costSurveyData', -dataCostMc(mb, this.costs), -mb);
     this.record('costSurveyReversed', dataCostMc(mb, this.costs), mb);
   }
@@ -96,9 +111,9 @@ export class FreePlan {
   surveyRepaid(mb: number) {
     this.record('costSurveyReversed', -dataCostMc(mb, this.costs), -mb);
   }
-  /** Data for one survey that paid `revenueMc`, after the margin in force. */
+  /** Data for one survey that paid `revenueMc`, after the fee to get it early and the margin in force. */
   rewardForSurvey(revenueMc: number): number {
-    return fundedMb(revenueMc, this.margin().marginPercent, this.costs);
+    return fundedMb(this.received('surveys', revenueMc), this.margin().marginPercent, this.costs);
   }
   esimPaid(amountCents: number) {
     this.record('revEsim', netOfVatCents(amountCents, this.costs.vatPercent) * MC_PER_CENT, 1);
@@ -150,34 +165,34 @@ export class FreePlan {
   }
 
   /** Data one finished message of a campaign gives now. */
-  rewardForCpm(cpmCents: number, marginPercent = this.margin().marginPercent): number {
-    return messageRewardMb(cpmCents, marginPercent, this.deps.config.mbPerMessage, this.costs);
+  rewardForCpm(cpmCents: number, marginPercent = this.margin().marginPercent, source: MoneySource = 'sponsors'): number {
+    return messageRewardMb(this.received(source, cpmCents), marginPercent, this.deps.config.mbPerMessage, this.costs);
   }
 
   /** Data one completed answer to a poll gives now: what its price pays for after the margin, never more than the poll cap. */
   rewardForPoll(priceCents: number, marginPercent = this.margin().marginPercent): number {
-    return Math.min(this.deps.config.pollMaxMb, fundedMb(priceCents * MC_PER_CENT, marginPercent, this.costs));
+    return Math.min(this.deps.config.pollMaxMb, fundedMb(this.received('sponsors', priceCents * MC_PER_CENT), marginPercent, this.costs));
   }
 
   /** Whether a poll's price pays for at least the minimum data per answer. Returns the minimum price when it doesn't. */
   checkPoll(priceCents: number): number | null {
     const { costs, pollMaxMb, minMbPerPoll } = this.deps.config;
-    const mb = Math.min(pollMaxMb, fundedMb(priceCents * MC_PER_CENT, costs.marginPercent, costs));
-    return mb >= minMbPerPoll ? null : minPriceForMbCents(minMbPerPoll, costs.marginPercent, costs);
+    const mb = Math.min(pollMaxMb, fundedMb(this.received('sponsors', priceCents * MC_PER_CENT), costs.marginPercent, costs));
+    return mb >= minMbPerPoll ? null : this.beforeFee('sponsors', minPriceForMbCents(minMbPerPoll, costs.marginPercent, costs));
   }
 
   /** Data one AdMob rewarded view gives now, sized from the floor BOLT sets in AdMob. */
   admobReward(): number {
-    return this.rewardForCpm(this.deps.config.admobFloorEcpmCents);
+    return this.rewardForCpm(this.deps.config.admobFloorEcpmCents, undefined, 'admob');
   }
 
   /** The lowest prices a campaign can have, at the configured margin. */
   minimumPrices() {
     const { costs, minMbPerMessage } = this.deps.config;
     return {
-      cpmCents: minCpmCents(minMbPerMessage, costs.marginPercent, costs),
-      weekCentsPerGb: minPriceForMbCents(1000, costs.marginPercent, costs),
-      pollCents: minPriceForMbCents(this.deps.config.minMbPerPoll, costs.marginPercent, costs),
+      cpmCents: this.beforeFee('sponsors', minCpmCents(minMbPerMessage, costs.marginPercent, costs)),
+      weekCentsPerGb: this.beforeFee('sponsors', minPriceForMbCents(1000, costs.marginPercent, costs)),
+      pollCents: this.beforeFee('sponsors', minPriceForMbCents(this.deps.config.minMbPerPoll, costs.marginPercent, costs)),
       minMbPerMessage,
       minMbPerPoll: this.deps.config.minMbPerPoll,
     };
@@ -186,13 +201,15 @@ export class FreePlan {
   /** Whether a message campaign's price pays for at least the minimum data per message. */
   checkCpm(cpmCents: number): number | null {
     const { costs, mbPerMessage, minMbPerMessage } = this.deps.config;
-    return messageRewardMb(cpmCents, costs.marginPercent, mbPerMessage, costs) >= minMbPerMessage ? null : minCpmCents(minMbPerMessage, costs.marginPercent, costs);
+    return messageRewardMb(this.received('sponsors', cpmCents), costs.marginPercent, mbPerMessage, costs) >= minMbPerMessage
+      ? null
+      : this.beforeFee('sponsors', minCpmCents(minMbPerMessage, costs.marginPercent, costs));
   }
 
   /** Whether a sponsored week's price pays for its data. Returns the minimum price when it doesn't. */
   checkWeek(weekMb: number, priceCents: number): number | null {
     const { costs } = this.deps.config;
-    const min = minPriceForMbCents(weekMb, costs.marginPercent, costs);
+    const min = this.beforeFee('sponsors', minPriceForMbCents(weekMb, costs.marginPercent, costs));
     return priceCents >= min ? null : min;
   }
 
@@ -241,7 +258,8 @@ export class FreePlan {
       marginPercent,
       covered,
       rewardAtCpm: [1000, 1500, 2000, 3000].map((cpmCents) => ({ cpmCents, mb: this.rewardForCpm(cpmCents, marginPercent) })),
-      admobRewardMb: this.rewardForCpm(this.deps.config.admobFloorEcpmCents, marginPercent),
+      admobRewardMb: this.rewardForCpm(this.deps.config.admobFloorEcpmCents, marginPercent, 'admob'),
+      advanceFeePercent: this.deps.config.advanceFeePercent,
       rewardForPollAt: [25, 50, 100].map((priceCents) => ({ priceCents, mb: this.rewardForPoll(priceCents, marginPercent) })),
       minimumPrices: this.minimumPrices(),
       costs: this.costs,
@@ -301,11 +319,12 @@ export function fundingProblems(config: Config): string[] {
     problems.push(`MB_PER_MESSAGE (${config.mbPerMessage}) is below MIN_MB_PER_MESSAGE (${config.minMbPerMessage}).`);
   }
   if (config.admobAdUnits.length > 0) {
-    const admobMb = messageRewardMb(config.admobFloorEcpmCents, costs.marginPercent, config.mbPerMessage, costs);
+    // What BOLT receives per ad, after the fee for getting AdMob's money early.
+    const fee = config.advanceFeePercent.admob;
+    const admobMb = messageRewardMb((config.admobFloorEcpmCents * (100 - fee)) / 100, costs.marginPercent, config.mbPerMessage, costs);
     if (admobMb < config.minMbPerMessage) {
-      problems.push(
-        `ADMOB_FLOOR_ECPM_CENTS (${config.admobFloorEcpmCents}) pays for ${admobMb} MB per ad; at least ${minCpmCents(config.minMbPerMessage, costs.marginPercent, costs)} is needed for ${config.minMbPerMessage} MB.`,
-      );
+      const needed = Math.ceil((minCpmCents(config.minMbPerMessage, costs.marginPercent, costs) * 100) / (100 - fee));
+      problems.push(`ADMOB_FLOOR_ECPM_CENTS (${config.admobFloorEcpmCents}) pays for ${admobMb} MB per ad; at least ${needed} is needed for ${config.minMbPerMessage} MB.`);
     }
   }
   return problems;

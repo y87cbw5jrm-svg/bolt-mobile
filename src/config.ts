@@ -63,6 +63,13 @@ export interface Config {
   unpaidCampaignLimitCents: number;
   /** What the free plan costs BOLT, and the margin it keeps. See src/core/economics.ts. */
   costs: CostModel;
+  /**
+   * What getting each kind of money paid early costs, in % of it: a factoring company paying sponsor invoices
+   * now, a lender advancing AdMob earnings, a survey network's faster payout. It's a cost of that money, so it
+   * comes off before the margin: the member's data is sized from what BOLT actually receives, and BOLT's
+   * margin stays whole. 0 when BOLT waits for the money (or the sponsor paid up front).
+   */
+  advanceFeePercent: { sponsors: number; admob: number; surveys: number };
   /** One-off data given when a premium payment fails and the member has no bucket left. 0 turns it off. */
   courtesyBucketMb: number;
   dailyMessageCap: number;
@@ -169,6 +176,15 @@ function proxySetting(raw: string | undefined): boolean | number | string {
   return /^\d+$/.test(raw) ? Number(raw) : raw;
 }
 
+/** A fee for being paid early, in %. Whole or decimal (1.55); at most 20, more than any offer we found. */
+function fee(env: NodeJS.ProcessEnv, name: string): number {
+  const raw = env[name];
+  if (raw === undefined || raw === '') return 0;
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value < 0 || value > 20) throw new Error(`${name} must be a percentage from 0 to 20, got ${raw}`);
+  return value;
+}
+
 /** BitLabs is on only when all three keys are set: half a setup would take surveys it can't check or delete. */
 function bitlabs(env: NodeJS.ProcessEnv): Config['bitlabs'] {
   const appToken = env.BITLABS_APP_TOKEN ?? '';
@@ -224,6 +240,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       lineCentsPerMonth: int(env, 'LINE_COST_CENTS_PER_MONTH', 0),
       vatPercent: int(env, 'VAT_PERCENT', 21),
       marginPercent: percent(env, 'FREE_MARGIN_PERCENT', 30),
+    },
+    advanceFeePercent: {
+      sponsors: fee(env, 'SPONSOR_ADVANCE_FEE_PERCENT'),
+      admob: fee(env, 'ADMOB_ADVANCE_FEE_PERCENT'),
+      surveys: fee(env, 'SURVEY_ADVANCE_FEE_PERCENT'),
     },
     courtesyBucketMb: int(env, 'COURTESY_BUCKET_MB', 50),
     dailyMessageCap: int(env, 'DAILY_MESSAGE_CAP', 6),

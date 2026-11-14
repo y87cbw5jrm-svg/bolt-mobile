@@ -799,7 +799,7 @@ export class Bolt {
       if (added > 0) this.db.prepare('UPDATE members SET bucket_mb = bucket_mb + ?, bucket_updated_at = ? WHERE id = ?').run(added, now.toISOString(), memberId);
       this.countForSponsor(campaign.id, viewer, { started: 0, finished: 1, mb });
       this.freePlan.pollAnswered(campaign.pollPriceCents ?? 0, mb);
-      this.fundLine(memberId, (campaign.pollPriceCents ?? 0) * MC_PER_CENT, mb);
+      this.fundLine(memberId, this.freePlan.received('sponsors', (campaign.pollPriceCents ?? 0) * MC_PER_CENT), mb);
       return { outcome: eligible ? ('credited' as const) : ('not_eligible' as const), mb: shownMb, keptMb };
     });
     if (result.mb + result.keptMb > 0) await this.reconcile(memberId);
@@ -856,7 +856,7 @@ export class Bolt {
       this.insertCredit(memberId, `week:${viewId}`, 'sponsor_week', 'credited', added, now);
       this.db.prepare('UPDATE members SET bucket_mb = bucket_mb + ?, bucket_updated_at = ? WHERE id = ?').run(added, now.toISOString(), memberId);
       this.freePlan.weekJoined(campaign.weekPriceCents ?? 0, mb);
-      this.fundLine(memberId, (campaign.weekPriceCents ?? 0) * MC_PER_CENT, mb);
+      this.fundLine(memberId, this.freePlan.received('sponsors', (campaign.weekPriceCents ?? 0) * MC_PER_CENT), mb);
       this.logEvent(memberId, 'sponsored_week.started', { campaignId: campaign.id });
       return { outcome: 'credited' as const, mb: shownMb, keptMb };
     });
@@ -977,7 +977,7 @@ export class Bolt {
     const result =
       campaign.kind === 'week'
         ? await this.startSponsoredWeek(memberId, campaign, viewId)
-        : await this.creditAd(memberId, 'direct', `view:${viewId}`, view.reward_mb, campaign.cpmCents);
+        : await this.creditAd(memberId, 'direct', `view:${viewId}`, view.reward_mb, this.freePlan.received('sponsors', campaign.cpmCents));
     // A sponsored week counts as finished (and billed) only when the week actually started.
     if (result.outcome === 'credited' || campaign.kind === 'views') {
       // The sponsor paid for all of it: what the member sees plus what topped up their reserve.
@@ -1041,9 +1041,15 @@ export class Bolt {
     // Sized from the floor BOLT sets in AdMob, so what AdMob pays always covers the data.
     const memberId = this.memberForAdTicket(reward.userId, reward.transactionId);
     // What AdMob pays per view at the floor set on BOLT's ad units: cents per 1,000 views = millicents per view.
-    const result = await this.creditAd(memberId, 'admob', `admob:${reward.transactionId}`, this.freePlan.admobReward(), this.config.admobFloorEcpmCents);
+    const result = await this.creditAd(
+      memberId,
+      'admob',
+      `admob:${reward.transactionId}`,
+      this.freePlan.admobReward(),
+      this.freePlan.received('admob', this.config.admobFloorEcpmCents),
+    );
     if (result.outcome !== 'duplicate') {
-      this.freePlan.messageEarned(this.config.admobFloorEcpmCents);
+      this.freePlan.messageEarned(this.config.admobFloorEcpmCents, 'admob');
       // Google pays for it next month: until then it's money BOLT fronted.
       this.networkEarned('admob', this.config.admobFloorEcpmCents);
     }
@@ -1250,7 +1256,7 @@ export class Bolt {
       }
       this.freePlan.surveyEarned(revenueMc, mb);
       this.networkEarned('bitlabs', revenueMc);
-      this.fundLine(memberId, revenueMc, mb);
+      this.fundLine(memberId, this.freePlan.received('surveys', revenueMc), mb);
       return { outcome, mb: shownMb, keptMb };
     });
     if (result.mb + result.keptMb > 0) await this.reconcile(memberId);
@@ -1287,7 +1293,7 @@ export class Bolt {
       record(revenueMc, mb);
       this.freePlan.surveyReversed(revenueMc, mb);
       this.networkEarned('bitlabs', -revenueMc);
-      const kept = Math.max(0, Math.round(revenueMc - dataCostMc(mb, this.config.costs)));
+      const kept = Math.max(0, Math.round(this.freePlan.received('surveys', revenueMc) - dataCostMc(mb, this.config.costs)));
       this.db
         .prepare(
           `UPDATE members SET survey_owed_mb = survey_owed_mb + ?, survey_reversals = survey_reversals + 1,
