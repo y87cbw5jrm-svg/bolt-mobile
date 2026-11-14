@@ -282,6 +282,22 @@ CREATE TABLE IF NOT EXISTS free_ledger (
   PRIMARY KEY (day, account)
 );
 
+-- What the ad and survey networks owe BOLT. They pay a month or more after members get their data, so BOLT
+-- fronts it. earned_mc grows with every ad or survey a network pays for (and shrinks when a survey is taken
+-- back); network_payouts is what staff recorded as received. While earned minus received reaches
+-- UNPAID_NETWORK_LIMIT_CENTS, BOLT stops offering that kind of ad and survey, so it never fronts more.
+CREATE TABLE IF NOT EXISTS network_earnings (
+  network   TEXT PRIMARY KEY CHECK (network IN ('admob', 'bitlabs')),
+  earned_mc INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS network_payouts (
+  id           TEXT PRIMARY KEY,
+  network      TEXT NOT NULL CHECK (network IN ('admob', 'bitlabs')),
+  amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+  received_on  TEXT NOT NULL,
+  created_at   TEXT NOT NULL
+);
+
 -- One login per staff member, created on the server (npm run staff -- add "Name").
 CREATE TABLE IF NOT EXISTS staff_accounts (
   id          TEXT PRIMARY KEY,
@@ -311,7 +327,7 @@ CREATE TABLE IF NOT EXISTS events (
 `;
 
 /** Bump when SCHEMA changes in a way CREATE TABLE IF NOT EXISTS can't apply to an existing file. */
-const SCHEMA_VERSION = 24;
+const SCHEMA_VERSION = 25;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);

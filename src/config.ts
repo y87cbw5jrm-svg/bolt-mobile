@@ -49,6 +49,12 @@ export interface Config {
   surveyEurCentsPerUsd: number;
   /** Surveys BitLabs takes back (reconciliations) after which surveys switch off for the member for good. */
   surveyReversalLimit: number;
+  /**
+   * The most the ad and survey networks (AdMob, BitLabs) may owe BOLT at once, in cents. They pay a month or
+   * more after members get their data; when what they owe reaches this, their ads and surveys pause until staff
+   * record a payout. So this is the most BOLT can lose if a network never pays. 0 fronts nothing.
+   */
+  unpaidNetworkLimitCents: number;
   /** What the free plan costs BOLT, and the margin it keeps. See src/core/economics.ts. */
   costs: CostModel;
   /** One-off data given when a premium payment fails and the member has no bucket left. 0 turns it off. */
@@ -204,6 +210,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     surveyMinAge,
     surveyEurCentsPerUsd: int(env, 'SURVEY_EUR_CENTS_PER_USD', 80),
     surveyReversalLimit: int(env, 'SURVEY_REVERSAL_LIMIT', 3),
+    unpaidNetworkLimitCents: int(env, 'UNPAID_NETWORK_LIMIT_CENTS', 20_000),
     costs: {
       dataCentsPerGb: int(env, 'DATA_COST_CENTS_PER_GB', 150),
       esimCents: int(env, 'ESIM_COST_CENTS', 100),
