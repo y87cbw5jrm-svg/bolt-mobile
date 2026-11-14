@@ -55,6 +55,12 @@ export interface Config {
    * record a payout. So this is the most BOLT can lose if a network never pays. 0 fronts nothing.
    */
   unpaidNetworkLimitCents: number;
+  /**
+   * The most one campaign's sponsor may owe BOLT at once, in cents. Sponsors are invoiced after their campaign
+   * runs; when one owes this much, that campaign waits until staff record a payment. So it's the most BOLT can
+   * lose on a campaign whose sponsor never pays.
+   */
+  unpaidCampaignLimitCents: number;
   /** What the free plan costs BOLT, and the margin it keeps. See src/core/economics.ts. */
   costs: CostModel;
   /** One-off data given when a premium payment fails and the member has no bucket left. 0 turns it off. */
@@ -211,6 +217,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     surveyEurCentsPerUsd: int(env, 'SURVEY_EUR_CENTS_PER_USD', 80),
     surveyReversalLimit: int(env, 'SURVEY_REVERSAL_LIMIT', 3),
     unpaidNetworkLimitCents: int(env, 'UNPAID_NETWORK_LIMIT_CENTS', 20_000),
+    unpaidCampaignLimitCents: int(env, 'UNPAID_CAMPAIGN_LIMIT_CENTS', 50_000),
     costs: {
       dataCentsPerGb: int(env, 'DATA_COST_CENTS_PER_GB', 150),
       esimCents: int(env, 'ESIM_COST_CENTS', 100),

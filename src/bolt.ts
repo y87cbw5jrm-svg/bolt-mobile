@@ -4,6 +4,7 @@ import type { Config } from './config.js';
 import { ADULT_AGE, adAgeOf, ageOn, checkAge, isValidDate, localDate, type AdAge } from './core/age.js';
 import {
   ageBand,
+  campaignRevenueCents,
   campaignState,
   eligibleFor,
   GENDERS,
@@ -877,10 +878,41 @@ export class Bolt {
   private runningCampaignsFor(m: MemberRow, kind: CampaignKind): Campaign[] {
     const viewer = this.viewer(m);
     const finished = this.finishedViewsByCampaign();
+    const paid = this.campaignPaidCents();
     const now = this.now();
     return (this.db.prepare('SELECT * FROM campaigns WHERE active = 1 AND kind = ? ORDER BY id').all(kind) as unknown as CampaignRow[])
       .map(toCampaign)
-      .filter((c) => eligibleFor(c, viewer) && campaignState(c, finished.get(c.id) ?? 0, now) === 'running');
+      .filter((c) => {
+        const done = finished.get(c.id) ?? 0;
+        return eligibleFor(c, viewer) && campaignState(c, done, now, this.campaignUnpaid(c, done, paid)) === 'running';
+      });
+  }
+
+  // ------------------------------------------------- money sponsors owe
+
+  /** What each campaign's sponsor has paid BOLT so far, in cents. */
+  campaignPaidCents(): Map<string, number> {
+    const rows = this.db.prepare('SELECT campaign_id, SUM(amount_cents) AS cents FROM campaign_payments GROUP BY campaign_id').all() as {
+      campaign_id: string;
+      cents: number;
+    }[];
+    return new Map(rows.map((r) => [r.campaign_id, r.cents]));
+  }
+
+  /** What a campaign's sponsor still owes (never below 0), and the most BOLT lets it owe. */
+  campaignUnpaid(c: Campaign, finished: number, paid: Map<string, number>) {
+    const paidCents = paid.get(c.id) ?? 0;
+    return { paidCents, owedCents: Math.max(0, campaignRevenueCents(c, finished) - paidCents), limitCents: this.config.unpaidCampaignLimitCents };
+  }
+
+  /** Staff record a sponsor's payment for a campaign. A campaign waiting for payment runs again once it owes less than the limit. */
+  recordCampaignPayment(campaignId: string, input: { amountCents: number; receivedOn: string }) {
+    if (!this.db.prepare('SELECT 1 FROM campaigns WHERE id = ?').get(campaignId)) throw new BoltError('unknown_campaign', 404, 'No such campaign.');
+    if (!Number.isInteger(input.amountCents) || input.amountCents <= 0) throw new BoltError('invalid_amount', 400, 'amountCents must be a positive whole number.');
+    if (!isValidDate(input.receivedOn) || input.receivedOn > this.today()) throw new BoltError('invalid_date', 400, 'receivedOn must be a date (YYYY-MM-DD), not in the future.');
+    this.db
+      .prepare('INSERT INTO campaign_payments (id, campaign_id, amount_cents, received_on, created_at) VALUES (?, ?, ?, ?, ?)')
+      .run(newId('cpay'), campaignId, input.amountCents, input.receivedOn, this.now().toISOString());
   }
 
   /** Start a server-issued view of a campaign's message. */

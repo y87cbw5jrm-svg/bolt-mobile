@@ -98,14 +98,19 @@ export function ageBand(age: number): AgeBand {
   return '25+';
 }
 
-export type CampaignState = 'running' | 'paused' | 'scheduled' | 'ended' | 'budget_used';
+export type CampaignState = 'running' | 'paused' | 'scheduled' | 'ended' | 'budget_used' | 'awaiting_payment';
 
 /** Whether a campaign can be shown now. The cap can be passed by views already playing when it's reached. */
-export function campaignState(c: Campaign, finishedViews: number, now: Date): CampaignState {
+/**
+ * `unpaid`: what the sponsor still owes for this campaign and the most BOLT lets it owe. At that, the campaign
+ * waits until staff record a payment, so a sponsor who doesn't pay can't leave BOLT with more than that.
+ */
+export function campaignState(c: Campaign, finishedViews: number, now: Date, unpaid?: { owedCents: number; limitCents: number }): CampaignState {
   if (!c.active) return 'paused';
   if (c.startsAt && Date.parse(c.startsAt) > now.getTime()) return 'scheduled';
   if (c.endsAt && Date.parse(c.endsAt) <= now.getTime()) return 'ended';
   if (c.maxViews !== null && finishedViews >= c.maxViews) return 'budget_used';
+  if (unpaid && unpaid.owedCents >= unpaid.limitCents) return 'awaiting_payment';
   return 'running';
 }
 

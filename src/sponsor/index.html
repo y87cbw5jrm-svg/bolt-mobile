@@ -153,6 +153,7 @@
           (c.kind === 'week' ? '<div>Sponsored week: you give each member who joins ' + esc(gb(c.weekMb)) + ', and your name is on their data for 7 days.</div>' : '') +
           (c.kind === 'poll' ? '<div>Poll: ' + (c.questions || []).length + ' questions. You see the answers as totals once it closes.</div>' : '') +
           '<div class="muted">' + esc(targeting(c.targeting)) + ' · ' + day(c.startsAt) + ' → ' + day(c.endsAt) + '</div>' +
+          (c.state === 'awaiting_payment' ? '<div>Paused until BOLT receives payment of what is owed. It starts again by itself once it is in.</div>' : '') +
           '<div class="tiles"><div class="tile"><span class="v">' + num(c.finished) + '</span><span class="k">' + units(c.kind).finished + (c.maxViews ? ' of ' + num(c.maxViews) : '') + '</span></div>' +
           '<div class="tile"><span class="v">' + euros(c.owedCents) + '</span><span class="k">Owed at ' + esc(price(c)) + '</span></div></div>' +
           '<div><button class="btn ghost" data-report="' + esc(c.id) + '">See the report</button></div></div>';

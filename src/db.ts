@@ -290,6 +290,17 @@ CREATE TABLE IF NOT EXISTS network_earnings (
   network   TEXT PRIMARY KEY CHECK (network IN ('admob', 'bitlabs')),
   earned_mc INTEGER NOT NULL DEFAULT 0
 );
+-- What sponsors paid for their campaigns (they're invoiced after it runs). A campaign whose sponsor owes
+-- UNPAID_CAMPAIGN_LIMIT_CENTS waits until a payment is recorded here.
+CREATE TABLE IF NOT EXISTS campaign_payments (
+  id           TEXT PRIMARY KEY,
+  campaign_id  TEXT NOT NULL REFERENCES campaigns(id),
+  amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+  received_on  TEXT NOT NULL,
+  created_at   TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS campaign_payments_campaign ON campaign_payments (campaign_id);
+
 CREATE TABLE IF NOT EXISTS network_payouts (
   id           TEXT PRIMARY KEY,
   network      TEXT NOT NULL CHECK (network IN ('admob', 'bitlabs')),
@@ -327,7 +338,7 @@ CREATE TABLE IF NOT EXISTS events (
 `;
 
 /** Bump when SCHEMA changes in a way CREATE TABLE IF NOT EXISTS can't apply to an existing file. */
-const SCHEMA_VERSION = 25;
+const SCHEMA_VERSION = 26;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);

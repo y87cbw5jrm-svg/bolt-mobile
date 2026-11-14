@@ -54,6 +54,9 @@ export interface CampaignSummary {
   started: number;
   finished: number;
   revenueCents: number;
+  /** What the sponsor has paid, and still owes. At UNPAID_CAMPAIGN_LIMIT_CENTS owed the campaign waits for payment. */
+  paidCents: number;
+  owedCents: number;
 }
 
 export interface GroupRow {
@@ -141,10 +144,12 @@ export class Campaigns {
           .all() as { campaign_id: string; started: number; finished: number }[]
       ).map((r) => [r.campaign_id, r]),
     );
+    const paid = this.deps.bolt.campaignPaidCents();
     return rows.map((row) => {
       const c = toCampaign(row);
       const n = counts.get(c.id);
       const finished = n?.finished ?? 0;
+      const unpaid = this.deps.bolt.campaignUnpaid(c, finished, paid);
       return {
         id: c.id,
         sponsor: c.sponsor,
@@ -163,10 +168,12 @@ export class Campaigns {
         endsAt: c.endsAt,
         maxViews: c.maxViews,
         active: c.active,
-        state: campaignState(c, finished, this.now()),
+        state: campaignState(c, finished, this.now(), unpaid),
         started: n?.started ?? 0,
         finished,
         revenueCents: campaignRevenueCents(c, finished),
+        paidCents: unpaid.paidCents,
+        owedCents: unpaid.owedCents,
       };
     });
   }

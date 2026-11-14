@@ -563,6 +563,29 @@ export function buildApp(
       },
     );
 
+    // A sponsor paid (part of) a campaign's invoice. A campaign waiting for payment runs again once it owes less than the limit.
+    app.post(
+      '/admin/api/campaigns/:id/payments',
+      {
+        schema: {
+          body: {
+            type: 'object',
+            required: ['amountCents', 'receivedOn'],
+            additionalProperties: false,
+            properties: { amountCents: { type: 'integer', minimum: 1, maximum: 100_000_000 }, receivedOn: date },
+          },
+        },
+      },
+      async (req) => {
+        const who = staff(req);
+        const { id } = req.params as { id: string };
+        const body = req.body as { amountCents: number; receivedOn: string };
+        bolt.recordCampaignPayment(id, body);
+        staffAccounts.record(who, 'campaign.payment_recorded', `${id} ${body.amountCents} cents on ${body.receivedOn}`);
+        return campaigns.get(id);
+      },
+    );
+
     app.get('/admin/api/campaigns/:id/report', { schema: range }, async (req) => {
       staff(req);
       return campaigns.report((req.params as { id: string }).id, req.query as { from?: string; to?: string });
@@ -712,6 +735,7 @@ function forSponsor(c: import('./campaigns.js').CampaignSummary) {
     state: c.state,
     started: c.started,
     finished: c.finished,
-    owedCents: c.revenueCents,
+    // What the sponsor still owes BOLT for it, after the payments BOLT recorded.
+    owedCents: c.owedCents,
   };
 }

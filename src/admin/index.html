@@ -40,6 +40,7 @@
   .chip { font: 12px var(--mono); padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); }
   .chip.running { background: var(--volt); color: var(--on-volt); border-color: var(--volt); }
   .chip.paused, .chip.ended, .chip.budget_used { color: var(--muted); }
+  .chip.awaiting_payment { color: var(--bad); }
   fieldset { margin: 0; }
   form.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; align-items: end; background: var(--surface); padding: 16px; border-radius: 12px; }
   label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
@@ -288,10 +289,12 @@
             '<td>' + esc(sponsorName[c.sponsorAccountId] || '–') + '</td><td>' + esc(c.category) + '</td>' +
             '<td>' + esc(targeting(c.targeting)) + '</td><td><span class="chip ' + esc(c.state) + '">' + esc(c.state.replace('_', ' ')) + '</span></td>' +
             '<td class="num">' + esc(price(c)) + '</td><td class="num">' + num(c.finished) + '</td>' +
-            '<td class="num">' + (c.maxViews == null ? 'no cap' : num(c.maxViews) + ' ' + units(c.kind).unit) + '</td><td class="num">' + euros(c.revenueCents) + '</td>' +
+            '<td class="num">' + (c.maxViews == null ? 'no cap' : num(c.maxViews) + ' ' + units(c.kind).unit) + '</td>' +
+            '<td class="num">' + euros(c.owedCents) + '<br><span class="muted">of ' + euros(c.revenueCents) + '</span></td>' +
             '<td>' + day(c.startsAt) + ' → ' + day(c.endsAt) + '</td>' +
             '<td class="row"><button class="btn ghost" data-toggle="' + esc(c.id) + '" data-active="' + c.active + '">' + (c.active ? 'Pause' : 'Resume') + '</button>' +
-            '<button class="btn ghost" data-report="' + esc(c.id) + '">Report</button></td></tr>';
+            '<button class="btn ghost" data-report="' + esc(c.id) + '">Report</button>' +
+            (c.owedCents > 0 ? '<button class="btn ghost" data-paid="' + esc(c.id) + '">Payment received</button>' : '') + '</td></tr>';
         }).join('') : '<tr><td colspan="11" class="muted">No campaigns yet. Add the first one below.</td></tr>') +
         '</tbody></table></div>' +
         '<h3>New campaign</h3><form class="grid" id="new">' +
@@ -335,6 +338,17 @@
         b.addEventListener('click', function () {
           api('/admin/api/campaigns/' + encodeURIComponent(b.dataset.toggle), { method: 'PATCH', body: { active: b.dataset.active !== 'true' } })
             .then(campaigns).catch(fail);
+        });
+      });
+      main.querySelectorAll('[data-paid]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          var amount = window.prompt('Amount the sponsor paid, in euros (in the bank today):');
+          if (!amount) return;
+          var cents = Math.round(Number(String(amount).replace(',', '.')) * 100);
+          if (!(cents > 0)) return fail(new Error('That is not an amount.'));
+          api('/admin/api/campaigns/' + encodeURIComponent(b.dataset.paid) + '/payments', { method: 'POST', body: {
+            amountCents: cents, receivedOn: new Date().toISOString().slice(0, 10),
+          } }).then(campaigns).catch(fail);
         });
       });
       main.querySelectorAll('[data-report]').forEach(function (b) {
