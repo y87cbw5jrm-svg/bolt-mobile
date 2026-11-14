@@ -14,7 +14,7 @@ type Phase =
   | { kind: 'loading' }
   | { kind: 'playing'; view: ViewStart }
   | { kind: 'crediting'; view: ViewStart }
-  | { kind: 'done'; mb: number; keptMb: number; month: { sponsor: string; endsAt: string } | null }
+  | { kind: 'done'; mb: number; keptMb: number; week: { sponsor: string; endsAt: string } | null }
   | { kind: 'error'; text: string };
 
 const PLACEHOLDER = process.env.EXPO_PUBLIC_PLACEHOLDER_CREATIVES === '1';
@@ -37,7 +37,7 @@ const PAPER = '#F2F2EF';
  * This screen only reports the end of playback.
  *
  * With an `offer` parameter it plays a brand's message to join their sponsored
- * month; completing it starts the month instead of adding a message's data.
+ * week; completing it starts the week instead of adding a message's data.
  */
 export default function Message() {
   const { t, lang, api, setStatus } = useSession();
@@ -88,7 +88,7 @@ export default function Message() {
         try {
           const result = await api.completeView(view.viewId, view.viewToken);
           setStatus(result.status);
-          if (result.outcome === 'credited') return setPhase({ kind: 'done', mb: result.mb, keptMb: result.keptMb, month: offer ? result.status.sponsoredMonth : null });
+          if (result.outcome === 'credited') return setPhase({ kind: 'done', mb: result.mb, keptMb: result.keptMb, week: offer ? result.status.sponsoredWeek : null });
           if (offer) return setPhase({ kind: 'error', text: t.message.offerGone });
           return setPhase({ kind: 'error', text: result.outcome === 'daily_cap' ? t.message.dailyCap : t.message.notCredited });
         } catch (err) {
@@ -150,10 +150,10 @@ export default function Message() {
         {phase.kind === 'done' ? (
           <View style={styles.result}>
             <Txt variant="big" style={{ color: VOLT, textAlign: 'center' }}>
-              {phase.month ? t.message.monthStarted(formatMb(phase.mb, lang)) : t.message.credited(phase.mb)}
+              {phase.week ? t.message.weekStarted(formatMb(phase.mb, lang)) : t.message.credited(phase.mb)}
             </Txt>
-            {phase.month ? (
-              <Txt style={{ color: PAPER, textAlign: 'center' }}>{t.message.monthStartedNote(phase.month.sponsor, formatDay(phase.month.endsAt, lang))}</Txt>
+            {phase.week ? (
+              <Txt style={{ color: PAPER, textAlign: 'center' }}>{t.message.weekStartedNote(phase.week.sponsor, formatDay(phase.week.endsAt, lang))}</Txt>
             ) : null}
             {phase.keptMb > 0 ? <Txt style={{ color: PAPER, textAlign: 'center' }}>{t.common.kept(formatMb(phase.keptMb, lang))}</Txt> : null}
           </View>
@@ -174,7 +174,7 @@ export default function Message() {
             </View>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
               <Txt variant="small" style={{ color: PAPER, opacity: 0.75 }}>
-                {offer ? t.message.unlocksMonth(formatMb(view.rewardMb, lang)) : t.message.unlocks(view.rewardMb)}
+                {offer ? t.message.unlocksWeek(formatMb(view.rewardMb, lang)) : t.message.unlocks(view.rewardMb)}
               </Txt>
               <Txt variant="mono" style={{ color: PAPER, fontFamily: fonts.mono }}>
                 {remaining}

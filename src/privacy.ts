@@ -21,8 +21,8 @@ export const RETENTION = {
   /** Sign-ups that never paid for an eSIM. */
   abandonedSignupDays: 30,
   /**
-   * Which member watched which message, and which brand sponsored whose month (used to check completions, rotate
-   * messages and offer each month once), counted from the view or from the month's end. Sponsor counts are separate and stay.
+   * Which member watched which message, and which brand sponsored whose week (used to check completions, rotate
+   * messages and offer each campaign once), counted from the view or from the week's end. Sponsor counts are separate and stay.
    */
   viewDays: 90,
   /** The per-member history used for support. */
@@ -78,8 +78,8 @@ export class Privacy {
       esimReplacements: all('SELECT status, requested_at, effective_at, done_at FROM esim_replacements WHERE member_id = ? ORDER BY requested_at'),
       dataEarned: all('SELECT source, outcome, mb, created_at FROM credits WHERE member_id = ? ORDER BY created_at'),
       passkeys: all('SELECT created_at, last_used_at FROM passkeys WHERE member_id = ? ORDER BY created_at'),
-      sponsoredMonths: all(
-        `SELECT c.sponsor, s.starts_at, s.ends_at FROM sponsored_months s JOIN campaigns c ON c.id = s.campaign_id
+      sponsoredWeeks: all(
+        `SELECT c.sponsor, s.starts_at, s.ends_at FROM sponsored_weeks s JOIN campaigns c ON c.id = s.campaign_id
          WHERE s.member_id = ? ORDER BY s.starts_at`,
       ),
       sponsoredMessages: all(
@@ -133,7 +133,7 @@ export class Privacy {
       this.db.prepare('DELETE FROM ad_tickets WHERE member_id = ?').run(memberId);
       this.db.prepare('DELETE FROM passkeys WHERE member_id = ?').run(memberId);
       this.db.prepare('DELETE FROM views WHERE member_id = ?').run(memberId);
-      this.db.prepare('DELETE FROM sponsored_months WHERE member_id = ?').run(memberId);
+      this.db.prepare('DELETE FROM sponsored_weeks WHERE member_id = ?').run(memberId);
       this.db.prepare('DELETE FROM events WHERE member_id = ?').run(memberId);
       this.db.prepare('INSERT INTO events (member_id, type, detail, at) VALUES (?, ?, NULL, ?)').run(memberId, 'member.deleted', now);
     });
@@ -149,7 +149,7 @@ export class Privacy {
       const challenges = this.db.prepare('DELETE FROM passkey_challenges WHERE created_at < ?').run(before(RETENTION.challengeDays)).changes;
       this.db.prepare('DELETE FROM ad_tickets WHERE created_at < ?').run(before(RETENTION.challengeDays));
       const views = this.db.prepare('DELETE FROM views WHERE started_at < ?').run(before(RETENTION.viewDays)).changes;
-      const months = this.db.prepare('DELETE FROM sponsored_months WHERE ends_at < ?').run(before(RETENTION.viewDays)).changes;
+      const weeks = this.db.prepare('DELETE FROM sponsored_weeks WHERE ends_at < ?').run(before(RETENTION.viewDays)).changes;
       const events = this.db.prepare('DELETE FROM events WHERE at < ?').run(before(RETENTION.eventDays)).changes;
       this.db.prepare('DELETE FROM staff_audit WHERE at < ?').run(before(RETENTION.staffAuditDays));
 
@@ -163,7 +163,7 @@ export class Privacy {
           .all(before(RETENTION.abandonedSignupDays)) as { id: string }[]
       ).map((r) => r.id);
       for (const id of abandoned) {
-        for (const table of ['passkey_challenges', 'ad_tickets', 'passkeys', 'payment_events', 'esim_replacements', 'esim_orders', 'payment_accounts', 'sponsored_months', 'events']) {
+        for (const table of ['passkey_challenges', 'ad_tickets', 'passkeys', 'payment_events', 'esim_replacements', 'esim_orders', 'payment_accounts', 'sponsored_weeks', 'events']) {
           this.db.prepare(`DELETE FROM ${table} WHERE member_id = ?`).run(id);
         }
         this.db.prepare('DELETE FROM views WHERE member_id = ?').run(id);
@@ -172,7 +172,7 @@ export class Privacy {
       return {
         challenges: Number(challenges),
         views: Number(views),
-        sponsoredMonths: Number(months),
+        sponsoredWeeks: Number(weeks),
         events: Number(events),
         abandonedSignups: abandoned.length,
       };

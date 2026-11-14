@@ -121,7 +121,7 @@ CREATE TABLE IF NOT EXISTS payment_events (
 CREATE TABLE IF NOT EXISTS credits (
   transaction_id TEXT PRIMARY KEY,
   member_id      TEXT NOT NULL REFERENCES members(id),
-  source         TEXT NOT NULL CHECK (source IN ('welcome', 'courtesy', 'admob', 'direct', 'sponsor_month', 'poll')),
+  source         TEXT NOT NULL CHECK (source IN ('welcome', 'courtesy', 'admob', 'direct', 'sponsor_week', 'poll')),
   outcome        TEXT NOT NULL CHECK (outcome IN ('credited', 'daily_cap', 'not_eligible')),
   mb             INTEGER NOT NULL CHECK (mb >= 0),
   local_day      TEXT NOT NULL,
@@ -151,11 +151,11 @@ CREATE TABLE IF NOT EXISTS campaigns (
   target_genders   TEXT,
   -- The sponsor login allowed to see this campaign's report.
   sponsor_account_id TEXT REFERENCES sponsor_accounts(id),
-  -- 'views': paid per 1,000 finished messages. 'month': a sponsored week, paid per member who joins.
+  -- 'views': paid per 1,000 finished messages. 'week': a sponsored week, paid per member who joins.
   -- 'poll': a sponsored poll, paid per completed answer.
-  kind         TEXT NOT NULL DEFAULT 'views' CHECK (kind IN ('views', 'month', 'poll')),
-  month_mb     INTEGER,
-  month_price_cents INTEGER,
+  kind         TEXT NOT NULL DEFAULT 'views' CHECK (kind IN ('views', 'week', 'poll')),
+  week_mb     INTEGER,
+  week_price_cents INTEGER,
   -- Poll: what the sponsor pays per completed answer, in cents, and the questions as JSON:
   -- [{ "text": "...", "options": ["...", "..."] }]. Choices only: no free text.
   poll_price_cents INTEGER,
@@ -176,14 +176,14 @@ CREATE TABLE IF NOT EXISTS poll_answers (
 );
 
 -- A member's sponsored week: a brand paid for their data (at 1 Mbit/s, like all free data) until ends_at.
-CREATE TABLE IF NOT EXISTS sponsored_months (
+CREATE TABLE IF NOT EXISTS sponsored_weeks (
   id          TEXT PRIMARY KEY,
   member_id   TEXT NOT NULL REFERENCES members(id),
   campaign_id TEXT NOT NULL REFERENCES campaigns(id),
   starts_at   TEXT NOT NULL,
   ends_at     TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS sponsored_months_member ON sponsored_months(member_id, ends_at);
+CREATE INDEX IF NOT EXISTS sponsored_weeks_member ON sponsored_weeks(member_id, ends_at);
 
 -- Logins for advertisers. They see their own campaigns' totals and nothing else.
 CREATE TABLE IF NOT EXISTS sponsor_accounts (
@@ -267,7 +267,7 @@ CREATE TABLE IF NOT EXISTS events (
 `;
 
 /** Bump when SCHEMA changes in a way CREATE TABLE IF NOT EXISTS can't apply to an existing file. */
-const SCHEMA_VERSION = 20;
+const SCHEMA_VERSION = 21;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);

@@ -112,7 +112,7 @@ describe('API client', () => {
     await assert.rejects(api.me(), (err: unknown) => err instanceof ApiError && err.code === 'offline' && err.status === 0);
   });
 
-  it('joins a sponsored month by starting a view of the offer', async () => {
+  it('joins a sponsored week by starting a view of the offer', async () => {
     const api = createApi('http://bolt.test', () => 'tok', respond(201, { viewId: 'v', viewToken: 'vt' }) as typeof fetch);
     await api.claimOffer('cmp_a/b');
     const last = calls.at(-1)!;

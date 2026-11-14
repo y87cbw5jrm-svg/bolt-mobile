@@ -53,7 +53,7 @@ Passkeys, notifications and AdMob use native code, so they need a development bu
 
 The web preview logs in with the browser's passkeys, gets no notifications, and plays only BOLT's own sponsored messages.
 
-**Videos only on Wi-Fi.** A sponsored video can take more data to watch than it earns (an ad-network ad earns about 2 MB and is often bigger than that), so videos play only on Wi-Fi: ad-network ads, BOLT's own messages and the message that starts a sponsored week. On mobile data the home screen says so and offers polls, which take a few kilobytes; sponsored-month offers aren't even fetched. A message screen opened off Wi-Fi waits for Wi-Fi, and a video stops if the phone leaves Wi-Fi (it starts again from the beginning once it's back). The connection type comes from `expo-network` (`src/lib/connection.ts`); a VPN or an unknown connection counts as mobile data.
+**Videos only on Wi-Fi.** A sponsored video can take more data to watch than it earns (an ad-network ad earns about 2 MB and is often bigger than that), so videos play only on Wi-Fi: ad-network ads, BOLT's own messages and the message that starts a sponsored week. On mobile data the home screen says so and offers polls, which take a few kilobytes; sponsored-week offers aren't even fetched. A message screen opened off Wi-Fi waits for Wi-Fi, and a video stops if the phone leaves Wi-Fi (it starts again from the beginning once it's back). The connection type comes from `expo-network` (`src/lib/connection.ts`); a VPN or an unknown connection counts as mobile data.
 
 **Low-data mode.** When a member's data is used up the line runs at 32 kbit/s. Off Wi-Fi the app then fetches as little as it can: quick polls only, and poll answers come back in brief.
 

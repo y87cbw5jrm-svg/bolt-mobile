@@ -92,12 +92,12 @@ describe('retention', () => {
     await h.app.inject({ method: 'POST', url: '/v1/me/esim-order', headers: unpaid.auth }); // started, never paid
     await h.app.inject({ method: 'POST', url: '/v1/login/passkey/options' }); // a login started and never finished
 
-    assert.deepEqual(h.privacy.runRetention(), { challenges: 0, views: 0, sponsoredMonths: 0, events: 0, abandonedSignups: 0 });
+    assert.deepEqual(h.privacy.runRetention(), { challenges: 0, views: 0, sponsoredWeeks: 0, events: 0, abandonedSignups: 0 });
 
     h.clock.advance(31 * DAY);
-    const month = h.privacy.runRetention();
-    assert.equal(month.challenges, 1);
-    assert.equal(month.abandonedSignups, 1);
+    const removed = h.privacy.runRetention();
+    assert.equal(removed.challenges, 1);
+    assert.equal(removed.abandonedSignups, 1);
     assert.equal((await h.app.inject({ method: 'GET', url: '/v1/me', headers: unpaid.auth })).statusCode, 401);
     assert.equal((await h.app.inject({ method: 'GET', url: '/v1/me', headers: paid.auth })).statusCode, 200);
 

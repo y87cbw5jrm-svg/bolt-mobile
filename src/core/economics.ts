@@ -61,7 +61,7 @@ export function minCpmCents(mb: number, marginPercent: number, costs: CostModel)
 }
 
 /** The lowest price per member, in cents, that pays for a sponsored week of `mb`. */
-export function minMonthPriceCents(mb: number, marginPercent: number, costs: CostModel): number {
+export function minPriceForMbCents(mb: number, marginPercent: number, costs: CostModel): number {
   return Math.ceil((dataCostMc(mb, costs) * 100) / (100 - marginPercent) / MC_PER_CENT);
 }
 
@@ -70,7 +70,7 @@ export interface FreeLedger {
   /** Sponsors paying for messages: direct campaigns and the ad network. */
   revMessages: number;
   /** Sponsors paying for sponsored weeks. */
-  revMonths: number;
+  revWeeks: number;
   /** Sponsors paying for poll answers. */
   revPolls: number;
   /** eSIM fees members paid, without VAT. */
@@ -78,7 +78,7 @@ export interface FreeLedger {
   /** Data members earned from messages. */
   costMessageData: number;
   /** Data given with sponsored weeks. */
-  costMonthData: number;
+  costWeekData: number;
   /** Data members earned by answering polls. */
   costPollData: number;
   /** The welcome data and 32 kbit/s reserve that come with a new eSIM. */
@@ -93,11 +93,11 @@ export interface FreeLedger {
 
 export const EMPTY_LEDGER: FreeLedger = {
   revMessages: 0,
-  revMonths: 0,
+  revWeeks: 0,
   revPolls: 0,
   revEsim: 0,
   costMessageData: 0,
-  costMonthData: 0,
+  costWeekData: 0,
   costPollData: 0,
   costWelcome: 0,
   costEsim: 0,
@@ -105,7 +105,7 @@ export const EMPTY_LEDGER: FreeLedger = {
   costLines: 0,
 };
 
-/** Costs no single message or month pays for, after the eSIM fees: what the margin has to cover. */
+/** Costs no single message or sponsored week pays for, after the eSIM fees: what the margin has to cover. */
 export function sharedCostsMc(l: FreeLedger): number {
   return l.costFloor + l.costLines + l.costEsim + l.costWelcome - l.revEsim;
 }
@@ -114,15 +114,15 @@ export function sharedCostsMc(l: FreeLedger): number {
  * The margin that keeps the free plan covered.
  *
  * Messages and polls may spend (100 - margin)% of what they earn on data, and sponsored
- * months were priced with the configured margin. What both keep back has to
+ * weeks were priced with the configured margin. What both keep back has to
  * cover the shared costs; if the configured margin doesn't, messages keep back
  * more, so each message gives less data until it does. `covered` is false when
  * even the maximum margin isn't enough: then prices or costs have to change.
  */
 export function coveringMargin(l: FreeLedger, costs: CostModel): { marginPercent: number; covered: boolean } {
   const configured = costs.marginPercent;
-  const fromMonths = (l.revMonths * configured) / 100;
-  const rest = sharedCostsMc(l) - fromMonths;
+  const fromWeeks = (l.revWeeks * configured) / 100;
+  const rest = sharedCostsMc(l) - fromWeeks;
   // Messages and polls are sized at the margin in force, so they're what it can adjust.
   const adjustable = l.revMessages + l.revPolls;
   if (rest <= (adjustable * configured) / 100) return { marginPercent: configured, covered: true };
@@ -135,9 +135,9 @@ export function coveringMargin(l: FreeLedger, costs: CostModel): { marginPercent
 export function balanceMc(l: FreeLedger): number {
   return (
     l.revMessages +
-    l.revMonths +
+    l.revWeeks +
     l.revPolls +
     l.revEsim -
-    (l.costMessageData + l.costMonthData + l.costPollData + l.costWelcome + l.costEsim + l.costFloor + l.costLines)
+    (l.costMessageData + l.costWeekData + l.costPollData + l.costWelcome + l.costEsim + l.costFloor + l.costLines)
   );
 }

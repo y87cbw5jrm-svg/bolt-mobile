@@ -25,7 +25,7 @@ import { hashToken, newId, newToken } from './core/tokens.js';
  * small group can't point at one person.
  *
  * For a sponsored week, a "finished view" is a member who joined: they
- * watched the brand's message once and their month started. The sponsor pays
+ * watched the brand's message once and their week started. The sponsor pays
  * per member, so the same counts and the same folding apply.
  */
 
@@ -37,12 +37,12 @@ export interface CampaignSummary {
   creativeUrl: string;
   durationSec: number;
   targeting: { minAge: number; maxAge: number | null; countries: string[] | null; genders: Gender[] | null };
-  /** 'views': paid per 1,000 finished messages. 'month': a sponsored week, paid per member who joins. 'poll': paid per answer. */
+  /** 'views': paid per 1,000 finished messages. 'week': a sponsored week, paid per member who joins. 'poll': paid per answer. */
   kind: CampaignKind;
   cpmCents: number;
   /** Sponsored week: data per member (MB) and price per member (cents). */
-  monthMb: number | null;
-  monthPriceCents: number | null;
+  weekMb: number | null;
+  weekPriceCents: number | null;
   /** Poll: price per completed answer (cents) and the questions. */
   pollPriceCents: number | null;
   pollQuestions: PollQuestion[] | null;
@@ -113,8 +113,8 @@ export type CampaignPatch = Partial<Omit<CampaignInput, 'id'>> & { active?: bool
 
 interface KindFields {
   cpmCents: number;
-  monthMb: number | null;
-  monthPriceCents: number | null;
+  weekMb: number | null;
+  weekPriceCents: number | null;
   pollPriceCents: number | null;
   pollQuestions: PollQuestion[] | null;
 }
@@ -155,8 +155,8 @@ export class Campaigns {
         targeting: { minAge: c.minAge, maxAge: c.maxAge, countries: c.countries, genders: c.genders },
         kind: c.kind,
         cpmCents: c.cpmCents,
-        monthMb: c.monthMb,
-        monthPriceCents: c.monthPriceCents,
+        weekMb: c.weekMb,
+        weekPriceCents: c.weekPriceCents,
         pollPriceCents: c.pollPriceCents,
         pollQuestions: c.pollQuestions,
         startsAt: c.startsAt,
@@ -183,8 +183,8 @@ export class Campaigns {
     this.checkInput(input.startsAt ?? null, input.endsAt ?? null, input.minAge ?? 0, input.maxAge ?? null, input.sponsorAccountId ?? null);
     const fields = {
       cpmCents: input.cpmCents ?? 0,
-      monthMb: input.monthMb ?? null,
-      monthPriceCents: input.monthPriceCents ?? null,
+      weekMb: input.weekMb ?? null,
+      weekPriceCents: input.weekPriceCents ?? null,
       pollPriceCents: input.pollPriceCents ?? null,
       pollQuestions: input.pollQuestions ?? null,
     };
@@ -227,8 +227,8 @@ export class Campaigns {
       target_genders: patch.genders !== undefined ? (patch.genders?.length ? JSON.stringify(patch.genders) : null) : current.target_genders,
       sponsor_account_id: pick(patch.sponsorAccountId, current.sponsor_account_id),
       active: patch.active !== undefined ? (patch.active ? 1 : 0) : current.active,
-      month_mb: current.kind === 'month' ? pick(patch.monthMb, current.month_mb) : null,
-      month_price_cents: current.kind === 'month' ? pick(patch.monthPriceCents, current.month_price_cents) : null,
+      week_mb: current.kind === 'week' ? pick(patch.weekMb, current.week_mb) : null,
+      week_price_cents: current.kind === 'week' ? pick(patch.weekPriceCents, current.week_price_cents) : null,
       poll_price_cents: current.kind === 'poll' ? pick(patch.pollPriceCents, current.poll_price_cents) : null,
       poll_questions:
         current.kind === 'poll'
@@ -239,8 +239,8 @@ export class Campaigns {
     };
     const fields = {
       cpmCents: next.cpm_cents,
-      monthMb: next.month_mb,
-      monthPriceCents: next.month_price_cents,
+      weekMb: next.week_mb,
+      weekPriceCents: next.week_price_cents,
       pollPriceCents: next.poll_price_cents,
       pollQuestions: next.poll_questions ? (JSON.parse(next.poll_questions) as PollQuestion[]) : null,
     };
@@ -249,14 +249,14 @@ export class Campaigns {
     if (current.kind === 'poll') next.duration_sec = pollMinSeconds(fields.pollQuestions?.length ?? 1);
     // A price change has to pay for the data. Pausing, dates or targeting never fail on price: if costs
     // went up since, the campaign just gives less data per message.
-    if (patch.cpmCents !== undefined || patch.monthMb !== undefined || patch.monthPriceCents !== undefined || patch.pollPriceCents !== undefined) {
+    if (patch.cpmCents !== undefined || patch.weekMb !== undefined || patch.weekPriceCents !== undefined || patch.pollPriceCents !== undefined) {
       this.checkPrice(current.kind, fields);
     }
     this.db
       .prepare(
         `UPDATE campaigns SET sponsor = ?, creative_url = ?, duration_sec = ?, category = ?, min_age = ?, max_age = ?, cpm_cents = ?,
            starts_at = ?, ends_at = ?, max_views = ?, target_countries = ?, target_genders = ?, sponsor_account_id = ?, active = ?,
-           month_mb = ?, month_price_cents = ?, poll_price_cents = ?, poll_questions = ? WHERE id = ?`,
+           week_mb = ?, week_price_cents = ?, poll_price_cents = ?, poll_questions = ? WHERE id = ?`,
       )
       .run(
         next.sponsor,
@@ -273,8 +273,8 @@ export class Campaigns {
         next.target_genders,
         next.sponsor_account_id,
         next.active,
-        next.month_mb,
-        next.month_price_cents,
+        next.week_mb,
+        next.week_price_cents,
         next.poll_price_cents,
         next.poll_questions,
         id,
@@ -343,11 +343,11 @@ export class Campaigns {
   reportCsv(id: string, opts: { from?: string; to?: string; sponsorAccountId?: string } = {}): string {
     const r = this.report(id, opts);
     const euros = (cents: number) => (cents / 100).toFixed(2);
-    const counted = r.campaign.kind === 'month' ? 'members_joined' : r.campaign.kind === 'poll' ? 'answers' : 'finished_views';
+    const counted = r.campaign.kind === 'week' ? 'members_joined' : r.campaign.kind === 'poll' ? 'answers' : 'finished_views';
     const lines = [
       `age_band,gender,country,${counted},mb_given,amount_eur`,
       ...r.groups.map((g) => [g.ageBand, g.gender, g.country, g.finished, g.mbGiven, euros(g.revenueCents)].join(',')),
-      [`other groups (fewer than ${r.minGroupSize} ${r.campaign.kind === 'month' ? 'members' : r.campaign.kind === 'poll' ? 'answers' : 'views'} each)`, '', '', r.otherGroups.finished, r.otherGroups.mbGiven, euros(r.otherGroups.revenueCents)].join(','),
+      [`other groups (fewer than ${r.minGroupSize} ${r.campaign.kind === 'week' ? 'members' : r.campaign.kind === 'poll' ? 'answers' : 'views'} each)`, '', '', r.otherGroups.finished, r.otherGroups.mbGiven, euros(r.otherGroups.revenueCents)].join(','),
       ['total', '', '', r.totals.finished, r.totals.mbGiven, euros(r.totals.revenueCents)].join(','),
     ];
     return `${lines.join('\n')}\n`;
@@ -490,9 +490,9 @@ export class Campaigns {
       }
       return;
     }
-    const min = plan.checkMonth(f.monthMb ?? 0, f.monthPriceCents ?? 0);
+    const min = plan.checkWeek(f.weekMb ?? 0, f.weekPriceCents ?? 0);
     if (min !== null) {
-      throw new BoltError('price_too_low', 400, `That price doesn't pay for the month's data. It has to be at least ${euros(min)} per member.`);
+      throw new BoltError('price_too_low', 400, `That price doesn't pay for the week's data. It has to be at least ${euros(min)} per member.`);
     }
   }
 
@@ -505,13 +505,13 @@ export class Campaigns {
       }
       return;
     }
-    if (kind !== 'month') return;
-    const { monthMb, monthPriceCents } = f;
-    if (monthMb === null || !Number.isInteger(monthMb) || monthMb < 100) {
-      throw new BoltError('invalid_month', 400, 'A sponsored week needs data per member: at least 100 MB.');
+    if (kind !== 'week') return;
+    const { weekMb, weekPriceCents } = f;
+    if (weekMb === null || !Number.isInteger(weekMb) || weekMb < 100) {
+      throw new BoltError('invalid_week', 400, 'A sponsored week needs data per member: at least 100 MB.');
     }
-    if (monthPriceCents === null || !Number.isInteger(monthPriceCents) || monthPriceCents < 1) {
-      throw new BoltError('invalid_month', 400, 'A sponsored week needs a price per member.');
+    if (weekPriceCents === null || !Number.isInteger(weekPriceCents) || weekPriceCents < 1) {
+      throw new BoltError('invalid_week', 400, 'A sponsored week needs a price per member.');
     }
   }
 

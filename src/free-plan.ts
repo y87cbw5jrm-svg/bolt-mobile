@@ -10,7 +10,7 @@ import {
   MC_PER_CENT,
   messageRewardMb,
   minCpmCents,
-  minMonthPriceCents,
+  minPriceForMbCents,
   netOfVatCents,
   type FreeLedger,
 } from './core/economics.js';
@@ -19,11 +19,11 @@ import { localDate } from './core/age.js';
 /** Where free-plan money goes. Only totals per day: no member ids. */
 export const ACCOUNTS = {
   revMessages: 'rev_messages',
-  revMonths: 'rev_months',
+  revWeeks: 'rev_weeks',
   revPolls: 'rev_polls',
   revEsim: 'rev_esim',
   costMessageData: 'cost_message_data',
-  costMonthData: 'cost_month_data',
+  costWeekData: 'cost_week_data',
   costPollData: 'cost_poll_data',
   costWelcome: 'cost_welcome',
   costEsim: 'cost_esim',
@@ -71,9 +71,9 @@ export class FreePlan {
   messageData(mb: number) {
     this.record('costMessageData', dataCostMc(mb, this.costs), mb);
   }
-  monthJoined(priceCents: number, mb: number) {
-    this.record('revMonths', priceCents * MC_PER_CENT, 1);
-    this.record('costMonthData', dataCostMc(mb, this.costs), mb);
+  weekJoined(priceCents: number, mb: number) {
+    this.record('revWeeks', priceCents * MC_PER_CENT, 1);
+    this.record('costWeekData', dataCostMc(mb, this.costs), mb);
   }
   pollAnswered(priceCents: number, mb: number) {
     this.record('revPolls', priceCents * MC_PER_CENT, 1);
@@ -142,7 +142,7 @@ export class FreePlan {
   checkPoll(priceCents: number): number | null {
     const { costs, pollMaxMb, minMbPerPoll } = this.deps.config;
     const mb = Math.min(pollMaxMb, fundedMb(priceCents * MC_PER_CENT, costs.marginPercent, costs));
-    return mb >= minMbPerPoll ? null : minMonthPriceCents(minMbPerPoll, costs.marginPercent, costs);
+    return mb >= minMbPerPoll ? null : minPriceForMbCents(minMbPerPoll, costs.marginPercent, costs);
   }
 
   /** Data one AdMob rewarded view gives now, sized from the floor BOLT sets in AdMob. */
@@ -155,8 +155,8 @@ export class FreePlan {
     const { costs, minMbPerMessage } = this.deps.config;
     return {
       cpmCents: minCpmCents(minMbPerMessage, costs.marginPercent, costs),
-      monthCentsPerGb: minMonthPriceCents(1000, costs.marginPercent, costs),
-      pollCents: minMonthPriceCents(this.deps.config.minMbPerPoll, costs.marginPercent, costs),
+      weekCentsPerGb: minPriceForMbCents(1000, costs.marginPercent, costs),
+      pollCents: minPriceForMbCents(this.deps.config.minMbPerPoll, costs.marginPercent, costs),
       minMbPerMessage,
       minMbPerPoll: this.deps.config.minMbPerPoll,
     };
@@ -169,9 +169,9 @@ export class FreePlan {
   }
 
   /** Whether a sponsored week's price pays for its data. Returns the minimum price when it doesn't. */
-  checkMonth(monthMb: number, priceCents: number): number | null {
+  checkWeek(weekMb: number, priceCents: number): number | null {
     const { costs } = this.deps.config;
-    const min = minMonthPriceCents(monthMb, costs.marginPercent, costs);
+    const min = minPriceForMbCents(weekMb, costs.marginPercent, costs);
     return priceCents >= min ? null : min;
   }
 
@@ -180,19 +180,19 @@ export class FreePlan {
     const { money, units } = this.ledger();
     const { marginPercent, covered } = coveringMargin(money, this.costs);
     const cents = (mc: number) => Math.round(mc / MC_PER_CENT);
-    const revenue = cents(money.revMessages + money.revMonths + money.revPolls + money.revEsim);
+    const revenue = cents(money.revMessages + money.revWeeks + money.revPolls + money.revEsim);
     return {
       windowDays: WINDOW_DAYS,
       revenueCents: {
         messages: cents(money.revMessages),
-        sponsoredMonths: cents(money.revMonths),
+        sponsoredWeeks: cents(money.revWeeks),
         polls: cents(money.revPolls),
         esimFees: cents(money.revEsim),
         total: revenue,
       },
       costCents: {
         messageData: cents(money.costMessageData),
-        sponsoredMonthData: cents(money.costMonthData),
+        sponsoredWeekData: cents(money.costWeekData),
         pollData: cents(money.costPollData),
         welcomeData: cents(money.costWelcome),
         esims: cents(money.costEsim),
@@ -201,11 +201,11 @@ export class FreePlan {
       },
       units: {
         messagesPaid: units.revMessages,
-        monthsJoined: units.revMonths,
+        weeksJoined: units.revWeeks,
         pollAnswers: units.revPolls,
         mbFromPolls: units.costPollData,
         mbFromMessages: units.costMessageData,
-        mbFromMonths: units.costMonthData,
+        mbFromWeeks: units.costWeekData,
         mbFloor: Math.round(units.costFloor / 1000),
         esims: units.costEsim,
       },

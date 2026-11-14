@@ -27,7 +27,7 @@ export function isPremium(premiumUntil: string | null, now: Date): boolean {
 
 export function decideProfile(line: LineState, now: Date): Profile {
   if (isPremium(line.premiumUntil, now)) return 'PREMIUM_MAX';
-  // Free data runs at 1 Mbit/s, also a brand's sponsored month: faster, it would be used up in an evening.
+  // Free data runs at 1 Mbit/s, also a brand's sponsored week: faster, it would be used up in an evening.
   if (line.bucketMb > line.reserveMb) return 'FREE_1M';
   // Out of data the member can see: the 32 kbit/s floor, using the hidden reserve. Never off: messages,
   // notifications and polls still get through.

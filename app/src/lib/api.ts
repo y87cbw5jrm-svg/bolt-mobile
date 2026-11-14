@@ -35,7 +35,7 @@ export interface MemberStatus {
   /** A new eSIM waiting to take over after a lost phone. */
   replacement: { state: 'waiting'; effectiveAt: string } | null;
   /** A brand paying for this member's data for a week, until endsAt. */
-  sponsoredMonth: { sponsor: string; endsAt: string } | null;
+  sponsoredWeek: { sponsor: string; endsAt: string } | null;
   isMinor: boolean;
   messagesLeftToday: number;
   rewardMbPerMessage: number;
@@ -106,7 +106,7 @@ export interface ViewStart {
 export interface Offer {
   id: string;
   sponsor: string;
-  /** Data the month gives, in MB. */
+  /** Data the week gives, in MB. */
   mb: number;
   days: number;
   durationSec: number;
@@ -222,7 +222,7 @@ export function createApi(baseUrl: string, getToken: () => string | null, fetchI
     /** A one-time ticket for the next ad-network ad, given to Google instead of the member id. */
     adTicket: () => call<{ ticket: string; expiresAt: string }>('POST', '/v1/me/ad-ticket'),
     offers: () => call<Offer[]>('GET', '/v1/me/offers'),
-    /** Starts a view of the brand's message; completing it (completeView) starts the month. */
+    /** Starts a view of the brand's message; completing it (completeView) starts the week. */
     claimOffer: (campaignId: string) => call<ViewStart>('POST', `/v1/me/offers/${encodeURIComponent(campaignId)}/claim`),
     polls: () => call<PollList>('GET', '/v1/me/polls'),
     /** `lang`: the language of the check question BOLT adds to every poll. */

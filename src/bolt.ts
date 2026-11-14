@@ -79,7 +79,7 @@ export interface MemberStatus {
   /** A new eSIM waiting to take over after a lost phone. */
   replacement: { state: 'waiting'; effectiveAt: string } | null;
   /** A brand paying for this member's data for a week (at 1 Mbit/s, like all free data), until endsAt. */
-  sponsoredMonth: { sponsor: string; endsAt: string } | null;
+  sponsoredWeek: { sponsor: string; endsAt: string } | null;
   isMinor: boolean;
   messagesLeftToday: number;
   /** Data one finished sponsored message adds, for the app's button. */
@@ -88,7 +88,7 @@ export interface MemberStatus {
   adRewardMb: number;
 }
 
-type CreditSource = 'welcome' | 'courtesy' | 'admob' | 'direct' | 'sponsor_month' | 'poll';
+type CreditSource = 'welcome' | 'courtesy' | 'admob' | 'direct' | 'sponsor_week' | 'poll';
 type CreditOutcome = 'credited' | 'daily_cap' | 'not_eligible';
 
 /** A member as stored: personal fields sealed. */
@@ -165,8 +165,8 @@ export interface CampaignRow {
   target_genders: string | null;
   sponsor_account_id: string | null;
   kind: CampaignKind;
-  month_mb: number | null;
-  month_price_cents: number | null;
+  week_mb: number | null;
+  week_price_cents: number | null;
   poll_price_cents: number | null;
   poll_questions: string | null;
 }
@@ -187,8 +187,8 @@ export interface CampaignInput {
   genders?: Gender[] | null;
   sponsorAccountId?: string | null;
   kind?: CampaignKind;
-  monthMb?: number | null;
-  monthPriceCents?: number | null;
+  weekMb?: number | null;
+  weekPriceCents?: number | null;
   pollPriceCents?: number | null;
   pollQuestions?: PollQuestion[] | null;
 }
@@ -238,8 +238,8 @@ export const toCampaign = (r: CampaignRow): Campaign => ({
   countries: r.target_countries ? (JSON.parse(r.target_countries) as string[]) : null,
   genders: r.target_genders ? (JSON.parse(r.target_genders) as Gender[]) : null,
   kind: r.kind,
-  monthMb: r.month_mb,
-  monthPriceCents: r.month_price_cents,
+  weekMb: r.week_mb,
+  weekPriceCents: r.week_price_cents,
   pollPriceCents: r.poll_price_cents,
   pollQuestions: r.poll_questions ? (JSON.parse(r.poll_questions) as PollQuestion[]) : null,
 });
@@ -524,7 +524,7 @@ export class Bolt {
     const profile = decideProfile(this.lineState(m), this.now());
     const premium = profile === 'PREMIUM_MAX';
     const hasSim = m.sim_id !== null;
-    const month = this.activeSponsoredMonth(memberId);
+    const week = this.activeSponsoredWeek(memberId);
     return {
       memberId,
       esim: {
@@ -548,7 +548,7 @@ export class Bolt {
       renewalPending: premium && sub?.paidThrough != null && Date.parse(sub.paidThrough) <= this.now().getTime(),
       subscription: sub?.status ?? null,
       replacement: this.waitingReplacement(memberId),
-      sponsoredMonth: month ? { sponsor: month.sponsor, endsAt: month.endsAt } : null,
+      sponsoredWeek: week ? { sponsor: week.sponsor, endsAt: week.endsAt } : null,
       isMinor: ageOn(m.birth_date, this.today()) < ADULT_AGE,
       messagesLeftToday: premium || !hasSim ? 0 : Math.max(0, this.config.dailyMessageCap - this.adCreditsToday(memberId)),
       // What the next message would give: it depends on what its sponsor pays.
@@ -585,9 +585,9 @@ export class Bolt {
     const payable = this.runningCampaignsFor(m, 'views')
       .map((campaign) => ({ campaign, rewardMb: this.freePlan.rewardForCpm(campaign.cpmCents, margin) }))
       .filter((c) => c.rewardMb > 0);
-    const month = this.activeSponsoredMonth(m.id);
+    const week = this.activeSponsoredWeek(m.id);
     const shown = this.viewsToday(m.id);
-    const first = (c: Campaign) => (month?.sponsorAccountId && c.sponsorAccountId === month.sponsorAccountId ? 0 : 1);
+    const first = (c: Campaign) => (week?.sponsorAccountId && c.sponsorAccountId === week.sponsorAccountId ? 0 : 1);
     const [next] = payable.sort((a, b) => first(a.campaign) - first(b.campaign) || (shown.get(a.campaign.id) ?? 0) - (shown.get(b.campaign.id) ?? 0));
     return next ?? null;
   }
@@ -757,53 +757,53 @@ export class Bolt {
   /** Sponsored weeks this member can join now. */
   offers(memberId: string) {
     const m = this.member(memberId);
-    if (!m.sim_id || this.status(memberId).plan === 'premium' || this.activeSponsoredMonth(memberId)) return [];
+    if (!m.sim_id || this.status(memberId).plan === 'premium' || this.activeSponsoredWeek(memberId)) return [];
     const joined = new Set(
-      (this.db.prepare('SELECT campaign_id FROM sponsored_months WHERE member_id = ?').all(memberId) as { campaign_id: string }[]).map((r) => r.campaign_id),
+      (this.db.prepare('SELECT campaign_id FROM sponsored_weeks WHERE member_id = ?').all(memberId) as { campaign_id: string }[]).map((r) => r.campaign_id),
     );
-    return this.runningCampaignsFor(m, 'month')
+    return this.runningCampaignsFor(m, 'week')
       .filter((c) => !joined.has(c.id))
-      .map((c) => ({ id: c.id, sponsor: c.sponsor, mb: c.monthMb ?? 0, days: SPONSORED_DAYS, durationSec: c.durationSec }));
+      .map((c) => ({ id: c.id, sponsor: c.sponsor, mb: c.weekMb ?? 0, days: SPONSORED_DAYS, durationSec: c.durationSec }));
   }
 
-  /** Join a sponsored week by watching the brand's message once. Completing the view starts the month. */
+  /** Join a sponsored week by watching the brand's message once. Completing the view starts the week. */
   claimOffer(memberId: string, campaignId: string) {
     const m = this.member(memberId);
     const offer = this.offers(memberId).find((o) => o.id === campaignId);
     if (!offer) throw new BoltError('offer_unavailable', 409, "This sponsored week isn't available to you right now.");
-    const campaign = this.runningCampaignsFor(m, 'month').find((c) => c.id === campaignId);
+    const campaign = this.runningCampaignsFor(m, 'week').find((c) => c.id === campaignId);
     if (!campaign) throw new BoltError('offer_unavailable', 409, "This sponsored week isn't available to you right now.");
-    return this.beginView(m, campaign, campaign.monthMb ?? 0);
+    return this.beginView(m, campaign, campaign.weekMb ?? 0);
   }
 
-  private async startSponsoredMonth(memberId: string, campaign: Campaign, viewId: string) {
+  private async startSponsoredWeek(memberId: string, campaign: Campaign, viewId: string) {
     const now = this.now();
     const result = transaction(this.db, () => {
       // Checked again here: two quick claims must not both win, and premium may have started meanwhile.
       const member = this.member(memberId);
-      if (!member.sim_id || this.activeSponsoredMonth(memberId) || isPremium(this.premiumEnds(this.subscription(memberId)), now)) {
-        this.insertCredit(memberId, `month:${viewId}`, 'sponsor_month', 'not_eligible', 0, now);
+      if (!member.sim_id || this.activeSponsoredWeek(memberId) || isPremium(this.premiumEnds(this.subscription(memberId)), now)) {
+        this.insertCredit(memberId, `week:${viewId}`, 'sponsor_week', 'not_eligible', 0, now);
         return { outcome: 'not_eligible' as const, mb: 0, keptMb: 0 };
       }
-      const mb = campaign.monthMb ?? 0;
+      const mb = campaign.weekMb ?? 0;
       this.db
-        .prepare('INSERT INTO sponsored_months (id, member_id, campaign_id, starts_at, ends_at) VALUES (?, ?, ?, ?, ?)')
-        .run(newId('spm'), memberId, campaign.id, now.toISOString(), new Date(now.getTime() + SPONSORED_DAYS * 86_400_000).toISOString());
+        .prepare('INSERT INTO sponsored_weeks (id, member_id, campaign_id, starts_at, ends_at) VALUES (?, ?, ?, ?, ?)')
+        .run(newId('spw'), memberId, campaign.id, now.toISOString(), new Date(now.getTime() + SPONSORED_DAYS * 86_400_000).toISOString());
       const { added, shownMb, keptMb } = this.settle(memberId, mb);
-      this.insertCredit(memberId, `month:${viewId}`, 'sponsor_month', 'credited', added, now);
+      this.insertCredit(memberId, `week:${viewId}`, 'sponsor_week', 'credited', added, now);
       this.db.prepare('UPDATE members SET bucket_mb = bucket_mb + ?, bucket_updated_at = ? WHERE id = ?').run(added, now.toISOString(), memberId);
-      this.freePlan.monthJoined(campaign.monthPriceCents ?? 0, mb);
-      this.logEvent(memberId, 'sponsored_month.started', { campaignId: campaign.id });
+      this.freePlan.weekJoined(campaign.weekPriceCents ?? 0, mb);
+      this.logEvent(memberId, 'sponsored_week.started', { campaignId: campaign.id });
       return { outcome: 'credited' as const, mb: shownMb, keptMb };
     });
     if (result.mb + result.keptMb > 0) await this.reconcile(memberId);
     return { ...result, status: this.status(memberId) };
   }
 
-  private activeSponsoredMonth(memberId: string): { sponsor: string; sponsorAccountId: string | null; endsAt: string } | null {
+  private activeSponsoredWeek(memberId: string): { sponsor: string; sponsorAccountId: string | null; endsAt: string } | null {
     const row = this.db
       .prepare(
-        `SELECT c.sponsor, c.sponsor_account_id, s.ends_at FROM sponsored_months s JOIN campaigns c ON c.id = s.campaign_id
+        `SELECT c.sponsor, c.sponsor_account_id, s.ends_at FROM sponsored_weeks s JOIN campaigns c ON c.id = s.campaign_id
          WHERE s.member_id = ? AND s.ends_at > ? ORDER BY s.ends_at DESC LIMIT 1`,
       )
       .get(memberId, this.now().toISOString()) as { sponsor: string; sponsor_account_id: string | null; ends_at: string } | undefined;
@@ -880,10 +880,10 @@ export class Bolt {
     const marked = this.db.prepare('UPDATE views SET completed_at = ? WHERE id = ? AND completed_at IS NULL').run(this.now().toISOString(), viewId);
     if (Number(marked.changes) !== 1) throw new BoltError('already_completed', 409, 'This message has already been rewarded.');
     const result =
-      campaign.kind === 'month'
-        ? await this.startSponsoredMonth(memberId, campaign, viewId)
+      campaign.kind === 'week'
+        ? await this.startSponsoredWeek(memberId, campaign, viewId)
         : await this.creditAd(memberId, 'direct', `view:${viewId}`, view.reward_mb);
-    // A sponsored week counts as finished (and billed) only when the month actually started.
+    // A sponsored week counts as finished (and billed) only when the week actually started.
     if (result.outcome === 'credited' || campaign.kind === 'views') {
       // The sponsor paid for all of it: what the member sees plus what topped up their reserve.
       this.countForSponsor(view.campaign_id, this.viewer(this.member(memberId)), { started: 0, finished: 1, mb: result.mb + result.keptMb });
@@ -1152,7 +1152,7 @@ export class Bolt {
     this.db
       .prepare(
         `INSERT INTO campaigns (id, sponsor, creative_url, duration_sec, category, min_age, cpm_cents, starts_at, ends_at, max_views,
-           max_age, target_countries, target_genders, sponsor_account_id, kind, month_mb, month_price_cents, poll_price_cents, poll_questions)
+           max_age, target_countries, target_genders, sponsor_account_id, kind, week_mb, week_price_cents, poll_price_cents, poll_questions)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
@@ -1171,8 +1171,8 @@ export class Bolt {
         input.genders?.length ? JSON.stringify(input.genders) : null,
         input.sponsorAccountId ?? null,
         input.kind ?? 'views',
-        input.kind === 'month' ? (input.monthMb ?? null) : null,
-        input.kind === 'month' ? (input.monthPriceCents ?? null) : null,
+        input.kind === 'week' ? (input.weekMb ?? null) : null,
+        input.kind === 'week' ? (input.weekPriceCents ?? null) : null,
         input.kind === 'poll' ? (input.pollPriceCents ?? null) : null,
         input.kind === 'poll' && input.pollQuestions ? JSON.stringify(input.pollQuestions) : null,
       );

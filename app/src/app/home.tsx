@@ -27,7 +27,7 @@ export default function Home() {
   const loadOffers = useCallback(async () => {
     if (!signedIn) return;
     // Offers and polls are a bonus: if they don't load, the next visit tries again. Offers (sponsored
-    // months) start with a video, so they're only fetched on Wi-Fi.
+    // weeks) start with a video, so they're only fetched on Wi-Fi.
     const [o, p] = await Promise.allSettled([videos ? api.offers() : Promise.resolve([]), api.polls()]);
     if (o.status === 'fulfilled') setOffers(o.value);
     if (p.status === 'fulfilled') setPolls(p.value);
@@ -98,7 +98,7 @@ export default function Home() {
   if (!session.activationCode) return <Redirect href="/order" />;
 
   const premium = status?.plan === 'premium';
-  const month = status?.sponsoredMonth ?? null;
+  const week = status?.sponsoredWeek ?? null;
   const profile = status ? t.home.profiles[status.profile] : null;
   // What the next message gives: it depends on what its sponsor pays. 0 when there's none right now.
   // BOLT's own sponsored messages first; otherwise an ad from the ad network (AdMob), which finds the advertisers.
@@ -144,13 +144,13 @@ export default function Home() {
         </Notice>
       ) : null}
 
-      {month ? (
+      {week ? (
         <View style={{ backgroundColor: colors.volt, borderRadius: 20, padding: 18, gap: 4 }}>
           <Txt variant="bodyStrong" tone="onVolt">
-            {t.home.monthFrom(month.sponsor)}
+            {t.home.weekFrom(week.sponsor)}
           </Txt>
           <Txt variant="small" tone="onVolt">
-            {t.home.monthUntil(formatDay(month.endsAt, lang))}
+            {t.home.weekUntil(formatDay(week.endsAt, lang))}
           </Txt>
         </View>
       ) : null}
@@ -185,7 +185,7 @@ export default function Home() {
         </View>
       ) : null}
 
-      {status && !premium && !month && videos
+      {status && !premium && !week && videos
         ? offers.slice(0, 2).map((offer) => (
             <View key={offer.id} style={{ borderWidth: 2, borderColor: colors.volt, borderRadius: 20, padding: 18, gap: 10 }}>
               <Txt variant="label" tone="muted">

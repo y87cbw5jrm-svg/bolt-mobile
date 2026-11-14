@@ -105,7 +105,7 @@
 
   function gb(mb) { return mb == null ? '–' : mb >= 1000 ? (mb / 1000).toLocaleString('en-GB', { maximumFractionDigits: 1 }) + ' GB' : mb + ' MB'; }
   function price(c) {
-    if (c.kind === 'month') return euros(c.monthPriceCents) + ' per member';
+    if (c.kind === 'week') return euros(c.weekPriceCents) + ' per member';
     if (c.kind === 'poll') return euros(c.pollPriceCents) + ' per answer';
     return euros(c.cpmCents) + ' per 1,000';
   }
@@ -132,7 +132,7 @@
   }
   /** What a campaign counts: views, members who joined, or answers. */
   function units(kind) {
-    return kind === 'month' ? { unit: 'members', finished: 'Members who joined', started: 'Started watching to join', col: 'Joined' }
+    return kind === 'week' ? { unit: 'members', finished: 'Members who joined', started: 'Started watching to join', col: 'Joined' }
       : kind === 'poll' ? { unit: 'answers', finished: 'Answers', started: 'Started the poll', col: 'Answers' }
       : { unit: 'views', finished: 'Finished views', started: 'Started views', col: 'Finished' };
   }
@@ -150,7 +150,7 @@
       main.innerHTML = '<h2>Your campaigns</h2>' + (list.length ? list.map(function (c) {
         return '<div class="card"><div class="row" style="justify-content:space-between;align-items:center"><h3>' + esc(c.name) + '</h3>' +
           '<span class="chip ' + esc(c.state) + '">' + esc(c.state.replace('_', ' ')) + '</span></div>' +
-          (c.kind === 'month' ? '<div>Sponsored week: you give each member who joins ' + esc(gb(c.monthMb)) + ', and your name is on their data for 7 days.</div>' : '') +
+          (c.kind === 'week' ? '<div>Sponsored week: you give each member who joins ' + esc(gb(c.weekMb)) + ', and your name is on their data for 7 days.</div>' : '') +
           (c.kind === 'poll' ? '<div>Poll: ' + (c.questions || []).length + ' questions. You see the answers as totals once it closes.</div>' : '') +
           '<div class="muted">' + esc(targeting(c.targeting)) + ' · ' + day(c.startsAt) + ' → ' + day(c.endsAt) + '</div>' +
           '<div class="tiles"><div class="tile"><span class="v">' + num(c.finished) + '</span><span class="k">' + units(c.kind).finished + (c.maxViews ? ' of ' + num(c.maxViews) : '') + '</span></div>' +
@@ -164,7 +164,7 @@
   function report(id, from, to) {
     var q = (from ? 'from=' + from + '&' : '') + (to ? 'to=' + to : '');
     api('/sponsor/api/campaigns/' + encodeURIComponent(id) + '/report?' + q).then(function (r) {
-      var u = units(r.campaign.kind), unit = u.unit, month = r.campaign.kind === 'month';
+      var u = units(r.campaign.kind), unit = u.unit, week = r.campaign.kind === 'week';
       main.innerHTML =
         '<div class="row" style="align-items:center"><button class="btn ghost" id="back">← Your campaigns</button><h2>' + esc(r.campaign.name) + '</h2></div>' +
         '<form class="row" id="range"><label>From<input type="date" name="from" value="' + esc(from || '') + '"></label>' +
@@ -174,8 +174,8 @@
         '<div class="tile"><span class="v">' + num(r.totals.finished) + '</span><span class="k">' + u.finished + '</span></div>' +
         '<div class="tile"><span class="v">' + num(r.totals.started) + '</span><span class="k">' + u.started + '</span></div>' +
         '<div class="tile"><span class="v">' + euros(r.totals.revenueCents) + '</span><span class="k">Owed at ' + esc(price(r.campaign)) + '</span></div>' +
-        '<div class="tile"><span class="v">' + gb(r.totals.mbGiven) + '</span><span class="k">' + (month ? 'Data you gave' : 'Data your viewers earned') + '</span></div></div>' +
-        '<h3>' + (month ? 'Who joined' : r.campaign.kind === 'poll' ? 'Who answered' : 'Who watched') + '</h3><div class="scroll"><table><thead><tr><th>Age</th><th>Gender</th><th>Country</th><th class="num">' + u.col + '</th><th class="num">MB</th><th class="num">Owed</th></tr></thead><tbody>' +
+        '<div class="tile"><span class="v">' + gb(r.totals.mbGiven) + '</span><span class="k">' + (week ? 'Data you gave' : 'Data your viewers earned') + '</span></div></div>' +
+        '<h3>' + (week ? 'Who joined' : r.campaign.kind === 'poll' ? 'Who answered' : 'Who watched') + '</h3><div class="scroll"><table><thead><tr><th>Age</th><th>Gender</th><th>Country</th><th class="num">' + u.col + '</th><th class="num">MB</th><th class="num">Owed</th></tr></thead><tbody>' +
         r.groups.map(function (g) {
           return '<tr><td>' + esc(g.ageBand) + '</td><td>' + esc(GENDER[g.gender] || g.gender) + '</td><td>' + esc(g.country) + '</td><td class="num">' + num(g.finished) + '</td><td class="num">' + num(g.mbGiven) + '</td><td class="num">' + euros(g.revenueCents) + '</td></tr>';
         }).join('') +
@@ -185,7 +185,7 @@
         '<h3>Per day</h3><div class="scroll"><table><thead><tr><th>Day</th><th class="num">Started</th><th class="num">Finished</th><th class="num">Owed</th></tr></thead><tbody>' +
         r.days.map(function (d) { return '<tr><td class="mono">' + esc(d.day) + '</td><td class="num">' + num(d.started) + '</td><td class="num">' + num(d.finished) + '</td><td class="num">' + euros(d.revenueCents) + '</td></tr>'; }).join('') +
         '</tbody></table></div>' + pollSection(r.poll, r.minGroupSize) +
-        '<p class="muted">BOLT shares only age group, gender and country, as totals. Groups with fewer than ' + r.minGroupSize + ' ' + unit + ' are added together so no one can be singled out. You never see who ' + (month ? 'joined' : r.campaign.kind === 'poll' ? 'answered or how any one person answered' : 'watched') + '.</p>';
+        '<p class="muted">BOLT shares only age group, gender and country, as totals. Groups with fewer than ' + r.minGroupSize + ' ' + unit + ' are added together so no one can be singled out. You never see who ' + (week ? 'joined' : r.campaign.kind === 'poll' ? 'answered or how any one person answered' : 'watched') + '.</p>';
       document.getElementById('back').addEventListener('click', campaigns);
       document.getElementById('range').addEventListener('submit', function (e) {
         e.preventDefault();

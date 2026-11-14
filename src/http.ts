@@ -210,7 +210,7 @@ export function buildApp(
   app.post('/v1/me/views', async (req, reply) => reply.status(201).send(bolt.startView(member(req))));
 
   // Sponsored weeks: a brand pays for a member's data for a week. Joining starts a view of the brand's message;
-  // completing it (POST /v1/me/views/:viewId/complete) starts the month.
+  // completing it (POST /v1/me/views/:viewId/complete) starts the week.
   app.get('/v1/me/offers', async (req) => bolt.offers(member(req)));
 
   // Sponsored polls: a few multiple-choice questions a brand pays for per answer. Answers only ever reach
@@ -445,7 +445,7 @@ export function buildApp(
       countries: { type: ['array', 'null'], items: { type: 'string', pattern: '^[A-Za-z]{2}$' }, maxItems: 50 },
       genders: { type: ['array', 'null'], items: { type: 'string', enum: [...TARGETABLE_GENDERS] }, maxItems: 3 },
       cpmCents: { type: 'integer', minimum: 0, maximum: 1_000_000 },
-      kind: { type: 'string', enum: ['views', 'month', 'poll'] },
+      kind: { type: 'string', enum: ['views', 'week', 'poll'] },
       pollPriceCents: { type: ['integer', 'null'], minimum: 1, maximum: 100_000 },
       pollQuestions: {
         type: ['array', 'null'],
@@ -460,8 +460,8 @@ export function buildApp(
           },
         },
       },
-      monthMb: { type: ['integer', 'null'], minimum: 100, maximum: 1_000_000 },
-      monthPriceCents: { type: ['integer', 'null'], minimum: 1, maximum: 100_000 },
+      weekMb: { type: ['integer', 'null'], minimum: 100, maximum: 1_000_000 },
+      weekPriceCents: { type: ['integer', 'null'], minimum: 1, maximum: 100_000 },
       startsAt: nullableDate,
       endsAt: nullableDate,
       maxViews: { type: ['integer', 'null'], minimum: 1 },
@@ -499,7 +499,7 @@ export function buildApp(
 
     app.post(
       '/admin/api/campaigns',
-      // A poll has no video: creativeUrl and durationSec are only required for messages and months (checked in Campaigns.create).
+      // A poll has no video: creativeUrl and durationSec are only required for messages and sponsored weeks (checked in Campaigns.create).
       { schema: { body: { type: 'object', required: ['sponsor', 'category'], additionalProperties: false, properties: campaignProps } } },
       async (req, reply) => {
         const who = staff(req);
@@ -659,8 +659,8 @@ function forSponsor(c: import('./campaigns.js').CampaignSummary) {
     durationSec: c.durationSec,
     kind: c.kind,
     cpmCents: c.cpmCents,
-    monthMb: c.monthMb,
-    monthPriceCents: c.monthPriceCents,
+    weekMb: c.weekMb,
+    weekPriceCents: c.weekPriceCents,
     pollPriceCents: c.pollPriceCents,
     // The brand's own questions. BOLT's check question is added per member and never shown here.
     questions: c.pollQuestions?.map((q) => ({ text: q.text, options: q.options })) ?? null,

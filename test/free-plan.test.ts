@@ -8,7 +8,7 @@ import {
   MAX_MARGIN_PERCENT,
   messageRewardMb,
   minCpmCents,
-  minMonthPriceCents,
+  minPriceForMbCents,
   netOfVatCents,
   type CostModel,
 } from '../src/core/economics.js';
@@ -38,8 +38,8 @@ describe('free plan rules', () => {
     assert.equal(minCpmCents(5, 30, COSTS), 1072);
     assert.equal(messageRewardMb(1072, 30, 50, COSTS), 5);
     assert.equal(messageRewardMb(1071, 30, 50, COSTS), 4);
-    // A sponsored month of 2 GB: €3 of data, so at least €4.29 per member.
-    assert.equal(minMonthPriceCents(2000, 30, COSTS), 429);
+    // A sponsored week of 2 GB: €3 of data, so at least €4.29 per member.
+    assert.equal(minPriceForMbCents(2000, 30, COSTS), 429);
     assert.equal(netOfVatCents(500, 21), 413);
   });
 
@@ -54,8 +54,8 @@ describe('free plan rules', () => {
       marginPercent: 30,
       covered: true,
     });
-    // Sponsored months keep their margin for the shared costs too.
-    assert.deepEqual(coveringMargin({ ...EMPTY_LEDGER, revMessages, revMonths: 1_000_000, costFloor: 600_000 }, COSTS), { marginPercent: 30, covered: true });
+    // Sponsored weeks keep their margin for the shared costs too.
+    assert.deepEqual(coveringMargin({ ...EMPTY_LEDGER, revMessages, revWeeks: 1_000_000, costFloor: 600_000 }, COSTS), { marginPercent: 30, covered: true });
     // Costs and no message income yet: the most careful margin.
     assert.deepEqual(coveringMargin({ ...EMPTY_LEDGER, costFloor: 8_000 }, COSTS), { marginPercent: 90, covered: false });
   });
@@ -123,9 +123,9 @@ describe('free plan pays for itself', () => {
     assert.equal(low.json().error, 'price_too_low');
     assert.match(low.json().message, /€4\.29 per 1,000/);
 
-    const month = await campaign(h, { kind: 'month', monthMb: 5000, monthPriceCents: 300 });
-    assert.equal(month.json().error, 'price_too_low');
-    assert.match(month.json().message, /€10\.72 per member/);
+    const week = await campaign(h, { kind: 'week', weekMb: 5000, weekPriceCents: 300 });
+    assert.equal(week.json().error, 'price_too_low');
+    assert.match(week.json().message, /€10\.72 per member/);
 
     const id = (await campaign(h, { cpmCents: 1500 })).json().id;
     const cut = await h.app.inject({ method: 'PATCH', url: `/admin/api/campaigns/${id}`, headers: STAFF, payload: { cpmCents: 300 } });

@@ -101,7 +101,7 @@ There is no "barred" profile in the code. `decideProfile` in `src/core/policy.ts
 - Premium members get no messages and earn no ad data.
 
 **Sponsored weeks** (`Bolt.offers`, `Bolt.claimOffer`, `Bolt.completeView`)
-- A second way for brands to pay: a brand pays for a member's data for a week, for example 1 GB for €2.50 per member. Staff set it up as a campaign of kind `month` with the data per member (`monthMb`) and the price per member (`monthPriceCents`). The code still calls it a sponsored "month" (`sponsored_months`, `sponsoredMonth`), from when it lasted 30 days; it lasts `SPONSORED_DAYS` (7).
+- A second way for brands to pay: a brand pays for a member's data for a week, for example 1 GB for €2.50 per member. Staff set it up as a campaign of kind `week` with the data per member (`weekMb`) and the price per member (`weekPriceCents`). It lasts `SPONSORED_DAYS` (7).
 - A member joins by watching the brand's message once, through the same server-issued view and token as any message. Only when it has fully played does the week start: the data is credited. It runs at 1 Mbit/s like all free data: at full speed a phone can stream HD video and use 2 GB in an evening. Polls and other messages stay available during the week.
 - For the 7 days the brand's name is on the member's data in the app, and that brand's other messages come first in the member's rotation.
 - One sponsored week at a time, each campaign once per member, never for premium members or before the eSIM. Joining doesn't count towards the day's message cap.
