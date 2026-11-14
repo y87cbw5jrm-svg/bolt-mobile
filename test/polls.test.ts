@@ -47,7 +47,7 @@ describe('sponsored polls', () => {
     const h = harness();
     const id = await createPoll(h);
     const m = await h.join(20);
-    assert.deepEqual(await listPolls(h, m), { leftToday: 3, polls: [{ id, sponsor: 'Snack brand (example)', questions: 2, seconds: 6, rewardMb: 233 }] });
+    assert.deepEqual(await listPolls(h, m), { leftToday: 5, blocked: false, polls: [{ id, sponsor: 'Snack brand (example)', questions: 2, seconds: 6, rewardMb: 233 }] });
 
     const s = (await start(h, m, id)).json();
     assert.deepEqual(s.questions, QUESTIONS);
@@ -101,10 +101,10 @@ describe('sponsored polls', () => {
     assert.equal((await listPolls(h, teen)).polls.length, 3, 'no alcohol and no gender targeting for under-18s');
 
     const unpaid = await h.signup(20);
-    assert.deepEqual((await h.app.inject({ method: 'GET', url: '/v1/me/polls', headers: unpaid.auth })).json(), { leftToday: 0, polls: [] });
+    assert.deepEqual((await h.app.inject({ method: 'GET', url: '/v1/me/polls', headers: unpaid.auth })).json(), { leftToday: 0, blocked: false, polls: [] });
     const premium = await h.join(20);
     await h.payment(premium.memberId, 'pay-1', 'payment.succeeded', '2026-12-11T09:00:00Z');
-    assert.deepEqual(await listPolls(h, premium), { leftToday: 0, polls: [] });
+    assert.deepEqual(await listPolls(h, premium), { leftToday: 0, blocked: false, polls: [] });
   });
 
   it('keeps answers only as totals: never with a member, a time, or their other answers', async () => {
@@ -193,6 +193,86 @@ describe('sponsored polls', () => {
     await answer(h, await h.join(20), id, [0, 0, 1]);
     assert.equal((await edit({ pollQuestions: QUESTIONS })).json().error, 'poll_answered');
     assert.equal((await edit({ pollPriceCents: 60 })).statusCode, 200);
+  });
+});
+
+describe('honest answers', () => {
+  const CHECK = { text: "To show you're reading, pick Crisps", options: ['Fruit', 'Crisps', 'Chocolate'], check: 1 };
+  const WITH_CHECK = [QUESTIONS[0]!, CHECK, QUESTIONS[1]!];
+  const memberStatus = async (h: H, m: Member) => (await h.app.inject({ method: 'GET', url: '/v1/me', headers: m.auth })).json();
+
+  it("checks attention with a question the brand never sees, and keeps only the brand's questions", async () => {
+    const h = harness();
+    const acme = (await h.app.inject({ method: 'POST', url: '/admin/api/sponsors', headers: STAFF, payload: { name: 'Snacks' } })).json();
+    const id = await createPoll(h, { pollQuestions: WITH_CHECK, sponsorAccountId: acme.id });
+    const m = await h.join(20);
+
+    // The member gets three questions, and nothing that gives the right answer away.
+    const s = (await start(h, m, id)).json();
+    assert.deepEqual(s.questions, WITH_CHECK.map(({ text, options }) => ({ text, options })));
+    assert.ok(!JSON.stringify(s).includes('"check"'));
+
+    h.clock.advance(s.minSeconds * 1000);
+    const done = await h.app.inject({ method: 'POST', url: `/v1/me/views/${s.viewId}/answers`, headers: m.auth, payload: { viewToken: s.viewToken, answers: [0, 1, 2] } });
+    assert.deepEqual([done.json().outcome, done.json().mb, done.json().strikesLeft], ['credited', 233, 2]);
+
+    // The check isn't an opinion: it isn't counted, and the brand sees only its own two questions.
+    const rows = h.db.prepare('SELECT question FROM poll_answers WHERE campaign_id = ? ORDER BY question').all(id) as { question: number }[];
+    assert.deepEqual(rows.map((r) => r.question), [0, 2]);
+    const brand = { authorization: `Bearer ${acme.token}` };
+    const list = (await h.app.inject({ method: 'GET', url: '/sponsor/api/campaigns', headers: brand })).json();
+    assert.deepEqual(list[0].questions, [QUESTIONS[0], QUESTIONS[1]]);
+    assert.ok(!JSON.stringify(list).includes('reading'));
+    for (let i = 0; i < 10; i++) await answer(h, await h.join(20), id, [1, 1, 0]);
+    await close(h, id);
+    const results = (await h.app.inject({ method: 'GET', url: `/sponsor/api/campaigns/${id}/report`, headers: brand })).json().poll;
+    assert.deepEqual(results.questions.map((q: { text: string }) => q.text), [QUESTIONS[0]!.text, QUESTIONS[1]!.text]);
+    assert.deepEqual(results.questions[1].totals, [10, 0, 1]);
+  });
+
+  it('a wrong check gives no data and costs the brand nothing; the second time, polls stop; staff can give them back', async () => {
+    const h = harness();
+    const ids: string[] = [];
+    for (let i = 0; i < 3; i++) ids.push(await createPoll(h, { pollQuestions: WITH_CHECK }));
+    const m = await h.join(20);
+
+    const first = (await answer(h, m, ids[0]!, [0, 2, 1])).json();
+    assert.deepEqual([first.outcome, first.mb, first.keptMb, first.strikesLeft], ['failed_check', 0, 0, 1]);
+    assert.equal(first.status.bucketMb, 50, 'no data');
+    assert.deepEqual(first.status.polls, { strikesLeft: 1, blocked: false });
+    assert.equal(h.campaigns.get(ids[0]!).revenueCents, 0, 'the brand pays nothing for it');
+    assert.equal(h.bolt.freePlan.report().revenueCents.polls, 0);
+    assert.equal((h.db.prepare('SELECT COUNT(*) AS n FROM poll_answers WHERE campaign_id = ?').get(ids[0]!) as { n: number }).n, 0, 'not counted');
+    assert.equal((await start(h, m, ids[0]!)).json().error, 'poll_unavailable', 'no second try at the same poll');
+
+    const second = (await answer(h, m, ids[1]!, [0, 0, 0])).json();
+    assert.deepEqual([second.outcome, second.mb, second.strikesLeft], ['polls_blocked', 0, 0]);
+    assert.deepEqual(await listPolls(h, m), { leftToday: 0, blocked: true, polls: [] });
+    const refused = await start(h, m, ids[2]!);
+    assert.deepEqual([refused.statusCode, refused.json().error], [403, 'polls_blocked']);
+    assert.deepEqual((await memberStatus(h, m)).polls, { strikesLeft: 0, blocked: true });
+
+    // Only the count is kept, never what was answered.
+    const row = h.db.prepare('SELECT poll_strikes, polls_blocked_at FROM members WHERE id = ?').get(m.memberId) as { poll_strikes: number; polls_blocked_at: string };
+    assert.equal(row.poll_strikes, 2);
+    const history = JSON.stringify(h.db.prepare('SELECT type, detail FROM events WHERE member_id = ?').all(m.memberId));
+    assert.ok(history.includes('polls.blocked') && !history.includes('Crisps') && !history.includes('Bike'));
+
+    // Support can give polls back; the strikes start again.
+    const restored = await h.app.inject({ method: 'POST', url: `/admin/api/members/${m.memberId}/restore-polls`, headers: STAFF });
+    assert.deepEqual(restored.json().polls, { strikesLeft: 2, blocked: false });
+    assert.deepEqual((await listPolls(h, m)).polls.map((p: { id: string }) => p.id), [ids[2]]);
+    assert.ok(h.staffAccounts.recent().some((a) => a.action === 'member.polls_restored' && a.target === m.memberId));
+  });
+
+  it('allows one attention check per poll, with a right answer among its choices, next to real questions', async () => {
+    const h = harness();
+    const post = (pollQuestions: unknown) =>
+      h.app.inject({ method: 'POST', url: '/admin/api/campaigns', headers: STAFF, payload: { sponsor: 'X', category: 'food', kind: 'poll', pollPriceCents: 50, pollQuestions } });
+    assert.equal((await post([QUESTIONS[0], { ...CHECK, check: 3 }])).statusCode, 400);
+    assert.equal((await post([QUESTIONS[0], CHECK, { ...CHECK, text: 'Pick Fruit', check: 0 }])).statusCode, 400);
+    assert.equal((await post([CHECK])).statusCode, 400);
+    assert.equal((await post([QUESTIONS[0], CHECK])).statusCode, 201);
   });
 });
 

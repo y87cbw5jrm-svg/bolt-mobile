@@ -245,7 +245,15 @@ export function buildApp(
       const result = await bolt.answerPoll(member(req), viewId, viewToken, answers);
       if (!(req.query as { brief?: boolean }).brief) return result;
       const { status } = result;
-      return { outcome: result.outcome, mb: result.mb, keptMb: result.keptMb, profile: status.profile, bucketMb: status.bucketMb, floorOwedMb: status.floorOwedMb };
+      return {
+        outcome: result.outcome,
+        mb: result.mb,
+        keptMb: result.keptMb,
+        strikesLeft: result.strikesLeft,
+        profile: status.profile,
+        bucketMb: status.bucketMb,
+        floorOwedMb: status.floorOwedMb,
+      };
     },
   );
   app.post(
@@ -441,6 +449,8 @@ export function buildApp(
           properties: {
             text: { type: 'string', minLength: 1, maxLength: 200 },
             options: { type: 'array', minItems: 1, maxItems: 10, items: { type: 'string', minLength: 1, maxLength: 100 } },
+            // An attention check: the index of its one right choice.
+            check: { type: 'integer', minimum: 0, maximum: 9 },
           },
         },
       },
@@ -557,6 +567,15 @@ export function buildApp(
       return detail;
     });
 
+    // Give a member polls back after a block that was a mistake (they explained it to support).
+    app.post('/admin/api/members/:id/restore-polls', async (req) => {
+      const who = staff(req);
+      const { id } = req.params as { id: string };
+      const status = bolt.restorePolls(id);
+      staffAccounts.record(who, 'member.polls_restored', id);
+      return status;
+    });
+
     app.get('/admin/api/refunds', async (req) => {
       staff(req);
       return admin.refundsDue();
@@ -637,7 +656,8 @@ function forSponsor(c: import('./campaigns.js').CampaignSummary) {
     monthMb: c.monthMb,
     monthPriceCents: c.monthPriceCents,
     pollPriceCents: c.pollPriceCents,
-    questions: c.pollQuestions,
+    // The brand's own questions only: BOLT's attention check, and its right answer, stay out.
+    questions: c.pollQuestions?.filter((q) => q.check === undefined).map((q) => ({ text: q.text, options: q.options })) ?? null,
     startsAt: c.startsAt,
     endsAt: c.endsAt,
     maxViews: c.maxViews,

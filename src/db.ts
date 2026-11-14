@@ -23,6 +23,9 @@ CREATE TABLE IF NOT EXISTS members (
   -- Data used at the 32 kbit/s floor (when the bucket was empty), in kB: paid back first from the
   -- data the member earns next, so their own ads pay for it.
   floor_owed_kb        INTEGER NOT NULL DEFAULT 0 CHECK (floor_owed_kb >= 0),
+  -- Poll attention checks the member got wrong (never what they answered). At the limit, polls stop.
+  poll_strikes         INTEGER NOT NULL DEFAULT 0 CHECK (poll_strikes >= 0),
+  polls_blocked_at     TEXT,
   bucket_updated_at    TEXT NOT NULL,
   applied_profile      TEXT CHECK (applied_profile IN ('FLOOR_32K', 'FREE_1M', 'SPONSORED_MAX', 'PREMIUM_MAX')),
   created_at           TEXT NOT NULL,
@@ -258,7 +261,7 @@ CREATE TABLE IF NOT EXISTS events (
 `;
 
 /** Bump when SCHEMA changes in a way CREATE TABLE IF NOT EXISTS can't apply to an existing file. */
-const SCHEMA_VERSION = 16;
+const SCHEMA_VERSION = 17;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);

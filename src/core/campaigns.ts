@@ -58,7 +58,26 @@ export type CampaignKind = (typeof CAMPAIGN_KINDS)[number];
 export interface PollQuestion {
   text: string;
   options: string[];
+  /**
+   * Set on an attention check: the index of the one right choice ("To show you're reading, pick Bus").
+   * Never sent to the member, never counted in the results and never shown to the brand.
+   */
+  check?: number;
 }
+
+/** A question as the member sees it: without the right answer of an attention check. */
+export const memberQuestion = (q: PollQuestion) => ({ text: q.text, options: q.options });
+
+/** A question cleaned up for storing: trimmed, keeping the attention check's right answer. */
+export const cleanQuestion = (q: PollQuestion): PollQuestion => ({
+  text: q.text.trim(),
+  options: q.options.map((o) => o.trim()),
+  ...(q.check !== undefined && q.check !== null ? { check: q.check } : {}),
+});
+
+/** Whether a member's answers get every attention check right. */
+export const passesChecks = (questions: PollQuestion[], answers: number[]) =>
+  questions.every((q, i) => q.check === undefined || answers[i] === q.check);
 
 /** Limits that keep polls quick to answer. */
 export const POLL_LIMITS = { questions: 5, minOptions: 2, maxOptions: 6, questionChars: 140, optionChars: 60 } as const;
@@ -82,7 +101,13 @@ export function pollProblem(questions: unknown): string | null {
       return `Each choice needs text of at most ${POLL_LIMITS.optionChars} characters.`;
     }
     if (new Set(q.options.map((o) => o.trim().toLowerCase())).size !== q.options.length) return 'The choices of a question must differ.';
+    if (q.check !== undefined && (!Number.isInteger(q.check) || q.check < 0 || q.check >= q.options.length)) {
+      return "An attention check's right answer must be one of its choices.";
+    }
   }
+  const checks = (questions as PollQuestion[]).filter((q) => q.check !== undefined).length;
+  if (checks > 1) return 'A poll has at most one attention check.';
+  if (checks === questions.length) return 'A poll needs at least one real question next to its attention check.';
   return null;
 }
 

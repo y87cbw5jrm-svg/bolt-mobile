@@ -3,6 +3,7 @@ import { BoltError, toCampaign, type Bolt, type CampaignInput, type CampaignRow 
 import {
   campaignRevenueCents,
   campaignState,
+  cleanQuestion,
   groupsToShow,
   MIN_GROUP_SIZE,
   pollMinSeconds,
@@ -191,7 +192,7 @@ export class Campaigns {
     this.checkPrice(kind, fields);
     if (kind === 'poll') {
       // A poll has no video: it takes as long as reading and answering its questions.
-      const questions = (input.pollQuestions ?? []).map((q) => ({ text: q.text.trim(), options: q.options.map((o) => o.trim()) }));
+      const questions = (input.pollQuestions ?? []).map(cleanQuestion);
       return this.deps.bolt.addCampaign({ ...input, creativeUrl: '', durationSec: pollMinSeconds(questions.length), pollQuestions: questions });
     }
     if (!input.creativeUrl || !input.durationSec) throw new BoltError('creative_required', 400, 'A message needs a video URL and a length.');
@@ -232,7 +233,7 @@ export class Campaigns {
       poll_questions:
         current.kind === 'poll'
           ? patch.pollQuestions !== undefined && patch.pollQuestions !== null
-            ? JSON.stringify(patch.pollQuestions.map((q) => ({ text: q.text.trim(), options: q.options.map((o) => o.trim()) })))
+            ? JSON.stringify(patch.pollQuestions.map(cleanQuestion))
             : current.poll_questions
           : null,
     };
@@ -353,7 +354,9 @@ export class Campaigns {
   }
 
   private pollResults(campaign: CampaignSummary): PollResults {
-    const questions = campaign.pollQuestions ?? [];
+    // Attention checks aren't opinions: neither the brand nor staff get results for them.
+    const all = campaign.pollQuestions ?? [];
+    const questions = all.flatMap((q, index) => (q.check === undefined ? [{ ...q, index }] : []));
     const responses = campaign.finished;
     const closed = campaign.state === 'ended' || campaign.state === 'budget_used';
     const reason = !closed ? 'open' : responses < MIN_GROUP_SIZE ? 'too_few' : null;
@@ -384,7 +387,8 @@ export class Campaigns {
       available: true,
       reason: null,
       responses,
-      questions: questions.map((q, qi) => {
+      questions: questions.map((q) => {
+        const qi = q.index;
         const zero = () => q.options.map(() => 0);
         const totals = zero();
         const perGroup = new Map<string, number[]>();

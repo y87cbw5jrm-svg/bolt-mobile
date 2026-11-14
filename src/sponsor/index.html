@@ -128,7 +128,7 @@
             q.groups.map(function (g) { return '<td class="num">' + num(g.counts[k]) + '</td>'; }).join('') +
             (q.otherGroups ? '<td class="num">' + num(q.otherGroups.counts[k]) + '</td>' : '') + '</tr>';
         }).join('') + '</tbody></table></div>';
-    }).join('') + '<p class="muted">Totals only. Groups with fewer than ' + minGroupSize + ' answers are added together (with more groups if needed so that total is ' + minGroupSize + ' or more too), and answers to different questions are never linked.</p>';
+    }).join('') + '<p class="muted">Totals only. Groups with fewer than ' + minGroupSize + ' answers are added together (with more groups if needed so that total is ' + minGroupSize + ' or more too), and answers to different questions are never linked. Members who got BOLT\'s attention check wrong aren\'t counted or charged.</p>';
   }
   /** What a campaign counts: views, members who joined, or answers. */
   function units(kind) {

@@ -14,7 +14,7 @@ export default function Home() {
   const { colors } = usePalette();
   const [refreshing, setRefreshing] = useState(false);
   const [offers, setOffers] = useState<Offer[]>([]);
-  const [polls, setPolls] = useState<PollList>({ leftToday: 0, polls: [] });
+  const [polls, setPolls] = useState<PollList>({ leftToday: 0, blocked: false, polls: [] });
   const [adBusy, setAdBusy] = useState(false);
   const [adNote, setAdNote] = useState<string | null>(null);
 
@@ -208,6 +208,9 @@ export default function Home() {
             {t.home.pollsTitle}
           </Txt>
           {lowData ? <Txt variant="small">{t.home.lowDataPolls}</Txt> : null}
+          <Txt variant="small" tone="muted">
+            {t.home.pollRule}
+          </Txt>
           {polls.leftToday > 0 ? (
             polls.polls.slice(0, 3).map((poll) => (
               <Card key={poll.id}>
@@ -229,6 +232,8 @@ export default function Home() {
           )}
         </View>
       ) : null}
+
+      {status && !premium && polls.blocked ? <Notice tone="bad">{t.poll.blocked}</Notice> : null}
 
       {status && !premium && !videos ? <Notice>{t.home.videosWifiOnly}</Notice> : null}
 

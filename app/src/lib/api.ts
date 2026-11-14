@@ -27,6 +27,8 @@ export interface MemberStatus {
   bucketMb: number;
   /** Data used at the 32 kbit/s floor, paid back first from the next data the member earns. In MB. */
   floorOwedMb: number;
+  /** Polls: attention checks that may still go wrong before polls stop, and whether they have. */
+  polls: { strikesLeft: number; blocked: boolean };
   premiumUntil: string | null;
   renewalPending: boolean;
   subscription: SubscriptionStatus | null;
@@ -123,6 +125,8 @@ export interface PollSummary {
 export interface PollList {
   /** Polls the member can still answer today. */
   leftToday: number;
+  /** Polls are off for this member: they got too many attention checks wrong. */
+  blocked: boolean;
   polls: PollSummary[];
 }
 
@@ -145,6 +149,12 @@ export interface CreditResult {
   keptMb: number;
   status: MemberStatus;
 }
+
+/** A poll's answers: credited like a message, or an attention check gone wrong (no data, a strike; at the limit, polls stop). */
+export type PollResult = Omit<CreditResult, 'outcome'> & {
+  outcome: CreditResult['outcome'] | 'failed_check' | 'polls_blocked';
+  strikesLeft: number;
+};
 
 export interface PremiumStart {
   checkoutUrl: string;
@@ -216,10 +226,10 @@ export function createApi(baseUrl: string, getToken: () => string | null, fetchI
     startPoll: (campaignId: string) => call<PollStart>('POST', `/v1/me/polls/${encodeURIComponent(campaignId)}/start`),
     /** One answer per question: the index of the chosen option. */
     answerPoll: (viewId: string, viewToken: string, answers: number[]) =>
-      call<CreditResult>('POST', `/v1/me/views/${encodeURIComponent(viewId)}/answers`, { viewToken, answers }),
+      call<PollResult>('POST', `/v1/me/views/${encodeURIComponent(viewId)}/answers`, { viewToken, answers }),
     /** The same, answered with only what changed: for the 32 kbit/s floor, where every byte counts. */
     answerPollBrief: (viewId: string, viewToken: string, answers: number[]) =>
-      call<Omit<CreditResult, 'status'> & Pick<MemberStatus, 'profile' | 'bucketMb' | 'floorOwedMb'>>(
+      call<Omit<PollResult, 'status'> & Pick<MemberStatus, 'profile' | 'bucketMb' | 'floorOwedMb'>>(
         'POST',
         `/v1/me/views/${encodeURIComponent(viewId)}/answers?brief=true`,
         { viewToken, answers },

@@ -147,6 +147,7 @@ const en = {
     pollsTitle: 'Quick polls',
     pollCard: (sponsor: string, questions: number) => `${sponsor} asks ${questions === 1 ? 'one quick question' : `${questions} quick questions`}`,
     pollBody: 'Your answers are anonymous: the brand only sees totals.',
+    pollRule: 'Answer truthfully: polls check that you read the questions.',
     pollCta: (data: string) => `Answer · +${data}`,
     pollsDone: "That's today's polls. More tomorrow.",
     dataLeft: 'Sponsored data left',
@@ -203,6 +204,11 @@ const en = {
     dailyCap: "That's today's polls. More tomorrow.",
     gone: "This poll isn't available any more.",
     notCredited: "Your answers were sent, but this one didn't add data.",
+    honest: (left: number) =>
+      `Answer truthfully. Some polls have a question that checks you're reading. A wrong answer there gives no data, and ${left === 1 ? 'one more' : left} wrong means you lose polls.`,
+    failedCheck: (left: number) =>
+      `One answer showed you didn't read the question, so this poll gives no data. ${left === 1 ? 'One more' : `${left} more`} and you lose polls.`,
+    blocked: "Polls are off for your account: answers showed the questions weren't read. Think that's a mistake? Contact BOLT support.",
   },
   premium: {
     title: 'BOLT premium',
@@ -380,6 +386,7 @@ const nl: Copy = {
     pollsTitle: 'Snelle polls',
     pollCard: (sponsor: string, questions: number) => `${sponsor} stelt ${questions === 1 ? 'één korte vraag' : `${questions} korte vragen`}`,
     pollBody: 'Je antwoorden zijn anoniem: het merk ziet alleen totalen.',
+    pollRule: 'Antwoord eerlijk: polls checken of je de vragen leest.',
     pollCta: (data: string) => `Beantwoorden · +${data}`,
     pollsDone: 'Dat waren de polls van vandaag. Morgen meer.',
     dataLeft: 'Gesponsorde data over',
@@ -436,6 +443,11 @@ const nl: Copy = {
     dailyCap: 'Dat waren de polls van vandaag. Morgen meer.',
     gone: 'Deze poll is niet meer beschikbaar.',
     notCredited: 'Je antwoorden zijn verstuurd, maar deze leverde geen data op.',
+    honest: (left: number) =>
+      `Antwoord eerlijk. Sommige polls hebben een vraag die checkt of je leest. Een fout antwoord daar levert geen data op, en ${left === 1 ? 'nog één fout' : `${left} fouten`} betekent dat je polls kwijtraakt.`,
+    failedCheck: (left: number) =>
+      `Eén antwoord liet zien dat je de vraag niet las, dus deze poll levert geen data op. Nog ${left === 1 ? 'één' : left} en je raakt polls kwijt.`,
+    blocked: 'Polls staan uit voor je account: antwoorden lieten zien dat de vragen niet gelezen werden. Denk je dat dit niet klopt? Neem contact op met BOLT.',
   },
   premium: {
     title: 'BOLT premium',

@@ -115,7 +115,7 @@
             q.groups.map(function (g) { return '<td class="num">' + num(g.counts[k]) + '</td>'; }).join('') +
             (q.otherGroups ? '<td class="num">' + num(q.otherGroups.counts[k]) + '</td>' : '') + '</tr>';
         }).join('') + '</tbody></table></div>';
-    }).join('') + '<p class="muted">Totals only. Groups with fewer than ' + minGroupSize + ' answers are added together (with more groups if needed so that total is ' + minGroupSize + ' or more too), and answers to different questions are never linked.</p>';
+    }).join('') + '<p class="muted">Totals only. Groups with fewer than ' + minGroupSize + ' answers are added together (with more groups if needed so that total is ' + minGroupSize + ' or more too), and answers to different questions are never linked. Members who got BOLT\'s attention check wrong aren\'t counted or charged.</p>';
   }
   /** What a campaign counts: views, members who joined, or answers. */
   function units(kind) {
@@ -280,8 +280,8 @@
         '<label data-kind="month" hidden>Data per member (GB, 30 days at full speed)<input name="monthGb" type="number" min="0.1" step="0.1" value="2"></label>' +
         '<label data-kind="month" hidden>€ per member who joins (at least ' + euros(minimum.monthCentsPerGb) + ' per GB)<input name="monthPrice" type="number" min="0.01" step="0.01" value="5.00"></label>' +
         '<label data-kind="poll" hidden>€ per answer (at least ' + euros(minimum.pollCents) + ')<input name="pollPrice" type="number" min="0.01" step="0.01" value="0.50"></label>' +
-        '<label data-kind="poll" hidden style="grid-column:1/-1">Questions: one per line, then its choices, split by |<textarea name="pollQuestions" rows="5" data-req="1" ' +
-        'placeholder="How do you get to school or work? | Bike | Bus or train | Walk | Other&#10;Which snack do you like most? | Fruit | Crisps | Chocolate"></textarea></label>' +
+        '<label data-kind="poll" hidden style="grid-column:1/-1">Questions: one per line, then its choices, split by |. For one attention check, put * before its right choice: members who pick another get no data and a strike, and the brand doesn\'t pay for or see it.<textarea name="pollQuestions" rows="5" data-req="1" ' +
+        'placeholder="How do you get to school or work? | Bike | Bus or train | Walk | Other&#10;To show you\'re reading, pick Crisps | Fruit | *Crisps | Chocolate&#10;Which snack do you like most? | Fruit | Crisps | Chocolate"></textarea></label>' +
         '<label>Starts (optional)<input name="startsAt" type="date"></label>' +
         '<label>Ends (optional)<input name="endsAt" type="date"></label>' +
         '<label><span id="budget-label">Budget in finished views (optional)</span><input name="maxViews" type="number" min="1"></label>' +
@@ -318,7 +318,13 @@
         var month = chosen === 'month', poll = chosen === 'poll';
         var questions = String(f.get('pollQuestions') || '').split('\n').map(function (line) {
           var parts = line.split('|').map(function (x) { return x.trim(); }).filter(Boolean);
-          return parts.length ? { text: parts[0], options: parts.slice(1) } : null;
+          if (!parts.length) return null;
+          var q = { text: parts[0], options: [] };
+          parts.slice(1).forEach(function (o, i) {
+            if (o.charAt(0) === '*') { q.check = i; o = o.slice(1).trim(); }
+            q.options.push(o);
+          });
+          return q;
         }).filter(Boolean);
         api('/admin/api/campaigns', { method: 'POST', body: Object.assign({
           kind: chosen,
@@ -439,6 +445,7 @@
         '<dt>Passkeys</dt><dd>' + num(s.passkeys) + '</dd>' +
         '<dt>Notifications</dt><dd>' + (s.notifications ? 'on' : 'off') + '</dd>' +
         '<dt>Data left</dt><dd>' + num(s.bucketMb) + ' MB</dd>' +
+        '<dt>Polls</dt><dd>' + (s.polls.blocked ? 'off: attention checks failed <button class="btn ghost" id="restore-polls">Give polls back</button>' : 'on, ' + num(s.polls.strikesLeft) + ' failed check(s) left') + '</dd>' +
         '<dt>Subscription</dt><dd>' + esc(s.subscription || 'none') + (s.premiumUntil ? ', paid until ' + day(s.premiumUntil) : '') + '</dd>' +
         '<dt>Under 18</dt><dd>' + (s.isMinor ? 'yes' : 'no') + '</dd>' +
         '<dt>Network in sync</dt><dd>' + (s.networkSynced ? 'yes' : 'no, retrying') + '</dd></dl></div>' +
@@ -452,6 +459,10 @@
         d.events.map(function (e) { return '<tr><td class="mono">' + esc(String(e.at).replace('T', ' ').slice(0, 19)) + '</td><td>' + esc(e.type) + '</td><td class="mono">' + esc(e.detail ? JSON.stringify(e.detail) : '') + '</td></tr>'; }).join('') +
         '</tbody></table></div>';
       document.getElementById('back').addEventListener('click', function () { members(id); });
+      var restore = document.getElementById('restore-polls');
+      if (restore) restore.addEventListener('click', function () {
+        api('/admin/api/members/' + encodeURIComponent(id) + '/restore-polls', { method: 'POST' }).then(function () { member(id); }).catch(fail);
+      });
     }).catch(fail);
   }
 

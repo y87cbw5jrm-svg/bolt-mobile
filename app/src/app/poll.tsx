@@ -11,6 +11,7 @@ type Phase =
   | { kind: 'loading' }
   | { kind: 'answering'; poll: PollStart; startedAt: number }
   | { kind: 'done'; mb: number; keptMb: number }
+  | { kind: 'failed'; blocked: boolean; strikesLeft: number }
   | { kind: 'error'; text: string };
 
 /**
@@ -32,6 +33,7 @@ export default function Poll() {
     (err: unknown) => {
       if (!(err instanceof ApiError)) return t.common.genericError;
       if (err.code === 'daily_cap') return t.poll.dailyCap;
+      if (err.code === 'polls_blocked') return t.poll.blocked;
       if (err.code === 'poll_unavailable' || err.code === 'already_completed') return t.poll.gone;
       if (err.code === 'offline') return t.common.offline;
       return t.common.genericError;
@@ -70,17 +72,26 @@ export default function Poll() {
         let outcome: string;
         let mb: number;
         let keptMb: number;
+        let strikesLeft: number;
         if (lowData && status) {
           // At 32 kbit/s: only what changed comes back, not the whole status.
           const brief = await api.answerPollBrief(viewId, viewToken, answers as number[]);
-          ({ outcome, mb, keptMb } = brief);
-          setStatus({ ...status, profile: brief.profile, bucketMb: brief.bucketMb, floorOwedMb: brief.floorOwedMb });
+          ({ outcome, mb, keptMb, strikesLeft } = brief);
+          setStatus({
+            ...status,
+            profile: brief.profile,
+            bucketMb: brief.bucketMb,
+            floorOwedMb: brief.floorOwedMb,
+            polls: { strikesLeft: brief.strikesLeft, blocked: brief.outcome === 'polls_blocked' },
+          });
         } else {
           const result = await api.answerPoll(viewId, viewToken, answers as number[]);
-          ({ outcome, mb, keptMb } = result);
+          ({ outcome, mb, keptMb, strikesLeft } = result);
           setStatus(result.status);
         }
-        setPhase(outcome === 'credited' ? { kind: 'done', mb, keptMb } : { kind: 'error', text: t.poll.notCredited });
+        if (outcome === 'credited') setPhase({ kind: 'done', mb, keptMb });
+        else if (outcome === 'failed_check' || outcome === 'polls_blocked') setPhase({ kind: 'failed', blocked: outcome === 'polls_blocked', strikesLeft });
+        else setPhase({ kind: 'error', text: t.poll.notCredited });
         break;
       } catch (err) {
         // The phone's clock and the server's can differ by a moment.
@@ -115,6 +126,7 @@ export default function Poll() {
       {phase.kind === 'answering' ? (
         <>
           <Notice>{t.poll.anonymous(phase.poll.sponsor)}</Notice>
+          <Notice>{t.poll.honest(status?.polls.strikesLeft ?? 2)}</Notice>
           {phase.poll.questions.map((q, qi) => (
             <View key={qi} style={{ gap: 10 }} accessibilityRole="radiogroup">
               <Txt variant="title">{`${qi + 1}. ${q.text}`}</Txt>
@@ -156,6 +168,13 @@ export default function Poll() {
           <Txt tone="muted" style={{ textAlign: 'center' }}>
             {t.poll.thanks}
           </Txt>
+          <Button label={t.common.close} kind="volt" onPress={() => router.back()} />
+        </View>
+      ) : null}
+
+      {phase.kind === 'failed' ? (
+        <View style={{ gap: 12, paddingTop: 40 }}>
+          <Txt style={{ textAlign: 'center' }}>{phase.blocked ? t.poll.blocked : t.poll.failedCheck(phase.strikesLeft)}</Txt>
           <Button label={t.common.close} kind="volt" onPress={() => router.back()} />
         </View>
       ) : null}

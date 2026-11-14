@@ -24,6 +24,8 @@ export interface Config {
   minMbPerPoll: number;
   /** How many polls a member can answer per day. */
   dailyPollCap: number;
+  /** Failed attention checks after which a member can't answer polls any more (until staff restore them). */
+  pollStrikeLimit: number;
   /**
    * The least BOLT earns per 1,000 AdMob rewarded views, in cents. AdMob rewards are sized from it,
    * so set the same floor on BOLT's ad units in AdMob.
@@ -145,7 +147,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     floorReserveMb: int(env, 'FLOOR_RESERVE_MB', 5),
     pollMaxMb: int(env, 'POLL_MAX_MB', 500),
     minMbPerPoll: int(env, 'MIN_MB_PER_POLL', 50),
-    dailyPollCap: int(env, 'DAILY_POLL_CAP', 3),
+    dailyPollCap: int(env, 'DAILY_POLL_CAP', 5),
+    pollStrikeLimit: int(env, 'POLL_STRIKE_LIMIT', 2),
     // About what rewarded video earns in Western Europe (roughly $3–9 per 1,000). Set your real floor.
     admobFloorEcpmCents: int(env, 'ADMOB_FLOOR_ECPM_CENTS', 500),
     costs: {
