@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { ApiError, createApi } from '../src/lib/api';
+import { connectionOf } from '../src/lib/connection';
 import { COPY, langFor, type Copy } from '../src/lib/copy';
 import { formatEuros, formatMb, formatPhone, toIsoDate } from '../src/lib/format';
 import { appleEsimInstallUrl, parseLpa } from '../src/lib/lpa';
@@ -133,5 +134,16 @@ describe('API client', () => {
     const last = calls.at(-1)!;
     assert.equal(last.url, 'http://bolt.test/v1/me/views/view_a%2Fb/complete');
     assert.equal(last.init?.body, JSON.stringify({ viewToken: 'vt' }));
+  });
+});
+
+describe('videos only on Wi-Fi', () => {
+  it('counts only Wi-Fi and cable as Wi-Fi; anything else, or not knowing yet, is not', () => {
+    assert.equal(connectionOf('ios', 'WIFI'), 'wifi');
+    assert.equal(connectionOf('android', 'ETHERNET'), 'wifi');
+    for (const type of ['CELLULAR', 'VPN', 'BLUETOOTH', 'WIMAX', 'OTHER', 'NONE']) assert.equal(connectionOf('android', type), 'mobile', type);
+    assert.equal(connectionOf('ios', undefined), 'unknown');
+    assert.equal(connectionOf('ios', 'UNKNOWN'), 'unknown');
+    assert.equal(connectionOf('web', undefined), 'wifi', 'the web preview runs on a computer');
   });
 });

@@ -5,7 +5,7 @@ import { Linking, Platform, Pressable, View } from 'react-native';
 import { Button, Card, Logo, Meter, Notice, Row, Screen, Txt } from '../components/ui';
 import { adsAvailable, showRewardedAd } from '../lib/ads';
 import { formatDay, formatDayTime, formatEuros, formatMb } from '../lib/format';
-import { useLowData } from '../lib/lowdata';
+import { useConnection, useLowData } from '../lib/lowdata';
 import { useSession } from '../lib/session';
 import { usePalette } from '../lib/theme';
 
@@ -21,15 +21,17 @@ export default function Home() {
   const signedIn = Boolean(session?.activationCode);
   // At 32 kbit/s on mobile data: polls only, nothing heavy.
   const lowData = useLowData();
+  // Videos (ads, messages, sponsored-month offers) only on Wi-Fi: on mobile data one can cost more data than it earns.
+  const videos = useConnection() === 'wifi';
   const statusLoaded = status !== null;
   const loadOffers = useCallback(async () => {
     if (!signedIn) return;
     // Offers and polls are a bonus: if they don't load, the next visit tries again. Offers (sponsored
-    // months) need a video, so they aren't even fetched in low-data mode.
-    const [o, p] = await Promise.allSettled([lowData ? Promise.resolve([]) : api.offers(), api.polls()]);
+    // months) start with a video, so they're only fetched on Wi-Fi.
+    const [o, p] = await Promise.allSettled([videos ? api.offers() : Promise.resolve([]), api.polls()]);
     if (o.status === 'fulfilled') setOffers(o.value);
     if (p.status === 'fulfilled') setPolls(p.value);
-  }, [api, signedIn, lowData]);
+  }, [api, signedIn, videos]);
 
   // Every visit: fresh numbers. Offers and polls wait until the status is known, so that at 32 kbit/s
   // nothing is fetched that low-data mode would skip; they reload when low-data mode turns on or off.
@@ -183,7 +185,7 @@ export default function Home() {
         </View>
       ) : null}
 
-      {status && !premium && !month && !lowData
+      {status && !premium && !month && videos
         ? offers.slice(0, 2).map((offer) => (
             <View key={offer.id} style={{ borderWidth: 2, borderColor: colors.volt, borderRadius: 20, padding: 18, gap: 10 }}>
               <Txt variant="label" tone="muted">
@@ -228,9 +230,9 @@ export default function Home() {
         </View>
       ) : null}
 
-      {status && !premium && lowData ? <Notice>{t.home.videosPaused}</Notice> : null}
+      {status && !premium && !videos ? <Notice>{t.home.videosWifiOnly}</Notice> : null}
 
-      {status && !premium && !lowData ? (
+      {status && !premium && videos ? (
         <View style={{ gap: 8 }}>
           <Button
             label={reward > 0 ? t.home.watch(reward) : t.home.watchPlain}

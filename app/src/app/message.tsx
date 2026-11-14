@@ -6,6 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button, Txt } from '../components/ui';
 import { ApiError, type ViewStart } from '../lib/api';
 import { formatDay, formatMb } from '../lib/format';
+import { useConnection } from '../lib/lowdata';
 import { useSession } from '../lib/session';
 import { fonts } from '../lib/theme';
 
@@ -43,6 +44,18 @@ export default function Message() {
   const { offer } = useLocalSearchParams<{ offer?: string }>();
   const [phase, setPhase] = useState<Phase>({ kind: 'loading' });
   const [elapsed, setElapsed] = useState(0);
+  // Videos play only on Wi-Fi. Off Wi-Fi the screen waits, and a video that's playing stops (it starts
+  // again from the beginning once the phone is back on Wi-Fi).
+  const connection = useConnection();
+  const onWifi = connection === 'wifi';
+  const started = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   const errorText = useCallback(
     (err: unknown) => {
@@ -57,15 +70,15 @@ export default function Message() {
     [t],
   );
 
+  // Start the view once, and only on Wi-Fi.
   useEffect(() => {
-    let alive = true;
+    if (!onWifi || started.current) return;
+    started.current = true;
     (offer ? api.claimOffer(offer) : api.startView())
-      .then((view) => alive && setPhase({ kind: 'playing', view }))
-      .catch((err: unknown) => alive && setPhase({ kind: 'error', text: errorText(err) }));
-    return () => {
-      alive = false;
-    };
-  }, [api, errorText, offer]);
+      .then((view) => mounted.current && setPhase({ kind: 'playing', view }))
+      .catch((err: unknown) => mounted.current && setPhase({ kind: 'error', text: errorText(err) }));
+  }, [api, errorText, offer, onWifi]);
+  const waitingForWifi = !onWifi && (phase.kind === 'loading' || phase.kind === 'playing');
 
   const finish = useCallback(
     async (view: ViewStart) => {
@@ -107,9 +120,13 @@ export default function Message() {
       </View>
 
       <View style={styles.stage}>
-        {phase.kind === 'loading' ? <Txt style={{ color: PAPER }}>{t.message.loading}</Txt> : null}
+        {waitingForWifi ? (
+          <Txt style={{ color: PAPER, textAlign: 'center' }}>{connection === 'unknown' ? t.message.loading : t.message.wifiOnly}</Txt>
+        ) : null}
 
-        {phase.kind === 'playing' ? (
+        {phase.kind === 'loading' && !waitingForWifi ? <Txt style={{ color: PAPER }}>{t.message.loading}</Txt> : null}
+
+        {phase.kind === 'playing' && !waitingForWifi ? (
           PLACEHOLDER ? (
             <PlaceholderCreative
               durationSec={phase.view.campaign.durationSec}
