@@ -14,8 +14,8 @@ import type { MemberStatus } from './api';
  * AdMob rewarded ads: the ad network finds the advertisers, so BOLT doesn't have to.
  *
  * - Non-personalised only: AdMob doesn't build a profile from BOLT's members.
- * - Google's age treatment: 16–17-year-olds as teens, under-16s as children (the age of consent in the
- *   Netherlands is 16). Content rating PG under 16, T from 16.
+ * - Google's age treatment: under-16s as children (under the Dutch age of consent, 16), 16–17-year-olds as teens,
+ *   so Google keeps ads the law reserves for adults (alcohol, gambling) from them. Content rating T for everyone.
  * - The data is credited by BOLT's server when Google calls it back (server-side verification,
  *   with the member id as user id), never by the app. The app only shows the ad.
  */
@@ -30,12 +30,7 @@ const TREATMENT: Record<AdAge, AgeRestrictedTreatment> = {
   teen: AgeRestrictedTreatment.TEEN,
   adult: AgeRestrictedTreatment.UNSPECIFIED,
 };
-/** Google's content ratings: under 16 'parental guidance', from 16 'teen'. */
-const RATING: Record<AdAge, MaxAdContentRating> = {
-  child: MaxAdContentRating.PG,
-  teen: MaxAdContentRating.T,
-  adult: MaxAdContentRating.T,
-};
+
 
 let ready: { adAge: AdAge; done: Promise<boolean> } | null = null;
 
@@ -48,7 +43,7 @@ function prepare(adAge: AdAge): Promise<boolean> {
       await AdsConsent.requestInfoUpdate({ tagForUnderAgeOfConsent: adAge === 'child' });
       const info = await AdsConsent.loadAndShowConsentFormIfRequired();
       await mobileAds().setRequestConfiguration({
-        maxAdContentRating: RATING[adAge],
+        maxAdContentRating: MaxAdContentRating.T,
         ageRestrictedTreatment: TREATMENT[adAge],
       });
       await mobileAds().initialize();

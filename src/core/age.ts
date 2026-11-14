@@ -8,23 +8,6 @@ export const ADULT_AGE = 18;
  */
 export type AdAge = 'child' | 'teen' | 'adult';
 
-/**
- * The three age groups BOLT's rules follow: under 16 (a parent agreed), 16 and 17, and adults. Each younger group
- * gets the older group's rules and more: fewer sponsored messages and polls a day, fewer kinds of ads, no
- * sponsored weeks or surveys under 16. See youngerLimit for how daily caps are kept in that order.
- */
-export type AgeGroup = 'under16' | 'under18' | 'adult';
-export function ageGroupOf(age: number): AgeGroup {
-  if (age < DIGITAL_CONSENT_AGE) return 'under16';
-  return age < ADULT_AGE ? 'under18' : 'adult';
-}
-
-/** A daily cap for an age group: never more than an older group's, whatever the settings say. */
-export function youngerLimit(group: AgeGroup, caps: { adult: number; under18: number; under16: number }): number {
-  if (group === 'adult') return caps.adult;
-  const under18 = Math.min(caps.under18, caps.adult);
-  return group === 'under18' ? under18 : Math.min(caps.under16, under18);
-}
 export function adAgeOf(age: number): AdAge {
   if (age < DIGITAL_CONSENT_AGE) return 'child';
   return age < ADULT_AGE ? 'teen' : 'adult';

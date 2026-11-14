@@ -2,7 +2,8 @@ import { ADULT_AGE } from './age.js';
 
 /**
  * Every campaign (message, poll or sponsored week) has one of these categories, with the youngest age it may be
- * shown to under Dutch rules. null: not allowed at all. A campaign can raise its own minimum age, never lower it.
+ * shown to. Only where a law or a binding advertising code sets one: BOLT adds no age limits of its own. null: not
+ * allowed at all. A campaign can raise its own minimum age, never lower it.
  */
 export const CATEGORY_MIN_AGE = {
   retail: 0,
@@ -13,15 +14,11 @@ export const CATEGORY_MIN_AGE = {
   travel: 0,
   finance: 0,
   public: 0,
-  // BOLT's own rule, stricter than the law (the Netherlands has none): no energy drinks under 16. The Voedingscentrum
-  // advises none under 13; England and Norway ban sales to under-16s.
-  energy_drinks: 16,
   // Never aimed at minors (Reclamecode voor Alcoholhoudende Dranken).
   alcohol: 18,
-  // BOLT's own rules: minors can't take out credit, open crypto accounts or use dating services, so no ads for them.
+  // Buy now, pay later is banned for under-18s from 2026, and other consumer credit needs a parent's consent, so
+  // credit isn't offered to minors.
   credit: 18,
-  crypto: 18,
-  dating: 18,
   // Gambling and lotteries: licensed operators may not aim ads at minors or at 18-24-year-olds (Wet op de
   // kansspelen art. 4a, Besluit werving, reclame en verslavingspreventie kansspelen; 2023 rule on online gambling).
   gambling: 24,

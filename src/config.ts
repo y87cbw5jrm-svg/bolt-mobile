@@ -22,10 +22,8 @@ export interface Config {
   pollMaxMb: number;
   /** A poll must pay for at least this much data per answer, or it can't be added. */
   minMbPerPoll: number;
-  /** How many polls a member can answer per day: adults, then 16 and 17, then under 16 (never more than older groups). */
+  /** How many polls a member can answer per day. The same at every age. */
   dailyPollCap: number;
-  dailyPollCapUnder18: number;
-  dailyPollCapUnder16: number;
   /** Wrong attention checks after which polls switch off for the member for pollBlockHours. */
   pollStrikeLimit: number;
   /** How long polls stay off after that. Then they come back by themselves and the count starts again. */
@@ -68,10 +66,8 @@ export interface Config {
   advanceFeePercent: { sponsors: number; admob: number; surveys: number };
   /** One-off data given when a premium payment fails and the member has no bucket left. 0 turns it off. */
   courtesyBucketMb: number;
-  /** Sponsored messages (BOLT's own and ad-network ads) a member can watch per day, by age group as for polls. */
+  /** Sponsored messages (BOLT's own and ad-network ads) a member can watch per day. The same at every age. */
   dailyMessageCap: number;
-  dailyMessageCapUnder18: number;
-  dailyMessageCapUnder16: number;
   premiumPriceCents: number;
   /** Data at full speed each paid premium month, in MB. After it, BOLT free rules until the next payment. */
   premiumDataMb: number;
@@ -222,8 +218,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     pollMaxMb: int(env, 'POLL_MAX_MB', 500),
     minMbPerPoll: int(env, 'MIN_MB_PER_POLL', 50),
     dailyPollCap: int(env, 'DAILY_POLL_CAP', 5),
-    dailyPollCapUnder18: int(env, 'DAILY_POLL_CAP_UNDER_18', 4),
-    dailyPollCapUnder16: int(env, 'DAILY_POLL_CAP_UNDER_16', 3),
     pollStrikeLimit: int(env, 'POLL_STRIKE_LIMIT', 3),
     pollBlockHours: int(env, 'POLL_BLOCK_HOURS', 24),
     pollLogicPercent: int(env, 'POLL_LOGIC_PERCENT', 30),
@@ -248,8 +242,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     },
     courtesyBucketMb: int(env, 'COURTESY_BUCKET_MB', 50),
     dailyMessageCap: int(env, 'DAILY_MESSAGE_CAP', 6),
-    dailyMessageCapUnder18: int(env, 'DAILY_MESSAGE_CAP_UNDER_18', 4),
-    dailyMessageCapUnder16: int(env, 'DAILY_MESSAGE_CAP_UNDER_16', 3),
     premiumPriceCents: int(env, 'PREMIUM_PRICE_CENTS', 2000),
     premiumDataMb: int(env, 'PREMIUM_DATA_MB', 10_000),
     lineWarnDays: int(env, 'LINE_WARN_DAYS', 14),
