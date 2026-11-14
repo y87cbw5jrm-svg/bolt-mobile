@@ -242,7 +242,9 @@
   }
 
   // -------------------------------------------------------------- campaigns
-  var CATEGORIES = ['retail', 'education', 'food', 'entertainment', 'sport', 'travel', 'finance', 'public', 'alcohol', 'gambling', 'tobacco', 'vaping'];
+  // The categories the server accepts, with the youngest age each may be shown to (Dutch rules). Tobacco and
+  // e-cigarettes can't be advertised at all, so they aren't offered.
+  var CATEGORIES = [['retail', 0], ['education', 0], ['food', 0], ['entertainment', 0], ['sport', 0], ['travel', 0], ['finance', 0], ['public', 0], ['alcohol', 18], ['gambling', 24]];
 
   var GENDER = { female: 'Women', male: 'Men', other: 'Other', undisclosed: 'Not said' };
   function targeting(t) {
@@ -280,7 +282,7 @@
         sponsors.filter(function (a) { return !a.disabled; }).map(function (a) { return '<option value="' + esc(a.id) + '">' + esc(a.name) + '</option>'; }).join('') + '</select></label>' +
         '<label data-kind="views week">Video URL<input name="creativeUrl" required data-req="1" type="url"></label>' +
         '<label data-kind="views week">Length (seconds)<input name="durationSec" type="number" min="1" max="120" value="15" required data-req="1"></label>' +
-        '<label>Category<input name="category" list="cats" required></label><datalist id="cats">' + CATEGORIES.map(function (c) { return '<option value="' + c + '">'; }).join('') + '</datalist>' +
+        '<label>Category<select name="category" required>' + CATEGORIES.map(function (c) { return '<option value="' + c[0] + '">' + c[0] + (c[1] ? ' (' + c[1] + '+ only)' : '') + '</option>'; }).join('') + '</select></label>' +
         '<label>Minimum age<input name="minAge" type="number" min="0" max="99" value="0"></label>' +
         '<label>Maximum age (optional)<input name="maxAge" type="number" min="0" max="120"></label>' +
         '<label>Countries (optional, e.g. NL, BE)<input name="countries" placeholder="all"></label>' +

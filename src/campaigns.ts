@@ -3,6 +3,8 @@ import { BoltError, toCampaign, type Bolt, type CampaignInput, type CampaignRow 
 import {
   campaignRevenueCents,
   campaignState,
+  categoryMinAge,
+  categoryProblem,
   cleanQuestion,
   groupsToShow,
   MIN_GROUP_SIZE,
@@ -187,7 +189,7 @@ export class Campaigns {
 
   create(input: Omit<CampaignInput, 'creativeUrl' | 'durationSec'> & { creativeUrl?: string; durationSec?: number }) {
     const kind = input.kind ?? 'views';
-    this.checkInput(input.startsAt ?? null, input.endsAt ?? null, input.minAge ?? 0, input.maxAge ?? null, input.sponsorAccountId ?? null);
+    this.checkInput(input.startsAt ?? null, input.endsAt ?? null, input.minAge ?? 0, input.maxAge ?? null, input.sponsorAccountId ?? null, input.category.toLowerCase());
     const fields = {
       cpmCents: input.cpmCents ?? 0,
       weekMb: input.weekMb ?? null,
@@ -251,7 +253,7 @@ export class Campaigns {
       pollPriceCents: next.poll_price_cents,
       pollQuestions: next.poll_questions ? (JSON.parse(next.poll_questions) as PollQuestion[]) : null,
     };
-    this.checkInput(next.starts_at, next.ends_at, next.min_age, next.max_age, next.sponsor_account_id);
+    this.checkInput(next.starts_at, next.ends_at, next.min_age, next.max_age, next.sponsor_account_id, next.category);
     this.checkKind(current.kind, fields);
     if (current.kind === 'poll') next.duration_sec = pollMinSeconds(fields.pollQuestions?.length ?? 1);
     // A price change has to pay for the data. Pausing, dates or targeting never fail on price: if costs
@@ -458,7 +460,14 @@ export class Campaigns {
     return row ?? null;
   }
 
-  private checkInput(startsAt: string | null, endsAt: string | null, minAge: number, maxAge: number | null, sponsorAccountId: string | null) {
+  private checkInput(startsAt: string | null, endsAt: string | null, minAge: number, maxAge: number | null, sponsorAccountId: string | null, category: string) {
+    const problem = categoryProblem(category);
+    if (problem) throw new BoltError('invalid_category', 400, problem);
+    // Nobody can be shown a campaign below its category's minimum age, so a range entirely below it reaches no one.
+    const categoryMin = categoryMinAge(category) ?? 0;
+    if (maxAge !== null && maxAge < categoryMin) {
+      throw new BoltError('invalid_ages', 400, `${category} can only be shown to people aged ${categoryMin} and over.`);
+    }
     for (const d of [startsAt, endsAt]) {
       if (d !== null && Number.isNaN(Date.parse(d))) throw new BoltError('invalid_date', 400, `Not a valid date: ${d}`);
     }

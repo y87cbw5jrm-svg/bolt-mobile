@@ -1,7 +1,40 @@
 import { ADULT_AGE } from './age.js';
 
-/** Categories never shown to under-18s (Dutch Advertising Code and sector codes). */
-export const BLOCKED_FOR_MINORS: ReadonlySet<string> = new Set(['alcohol', 'gambling', 'tobacco', 'vaping']);
+/**
+ * Every campaign (message, poll or sponsored week) has one of these categories, with the youngest age it may be
+ * shown to under Dutch rules. null: not allowed at all. A campaign can raise its own minimum age, never lower it.
+ */
+export const CATEGORY_MIN_AGE = {
+  retail: 0,
+  education: 0,
+  food: 0,
+  entertainment: 0,
+  sport: 0,
+  travel: 0,
+  finance: 0,
+  public: 0,
+  // Never aimed at minors (Reclamecode voor Alcoholhoudende Dranken).
+  alcohol: 18,
+  // Online gambling: no advertising aimed at under-24s (Besluit ongerichte reclame kansspelen op afstand, 2023).
+  gambling: 24,
+  // Advertising tobacco and e-cigarettes is banned (Tabaks- en rookwarenwet; EU Tobacco Products Directive art. 20).
+  tobacco: null,
+  vaping: null,
+} as const satisfies Record<string, number | null>;
+export type Category = keyof typeof CATEGORY_MIN_AGE;
+export const CATEGORIES = Object.keys(CATEGORY_MIN_AGE) as Category[];
+
+/** The youngest age a category may be shown to, or null when it may not be advertised (or isn't a category). */
+export function categoryMinAge(category: string): number | null {
+  return Object.hasOwn(CATEGORY_MIN_AGE, category) ? CATEGORY_MIN_AGE[category as Category] : null;
+}
+
+/** Why a category can't be used for a campaign, or null when it can. */
+export function categoryProblem(category: string): string | null {
+  if (!Object.hasOwn(CATEGORY_MIN_AGE, category)) return `Choose one of these categories: ${CATEGORIES.filter((c) => CATEGORY_MIN_AGE[c] !== null).join(', ')}.`;
+  if (categoryMinAge(category) === null) return 'Advertising tobacco and e-cigarettes is banned in the Netherlands.';
+  return null;
+}
 
 export const GENDERS = ['female', 'male', 'other', 'undisclosed'] as const;
 export type Gender = (typeof GENDERS)[number];
@@ -152,7 +185,9 @@ export function eligibleFor(campaign: Campaign, viewer: Viewer): boolean {
   const { age } = viewer;
   if (age < campaign.minAge) return false;
   if (campaign.maxAge !== null && age > campaign.maxAge) return false;
-  if (age < ADULT_AGE && BLOCKED_FOR_MINORS.has(campaign.category)) return false;
+  // The category's own minimum (alcohol 18, gambling 24); categories that can't be advertised are never shown.
+  const categoryMin = categoryMinAge(campaign.category);
+  if (categoryMin === null || age < categoryMin) return false;
   if (campaign.countries && !campaign.countries.includes(viewer.country)) return false;
   if (campaign.genders) {
     // Choosing ads by gender is profiling: never for minors.
