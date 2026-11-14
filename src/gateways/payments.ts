@@ -16,7 +16,14 @@ export interface PaymentProvider {
   /** Refund a single payment in full. Must be idempotent by order. */
   refund(input: { orderId: string; paymentRef: string | null; amountCents: number }): Promise<void>;
   /** A single payment, such as the eSIM. The result arrives as an order event (POST /internal/order-events). */
-  createOneOffPayment(input: { memberId: string; orderId: string; amountCents: number; description: string }): Promise<{ checkoutUrl: string }>;
+  createOneOffPayment(input: {
+    memberId: string;
+    orderId: string;
+    amountCents: number;
+    description: string;
+    /** Where the payer lands afterwards, if not the app (a parent paying on the parent page). */
+    redirectUrl?: string;
+  }): Promise<{ checkoutUrl: string }>;
 }
 
 /** Records calls instead of charging anyone. For development and tests. */
@@ -24,7 +31,7 @@ export class FakePayments implements PaymentProvider {
   readonly checkouts: { memberId: string; amountCents: number; payer: Payer }[] = [];
   readonly charges: { memberId: string; amountCents: number; idempotencyKey: string }[] = [];
   readonly cancellations: string[] = [];
-  readonly oneOffs: { memberId: string; orderId: string; amountCents: number; description: string }[] = [];
+  readonly oneOffs: { memberId: string; orderId: string; amountCents: number; description: string; redirectUrl?: string }[] = [];
   readonly refunds: { orderId: string; paymentRef: string | null; amountCents: number }[] = [];
 
   async createFirstPayment(input: { memberId: string; amountCents: number; payer: Payer }) {
@@ -45,7 +52,7 @@ export class FakePayments implements PaymentProvider {
     if (!this.refunds.some((r) => r.orderId === input.orderId)) this.refunds.push(input);
   }
 
-  async createOneOffPayment(input: { memberId: string; orderId: string; amountCents: number; description: string }) {
+  async createOneOffPayment(input: { memberId: string; orderId: string; amountCents: number; description: string; redirectUrl?: string }) {
     this.oneOffs.push(input);
     return { checkoutUrl: `https://pay.example.invalid/order/${input.orderId}` };
   }

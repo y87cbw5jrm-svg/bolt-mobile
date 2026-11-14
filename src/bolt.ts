@@ -1,7 +1,7 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Config } from './config.js';
-import { ADULT_AGE, adAgeOf, ageOn, checkAge, isValidDate, localDate, type AdAge } from './core/age.js';
+import { ADULT_AGE, adAgeOf, ageOn, checkAge, DIGITAL_CONSENT_AGE, isValidDate, localDate, type AdAge } from './core/age.js';
 import {
   ageBand,
   campaignRevenueCents,
@@ -102,6 +102,8 @@ export interface MemberStatus {
    */
   surveys: { on: boolean; off: 'reversals' | 'network' | null; owedMb: number } | null;
   isMinor: boolean;
+  /** Under 16: whether a parent has agreed yet ('needed' until they have). null from 16. */
+  parentConsent: 'needed' | 'given' | null;
   /** How ad networks treat this member: Google's age treatment in the app. */
   adAge: AdAge;
   messagesLeftToday: number;
@@ -114,6 +116,8 @@ export interface MemberStatus {
 type CreditSource = 'welcome' | 'courtesy' | 'premium' | 'admob' | 'direct' | 'sponsor_week' | 'poll' | 'survey';
 type CreditOutcome = 'credited' | 'daily_cap' | 'not_eligible';
 type SurveysOff = 'reversals' | 'network';
+/** How long a parent link works. */
+const PARENT_LINK_DAYS = 14;
 /** The most one survey can plausibly pay, in dollars. */
 const MAX_SURVEY_USD = 20;
 
@@ -143,6 +147,7 @@ interface StoredMember {
   line_fund_day: string | null;
   line_warned_at: string | null;
   line_closed_at: string | null;
+  parent_consent_at: string | null;
   bucket_updated_at: string;
   applied_profile: Profile | null;
   created_at: string;
@@ -174,6 +179,7 @@ interface MemberRow {
   line_fund_day: string | null;
   line_warned_at: string | null;
   line_closed_at: string | null;
+  parent_consent_at: string | null;
   bucket_updated_at: string;
   applied_profile: Profile | null;
   created_at: string;
@@ -317,7 +323,7 @@ export class Bolt {
 
   // ---------------------------------------------------------------- members
 
-  async signup(input: { birthDate: string; parentalConsentRef?: string; gender?: Gender; country?: string }) {
+  async signup(input: { birthDate: string; gender?: Gender; country?: string }) {
     if (!isValidDate(input.birthDate)) {
       throw new BoltError('invalid_birth_date', 400, 'Birth date must be a real date written as YYYY-MM-DD.');
     }
@@ -327,12 +333,8 @@ export class Bolt {
     if (!this.config.countries.includes(country)) {
       throw new BoltError('country_not_served', 403, 'BOLT is not available in your country yet.');
     }
-    const decision = checkAge(input.birthDate, this.today(), this.config.minAge, Boolean(input.parentalConsentRef));
-    if (!decision.allowed) {
-      throw decision.reason === 'below_min_age'
-        ? new BoltError('below_min_age', 403, `BOLT is open to members aged ${this.config.minAge} and over.`)
-        : new BoltError('parental_consent_required', 403, 'Members under 16 need verified consent from a parent or guardian.');
-    }
+    const decision = checkAge(input.birthDate, this.today(), this.config.minAge);
+    if (!decision.allowed) throw new BoltError('below_min_age', 403, `BOLT is open to members aged ${this.config.minAge} and over.`);
 
     const memberId = newId('mbr');
     const token = newToken();
@@ -345,17 +347,19 @@ export class Bolt {
       .run(
         memberId,
         this.vault.seal('birth_date', input.birthDate),
-        this.vault.seal('consent_ref', decision.age < 16 ? (input.parentalConsentRef ?? null) : null),
+        // Set once a parent agrees (under 16): see applyOrderEvent.
+        this.vault.seal('consent_ref', null),
         this.vault.seal('gender', gender),
         this.vault.seal('country', country),
         hashToken(token),
         now.toISOString(),
         now.toISOString(),
       );
-    this.logEvent(memberId, 'member.created', { isMinor: decision.isMinor });
+    this.logEvent(memberId, 'member.created', { isMinor: decision.isMinor, needsParent: decision.needsParent });
 
-    // A free eSIM is created straight away; a paid one once the order is paid (see applyOrderEvent).
-    if (this.config.esimPriceCents === 0 && !(await this.provisionEsim(memberId))) {
+    // A free eSIM is created straight away; a paid one once the order is paid (see applyOrderEvent). Under 16,
+    // nothing starts until a parent agrees.
+    if (this.config.esimPriceCents === 0 && !decision.needsParent && !(await this.provisionEsim(memberId))) {
       throw new BoltError('esim_unavailable', 503, 'We could not create your eSIM right now. Try again in a few minutes.');
     }
     const m = this.member(memberId);
@@ -365,21 +369,112 @@ export class Bolt {
     return { memberId, token, recoveryCode, esim, status: this.status(memberId) };
   }
 
+  // ---------------------------------------------------------- parents
+
+  /** Under the age of digital consent (16 in the Netherlands): a parent has to agree before BOLT starts. */
+  private needsParent(m: MemberRow): boolean {
+    return ageOn(m.birth_date, this.today()) < DIGITAL_CONSENT_AGE;
+  }
+
+  /**
+   * A link for a parent, to share from the app. On it the parent reads what BOLT is and keeps, agrees and pays the
+   * eSIM, and can later withdraw consent. The token is in the fragment (#), which browsers never send to a server,
+   * so it isn't in any log; the page passes it in a header. A new link replaces the old one.
+   */
+  parentLink(memberId: string): { url: string; expiresAt: string } {
+    const m = this.member(memberId);
+    if (!this.needsParent(m)) throw new BoltError('no_parent_needed', 409, 'From 16 you decide for yourself.');
+    // Once a parent agreed, their link is how they withdraw: a new one would quietly take that away.
+    if (m.parent_consent_at) throw new BoltError('consent_given', 409, 'Your parent already agreed. They can use the link they have.');
+    const token = newToken();
+    const expiresAt = new Date(this.now().getTime() + PARENT_LINK_DAYS * 86_400_000).toISOString();
+    this.db.prepare('UPDATE members SET parent_token_hash = ?, parent_token_expires = ? WHERE id = ?').run(hashToken(token), expiresAt, memberId);
+    this.logEvent(memberId, 'parent.link_created', {});
+    return { url: `${this.config.publicBaseUrl}/parent#${token}`, expiresAt };
+  }
+
+  /** The member a parent link belongs to, while it's valid and the member is under 16. */
+  memberForParentToken(token: string): string {
+    const row = this.db
+      .prepare('SELECT id, parent_token_expires FROM members WHERE parent_token_hash = ? AND deleted_at IS NULL')
+      .get(hashToken(token)) as { id: string; parent_token_expires: string } | undefined;
+    if (!row || Date.parse(row.parent_token_expires) <= this.now().getTime() || !this.needsParent(this.member(row.id))) {
+      throw new BoltError('invalid_parent_link', 404, 'This link is no longer valid. Ask your child to send a new one from the BOLT app.');
+    }
+    return row.id;
+  }
+
+  /** What the parent page shows: only what the parent needs to decide. No member id, number or other personal data. */
+  parentPage(token: string) {
+    const m = this.member(this.memberForParentToken(token));
+    return {
+      age: ageOn(m.birth_date, this.today()),
+      consentGiven: m.parent_consent_at !== null,
+      consentedAt: m.parent_consent_at,
+      esimPriceCents: this.config.esimPriceCents,
+      premiumPriceCents: this.config.premiumPriceCents,
+      premiumDataMb: this.config.premiumDataMb,
+    };
+  }
+
+  /**
+   * The parent agrees. They pay the eSIM on the payment provider's page (iDEAL): when that payment arrives, consent
+   * is recorded with it (applyOrderEvent). A free eSIM (development only: production needs a price, see
+   * configProblems) records consent straight away.
+   */
+  async parentConsent(token: string): Promise<{ checkoutUrl: string | null }> {
+    const m = this.member(this.memberForParentToken(token));
+    if (m.parent_consent_at) throw new BoltError('consent_given', 409, 'You have already agreed.');
+    if (this.config.esimPriceCents === 0) {
+      this.recordParentConsent(m.id, 'link', this.now().toISOString());
+      if (!(await this.provisionEsim(m.id))) throw new BoltError('esim_unavailable', 503, 'We could not create the eSIM right now. Try again in a few minutes.');
+      return { checkoutUrl: null };
+    }
+    const { checkoutUrl } = await this.createEsimOrder(m, true);
+    return { checkoutUrl };
+  }
+
+  /** Record consent. The parent's link then keeps working until the member turns 16, so they can withdraw it. */
+  private recordParentConsent(memberId: string, ref: string, at: string) {
+    const [y = 0, mo = 1, d = 1] = this.member(memberId).birth_date.split('-').map(Number);
+    const sixteen = new Date(Date.UTC(y + DIGITAL_CONSENT_AGE, mo - 1, d)).toISOString();
+    this.db
+      .prepare('UPDATE members SET parent_consent_at = ?, consent_ref_enc = ?, parent_token_expires = ? WHERE id = ?')
+      .run(at, this.vault.seal('consent_ref', ref), sixteen, memberId);
+    this.logEvent(memberId, 'parent.consented', {});
+  }
+
   // -------------------------------------------------------------- eSIM order
 
   /** Start paying the one-time eSIM price. Returns the checkout link (for the member or a parent). */
   async orderEsim(memberId: string) {
     const m = this.member(memberId);
+    // Under 16 the parent pays, on the parent page: that payment is their consent.
+    if (this.needsParent(m) && !m.parent_consent_at) {
+      throw new BoltError('parent_consent_required', 403, 'You are under 16, so a parent or guardian has to agree first. Send them your parent link.');
+    }
+    return this.createEsimOrder(m, false);
+  }
+
+  private async createEsimOrder(m: MemberRow, byParent: boolean) {
+    const memberId = m.id;
     if (m.sim_id || this.hasPaidOrder(memberId) || this.config.esimPriceCents === 0) {
       throw new BoltError('already_ordered', 409, 'Your eSIM is already paid for.');
     }
     const orderId = newId('ord');
     const amountCents = this.config.esimPriceCents;
     this.db
-      .prepare("INSERT INTO esim_orders (id, member_id, amount_cents, status, created_at) VALUES (?, ?, ?, 'open', ?)")
-      .run(orderId, memberId, amountCents, this.now().toISOString());
+      .prepare("INSERT INTO esim_orders (id, member_id, amount_cents, status, created_at, parent_consent) VALUES (?, ?, ?, 'open', ?, ?)")
+      .run(orderId, memberId, amountCents, this.now().toISOString(), byParent ? 1 : 0);
     try {
-      const { checkoutUrl } = await this.deps.payments.createOneOffPayment({ memberId, orderId, amountCents, description: 'BOLT eSIM' });
+      const { checkoutUrl } = await this.deps.payments.createOneOffPayment({
+        memberId,
+        orderId,
+        amountCents,
+        description: 'BOLT eSIM',
+        // The parent lands back on the parent page, which thanks them; the member's own payment goes back to the app.
+        ...(byParent ? { redirectUrl: `${this.config.publicBaseUrl}/parent?paid=1` } : {}),
+      });
       return { orderId, checkoutUrl, amountCents };
     } catch {
       this.db.prepare("UPDATE esim_orders SET status = 'failed' WHERE id = ?").run(orderId);
@@ -394,7 +489,7 @@ export class Bolt {
    */
   async applyOrderEvent(input: { eventId: string; orderId: string; type: 'order.paid' | 'order.failed'; paymentRef?: string }) {
     const order = this.db.prepare('SELECT * FROM esim_orders WHERE id = ?').get(input.orderId) as
-      | { id: string; member_id: string; status: string; kind: 'esim' | 'replacement'; amount_cents: number }
+      | { id: string; member_id: string; status: string; kind: 'esim' | 'replacement'; amount_cents: number; parent_consent: number }
       | undefined;
     if (!order) throw new BoltError('unknown_order', 404, 'Order not found.');
     const now = this.now().toISOString();
@@ -434,6 +529,8 @@ export class Bolt {
       }
       if (member.sim_id || this.hasPaidOrder(order.member_id)) return refundDue();
       markPaid();
+      // A parent paid from the parent page: that is their consent for a member under 16, recorded with the order.
+      if (order.parent_consent) this.recordParentConsent(order.member_id, `order:${order.id}`, now);
       return true;
     });
     if (newlyPaid === null) return { duplicate: true, status: this.status(order.member_id) };
@@ -603,6 +700,7 @@ export class Bolt {
       sponsoredWeek: week ? { sponsor: week.sponsor, endsAt: week.endsAt } : null,
       surveys: this.surveysOffered(m) ? { on: m.surveys_on_at !== null, off: m.surveys_off, owedMb: m.survey_owed_mb } : null,
       isMinor: ageOn(m.birth_date, this.today()) < ADULT_AGE,
+      parentConsent: this.needsParent(m) ? (m.parent_consent_at ? 'given' : 'needed') : null,
       adAge: adAgeOf(ageOn(m.birth_date, this.today())),
       messagesLeftToday: premium || !hasSim ? 0 : Math.max(0, this.config.dailyMessageCap - this.adCreditsToday(memberId)),
       // What the next message would give: it depends on what its sponsor pays.
@@ -1807,6 +1905,7 @@ export class Bolt {
       line_fund_day: row.line_fund_day,
       line_warned_at: row.line_warned_at,
       line_closed_at: row.line_closed_at,
+      parent_consent_at: row.parent_consent_at,
       polls_blocked_until: row.polls_blocked_until,
       surveys_on_at: row.surveys_on_at,
       surveys_off: row.surveys_off,

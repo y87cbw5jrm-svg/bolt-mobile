@@ -9,7 +9,7 @@
   },
   "scripts": {
     "dev": "tsx watch src/server.ts",
-    "build": "tsc -p tsconfig.build.json && mkdir -p dist/admin dist/sponsor && cp src/admin/index.html dist/admin/ && cp src/sponsor/index.html dist/sponsor/",
+    "build": "tsc -p tsconfig.build.json && mkdir -p dist/admin dist/sponsor dist/parent && cp src/admin/index.html dist/admin/ && cp src/sponsor/index.html dist/sponsor/ && cp src/parent/index.html dist/parent/",
     "start": "node --disable-warning=ExperimentalWarning dist/server.js",
     "seed": "node --disable-warning=ExperimentalWarning --import tsx src/seed.ts",
     "typecheck": "tsc --noEmit",

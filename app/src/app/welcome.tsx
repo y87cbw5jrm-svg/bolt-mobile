@@ -53,8 +53,6 @@ export default function Welcome() {
     switch (err.code) {
       case 'below_min_age':
         return t.welcome.belowMinAge;
-      case 'parental_consent_required':
-        return t.welcome.consentRequired;
       case 'invalid_birth_date':
         return t.welcome.invalidDate;
       case 'esim_unavailable':

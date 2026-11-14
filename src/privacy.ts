@@ -59,13 +59,14 @@ export class Privacy {
     const status = this.deps.bolt.status(memberId);
     const all = (sql: string) => this.db.prepare(sql).all(memberId);
     const row = this.db
-      .prepare('SELECT id, birth_date_enc, consent_ref_enc, gender_enc, country_enc, msisdn_enc, push_token_enc, sim_id, created_at FROM members WHERE id = ?')
+      .prepare('SELECT id, birth_date_enc, consent_ref_enc, parent_consent_at, gender_enc, country_enc, msisdn_enc, push_token_enc, sim_id, created_at FROM members WHERE id = ?')
       .get(memberId) as Record<string, string | null>;
     const v = this.deps.vault;
     const member = {
       id: row.id,
       birthDate: v.open('birth_date', row.birth_date_enc ?? null),
       parentalConsentRef: v.open('consent_ref', row.consent_ref_enc ?? null),
+      parentConsentAt: row.parent_consent_at ?? null,
       gender: v.open('gender', row.gender_enc ?? null),
       country: v.open('country', row.country_enc ?? null),
       boltNumber: v.open('msisdn', row.msisdn_enc ?? null),
@@ -133,7 +134,8 @@ export class Privacy {
         .prepare(
           `UPDATE members SET birth_date_enc = NULL, consent_ref_enc = NULL, gender_enc = NULL, country_enc = NULL, token_hash = ?,
              sim_id = NULL, msisdn_enc = NULL, msisdn_idx = NULL, activation_code_enc = NULL, recovery_code_hash = NULL, push_token_enc = NULL,
-             bucket_mb = 0, applied_profile = NULL, surveys_on_at = NULL, survey_owed_mb = 0, deleted_at = ? WHERE id = ?`,
+             bucket_mb = 0, applied_profile = NULL, surveys_on_at = NULL, survey_owed_mb = 0, parent_token_hash = NULL, parent_token_expires = NULL,
+             deleted_at = ? WHERE id = ?`,
         )
         // An unguessable token nobody holds: every session of this account ends.
         .run(`deleted:${newToken()}`, now, memberId);

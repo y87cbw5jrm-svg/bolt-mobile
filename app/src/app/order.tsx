@@ -16,6 +16,7 @@ export default function Order() {
   const [busy, setBusy] = useState(false);
   const [waiting, setWaiting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [sent, setSent] = useState(false);
 
   const price = formatEuros(status?.esim.priceCents ?? pricing.esimPriceCents, lang);
 
@@ -81,6 +82,22 @@ export default function Order() {
     setBusy(false);
   }
 
+  /** Under 16: share the parent link. The parent agrees and pays; the eSIM then appears here (see useFocusEffect). */
+  async function sendToParent() {
+    setBusy(true);
+    setError(null);
+    try {
+      const { url } = await api.parentLink();
+      await Share.share({ message: t.order.parentShare(url) });
+      setSent(true);
+      void waitForEsim();
+    } catch (err) {
+      setError(err instanceof ApiError && err.code === 'offline' ? t.common.offline : t.common.genericError);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function askParent() {
     setBusy(true);
     const url = await startOrder();
@@ -107,6 +124,16 @@ export default function Order() {
 
       {provisioning ? (
         <Notice>{t.order.provisioning}</Notice>
+      ) : status?.parentConsent === 'needed' ? (
+        <>
+          <Notice>{t.order.parentNeeded}</Notice>
+          <Button label={t.order.sendToParent} kind="volt" onPress={sendToParent} loading={busy} />
+          {sent ? (
+            <Txt variant="small" tone="muted">
+              {t.order.parentSent}
+            </Txt>
+          ) : null}
+        </>
       ) : (
         <>
           <Pressable

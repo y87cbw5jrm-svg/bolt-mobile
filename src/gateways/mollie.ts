@@ -111,7 +111,7 @@ export class MolliePayments implements PaymentProvider {
     );
   }
 
-  async createOneOffPayment(input: { memberId: string; orderId: string; amountCents: number; description: string }) {
+  async createOneOffPayment(input: { memberId: string; orderId: string; amountCents: number; description: string; redirectUrl?: string }) {
     const customerId = await this.customerFor(input.memberId);
     const payment = await this.request<MolliePayment>(
       'POST',
@@ -119,7 +119,7 @@ export class MolliePayments implements PaymentProvider {
       {
         amount: euros(input.amountCents),
         description: input.description,
-        redirectUrl: this.o.redirectUrl,
+        redirectUrl: input.redirectUrl ?? this.o.redirectUrl,
         webhookUrl: this.o.webhookUrl,
         customerId,
         sequenceType: 'oneoff',

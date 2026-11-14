@@ -6,7 +6,7 @@ export interface Config {
   databasePath: string;
   /** Day boundaries for daily message caps follow this time zone. */
   timezone: string;
-  /** Youngest age that can join. Under 16 also needs a parent's consent. */
+  /** Youngest age that can join. Under 16 a parent has to agree (and pay the eSIM) before BOLT starts. */
   minAge: number;
   welcomeBucketMb: number;
   /** The most data one message can give. What it actually gives is what its sponsor's price pays for (see costs). */
@@ -191,7 +191,7 @@ function bitlabs(env: NodeJS.ProcessEnv): Config['bitlabs'] {
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
-  const minAge = int(env, 'MIN_AGE', 16);
+  const minAge = int(env, 'MIN_AGE', 13);
   if (minAge < 13) throw new Error('MIN_AGE cannot be below 13');
 
   const esimPriceCents = int(env, 'ESIM_PRICE_CENTS', 500);

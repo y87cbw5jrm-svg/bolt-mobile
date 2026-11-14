@@ -118,10 +118,10 @@ describe('age rules', () => {
   });
 
   it('needs a parent under 16 and refuses below the minimum age', () => {
-    assert.deepEqual(checkAge('2012-01-01', '2026-11-11', 16, true), { allowed: false, age: 14, reason: 'below_min_age' });
-    assert.deepEqual(checkAge('2012-01-01', '2026-11-11', 13, false), { allowed: false, age: 14, reason: 'parental_consent_required' });
-    assert.deepEqual(checkAge('2012-01-01', '2026-11-11', 13, true), { allowed: true, age: 14, isMinor: true });
-    assert.deepEqual(checkAge('2000-01-01', '2026-11-11', 16, false), { allowed: true, age: 26, isMinor: false });
+    assert.deepEqual(checkAge('2012-01-01', '2026-11-11', 16), { allowed: false, age: 14, reason: 'below_min_age' });
+    assert.deepEqual(checkAge('2012-01-01', '2026-11-11', 13), { allowed: true, age: 14, isMinor: true, needsParent: true });
+    assert.deepEqual(checkAge('2010-01-01', '2026-11-11', 13), { allowed: true, age: 16, isMinor: true, needsParent: false });
+    assert.deepEqual(checkAge('2000-01-01', '2026-11-11', 16), { allowed: true, age: 26, isMinor: false, needsParent: false });
   });
 
   it('treats under-16s as children and 16-17 as teens for ads', () => {

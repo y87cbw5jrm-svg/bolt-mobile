@@ -1,6 +1,6 @@
 # BOLT mobile backend
 
-Backend for the BOLT mobile pilot in the Netherlands: free mobile data funded by sponsored messages, a €20 premium plan, and a promise that nobody gets cut off. BOLT is for everyone from 16 (`MIN_AGE`), teens and adults alike, with no upper age; every ad, poll and survey a member sees fits their age.
+Backend for the BOLT mobile pilot in the Netherlands: free mobile data funded by sponsored messages, a €20 premium plan, and a promise that nobody gets cut off. BOLT is for everyone from 13 (`MIN_AGE`), teens and adults alike, with no upper age; under 16 a parent agrees first, and every ad, poll and survey a member sees fits their age.
 
 The member app (iPhone and Android) lives in [`app/`](app/README.md). How member data is protected, and what advertisers can see, is in [SECURITY.md](SECURITY.md).
 
@@ -126,7 +126,7 @@ There is no "barred" profile in the code. `decideProfile` in `src/core/policy.ts
 - Questions can't change once someone has answered.
 
 **Under-18s** (`src/core/age.ts`, `src/core/campaigns.ts`)
-- Minimum age is 16 by default (`MIN_AGE`). If lowered (never below 13), under-16s need a parental-consent reference (GDPR art. 8, UAVG art. 5).
+- Minimum age is 13 by default (`MIN_AGE`, never lower). Under 16, the Dutch age of digital consent (GDPR art. 8, UAVG art. 5), a parent has to agree before BOLT starts. The member can sign up, but can't order an eSIM or earn data; the app shares a parent link instead. On BOLT's parent page (`/parent`, Dutch and English) the parent reads what BOLT is, what it keeps and what it never shows their child (no surveys, no alcohol, gambling, tobacco or vape ads, Google's child setting), confirms they're the parent or guardian, and pays the eSIM with iDEAL. That payment is the proof of consent, kept with the order; BOLT keeps no bank details. The link's token is in the URL fragment, which browsers never send to a server, so it's in no log; it works 14 days, and once the parent agrees, until the child turns 16, so the parent can withdraw consent with it, which deletes the account. Production refuses `MIN_AGE` under 16 with a free eSIM, since then there'd be no payment to prove consent. Sign-ups whose parent never agrees are removed after 30 days, like any unpaid sign-up.
 - Targeting is by age only. No browsing, location or network data is used.
 - Alcohol, gambling, tobacco and vaping campaigns never reach under-18s, even if a campaign is missing its age limit.
 - Premium checkout for under-18s is addressed to a parent.
@@ -172,6 +172,16 @@ Member app (header `Authorization: Bearer <token from signup>`):
 | `DELETE` | `/v1/me/premium` | Cancel premium. It runs to the end of the paid month |
 | `POST` | `/v1/me/surveys` | Turn surveys on (the app shows who runs them first) and get the BitLabs survey wall link, with the member's random survey id |
 | `DELETE` | `/v1/me/surveys` | Turn surveys off. BitLabs is asked to delete its profile of the member; turning them on again uses a new id |
+| `POST` | `/v1/me/parent-link` | Under 16: a link for a parent (`/parent#<token>`) to share from the app. Refused once a parent agreed, so the parent's link keeps working |
+
+Parent page (header `Authorization: Bearer <token from the parent link>`):
+
+| Method | Path | What it does |
+| --- | --- | --- |
+| `GET` | `/parent` | The page, in Dutch and English |
+| `GET` | `/v1/parent` | The child's age, whether consent is given, and the prices. Nothing that identifies the child |
+| `POST` | `/v1/parent/consent` | Agree: starts the eSIM payment (iDEAL); consent is recorded when it's paid |
+| `POST` | `/v1/parent/withdraw` | `{ confirm: "DELETE" }`: withdraw consent. The account is deleted and the line ends |
 
 Sponsor portal (header `Authorization: Bearer <sponsor token>`), for advertisers:
 

@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>BOLT mobile: voor ouders</title>
+<style>
+  /* Parent page. System fonts only: no requests to third parties. */
+  :root {
+    --bg: #ffffff; --ink: #0b0b0c; --muted: #5b5c64; --line: #e2e2e6; --surface: #f3f3f5;
+    --volt: #ffe14d; --on-volt: #0b0b0c; --bad: #b8322a;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0b0b0c; --ink: #f2f2ef; --muted: #a3a4ab; --line: #2a2a2f; --surface: #161618; --bad: #f07163; color-scheme: dark; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.55 var(--sans); }
+  header { padding: 14px 20px; border-bottom: 4px solid var(--ink); display: flex; justify-content: space-between; align-items: center; }
+  header b { font-size: 20px; letter-spacing: .02em; }
+  main { padding: 20px; max-width: 640px; margin: 0 auto; display: grid; gap: 18px; }
+  h1 { margin: 0; font-size: 26px; line-height: 1.2; }
+  h2 { margin: 0; font-size: 18px; }
+  ul { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
+  .muted { color: var(--muted); }
+  .card { border: 1px solid var(--line); border-radius: 12px; padding: 16px; display: grid; gap: 10px; }
+  .notice { border-left: 5px solid var(--volt); background: var(--surface); padding: 10px 14px; border-radius: 8px; }
+  .notice.bad { border-left-color: var(--bad); }
+  label.check { display: flex; gap: 10px; align-items: flex-start; }
+  label.check input { flex: none; margin-top: 5px; width: 18px; height: 18px; }
+  button { font: 600 16px var(--sans); padding: 12px 16px; border-radius: 10px; border: 2px solid var(--ink); background: var(--volt); color: var(--on-volt); cursor: pointer; }
+  button.ghost { background: transparent; color: var(--ink); }
+  button:disabled { opacity: .5; cursor: default; }
+  button:focus-visible, input:focus-visible, a:focus-visible { outline: 3px solid var(--volt); outline-offset: 2px; }
+  a { color: inherit; }
+</style>
+</head>
+<body>
+<header><b>BOLT mobile</b><a href="#" id="lang"></a></header>
+<main id="main"><p class="muted">…</p></main>
+<script>
+(function () {
+  'use strict';
+  var main = document.getElementById('main');
+  var token = location.hash.slice(1);
+  var lang = (navigator.language || 'nl').slice(0, 2) === 'nl' ? 'nl' : 'en';
+  var info = null;
+
+  var T = {
+    nl: {
+      other: 'English',
+      paid: 'Bedankt! De betaling is binnen. De eSIM wordt nu gemaakt: je kind kan de BOLT-app openen om hem te installeren.',
+      noLink: 'Deze link is niet compleet. Vraag je kind om de link opnieuw te sturen vanuit de BOLT-app.',
+      invalid: 'Deze link werkt niet meer. Vraag je kind om een nieuwe te sturen vanuit de BOLT-app.',
+      error: 'Er ging iets mis. Probeer het zo nog eens.',
+      title: function (age) { return 'Je kind (' + age + ' jaar) wil BOLT mobile gebruiken'; },
+      why: 'Onder de 16 heeft je kind jouw toestemming nodig (AVG en Uitvoeringswet AVG, art. 5). BOLT start pas als je hieronder akkoord geeft.',
+      whatTitle: 'Wat BOLT is',
+      what: function (esim, premium, gb) { return [
+        'Een eSIM met gratis mobiele data, betaald door sponsors. Geen maandrekening.',
+        'Is de data op, dan blijft je kind online op lage snelheid (32 kbit/s), genoeg voor berichten. Nooit afgesloten.',
+        'De eSIM kost eenmalig ' + esim + '. Dat betaal jij hieronder met iDEAL.',
+        'Premium (' + gb + ' per maand op volle snelheid) kost ' + premium + ' per maand en wordt door een ouder betaald. Dat is niet nodig.'
+      ]; },
+      adsTitle: 'Reclame en polls voor je kind',
+      ads: [
+        'Je kind kiest zelf of het een korte gesponsorde video kijkt of een poll invult, voor data. Video’s alleen op wifi.',
+        'Van BOLT’s eigen sponsors nooit reclame voor alcohol, gokken, tabak of vapes, en geen reclame op basis van geslacht of gedrag.',
+        'Reclame van Google krijgt de strengste instelling (‘kind’): niet gepersonaliseerd, met Google’s bescherming voor kinderen.',
+        'Geen enquêtes van enquêtebedrijven onder de 16.',
+        'Antwoorden op polls zijn anoniem: merken zien alleen totalen per leeftijdsgroep, geslacht en land.'
+      ],
+      dataTitle: 'Wat BOLT bewaart',
+      data: [
+        'Geboortedatum, land, en geslacht als je kind dat opgeeft, versleuteld. Geen naam, adres of e-mail.',
+        'Het telefoonnummer van de eSIM (versleuteld) en hoeveel data er nog is.',
+        'Welke berichten je kind keek (90 dagen) en de geschiedenis van het account (400 dagen).',
+        'Jouw betaling loopt via Mollie. BOLT bewaart je bankgegevens niet; de betaling is het bewijs van je toestemming.'
+      ],
+      withdrawNote: 'Je kunt je toestemming altijd intrekken met deze zelfde link, tot je kind 16 is. Het account wordt dan verwijderd en de lijn stopt. Bewaar de link dus.',
+      parent: 'Ik ben de ouder of voogd van dit kind.',
+      agree: 'Ik geef toestemming dat mijn kind BOLT gebruikt, zoals hierboven beschreven.',
+      pay: function (esim) { return 'Akkoord en ' + esim + ' betalen met iDEAL'; },
+      agreeFree: 'Akkoord',
+      done: 'Bedankt. Je toestemming staat geregistreerd. Je kind kan de BOLT-app openen.',
+      given: function (date) { return 'Je gaf toestemming op ' + date + '.'; },
+      withdrawTitle: 'Toestemming intrekken',
+      withdrawBody: 'Het account van je kind wordt verwijderd, de lijn stopt en persoonsgegevens worden gewist. Dit kan niet ongedaan worden gemaakt.',
+      withdraw: 'Toestemming intrekken en account verwijderen',
+      confirm: 'Weet je het zeker? Het account wordt verwijderd.',
+      withdrawn: 'Je toestemming is ingetrokken en het account is verwijderd.'
+    },
+    en: {
+      other: 'Nederlands',
+      paid: 'Thank you! The payment has arrived. The eSIM is being created: your child can open the BOLT app to install it.',
+      noLink: 'This link is incomplete. Ask your child to send it again from the BOLT app.',
+      invalid: 'This link no longer works. Ask your child to send a new one from the BOLT app.',
+      error: 'Something went wrong. Try again in a moment.',
+      title: function (age) { return 'Your child (' + age + ') wants to use BOLT mobile'; },
+      why: 'Under 16, your child needs your permission (GDPR and the Dutch GDPR Implementation Act, art. 5). BOLT only starts once you agree below.',
+      whatTitle: 'What BOLT is',
+      what: function (esim, premium, gb) { return [
+        'An eSIM with free mobile data, paid for by sponsors. No monthly bill.',
+        'When the data runs out your child stays online at low speed (32 kbit/s), enough for messages. Never cut off.',
+        'The eSIM costs ' + esim + ', once. You pay it below with iDEAL.',
+        'Premium (' + gb + ' a month at full speed) costs ' + premium + ' a month and is paid by a parent. It isn\'t needed.'
+      ]; },
+      adsTitle: 'Ads and polls for your child',
+      ads: [
+        'Your child chooses whether to watch a short sponsored video or answer a poll, for data. Videos only on Wi-Fi.',
+        'From BOLT\'s own sponsors, never ads for alcohol, gambling, tobacco or vapes, and no ads chosen by gender or behaviour.',
+        'Ads from Google get its strictest setting (\'child\'): not personalised, with Google\'s protections for children.',
+        'No surveys from survey companies under 16.',
+        'Poll answers are anonymous: brands only see totals per age group, gender and country.'
+      ],
+      dataTitle: 'What BOLT keeps',
+      data: [
+        'Date of birth, country, and gender if your child gives it, encrypted. No name, address or email.',
+        'The eSIM\'s phone number (encrypted) and how much data is left.',
+        'Which messages your child watched (90 days) and the account\'s history (400 days).',
+        'Your payment goes through Mollie. BOLT doesn\'t keep your bank details; the payment is the record of your permission.'
+      ],
+      withdrawNote: 'You can withdraw your permission at any time with this same link, until your child is 16. The account is then deleted and the line stops. So keep the link.',
+      parent: 'I am the parent or legal guardian of this child.',
+      agree: 'I give permission for my child to use BOLT, as described above.',
+      pay: function (esim) { return 'Agree and pay ' + esim + ' with iDEAL'; },
+      agreeFree: 'Agree',
+      done: 'Thank you. Your permission is recorded. Your child can open the BOLT app.',
+      given: function (date) { return 'You gave permission on ' + date + '.'; },
+      withdrawTitle: 'Withdraw permission',
+      withdrawBody: 'Your child\'s account is deleted, the line stops and personal data is erased. This can\'t be undone.',
+      withdraw: 'Withdraw permission and delete the account',
+      confirm: 'Are you sure? The account will be deleted.',
+      withdrawn: 'Your permission is withdrawn and the account is deleted.'
+    }
+  };
+
+  function el(tag, text, cls) { var e = document.createElement(tag); if (text) e.textContent = text; if (cls) e.className = cls; return e; }
+  function list(items) { var ul = el('ul'); items.forEach(function (i) { ul.appendChild(el('li', i)); }); return ul; }
+  function euros(c) { return '€' + (c / 100).toFixed(2).replace('.', lang === 'nl' ? ',' : '.'); }
+  function gb(mb) { return (mb / 1000) + ' GB'; }
+  function show(nodes) { main.textContent = ''; nodes.forEach(function (n) { main.appendChild(n); }); }
+  function notice(text, bad) { return el('p', text, 'notice' + (bad ? ' bad' : '')); }
+  function call(method, path, body) {
+    return fetch(path, {
+      method: method,
+      headers: Object.assign({ authorization: 'Bearer ' + token }, body ? { 'content-type': 'application/json' } : {}),
+      body: body ? JSON.stringify(body) : undefined
+    }).then(function (res) {
+      return res.json().catch(function () { return {}; }).then(function (data) {
+        if (!res.ok) { var err = new Error(data.message || 'HTTP ' + res.status); err.status = res.status; throw err; }
+        return data;
+      });
+    });
+  }
+
+  function render() {
+    var t = T[lang];
+    document.documentElement.lang = lang;
+    document.getElementById('lang').textContent = t.other;
+    if (!token) return show([notice(new URLSearchParams(location.search).get('paid') ? t.paid : t.noLink)]);
+    if (!info) return;
+    var nodes = [el('h1', t.title(info.age))];
+    if (info.consentGiven) {
+      nodes.push(notice(t.given(new Date(info.consentedAt).toLocaleDateString(lang === 'nl' ? 'nl-NL' : 'en-GB'))));
+      var w = el('div', null, 'card');
+      w.appendChild(el('h2', t.withdrawTitle));
+      w.appendChild(el('p', t.withdrawBody, 'muted'));
+      var wb = el('button', t.withdraw, 'ghost');
+      wb.addEventListener('click', function () {
+        if (!window.confirm(t.confirm)) return;
+        wb.disabled = true;
+        call('POST', '/v1/parent/withdraw', { confirm: 'DELETE' }).then(function () {
+          info = null; token = ''; history.replaceState(null, '', location.pathname);
+          show([notice(t.withdrawn)]);
+        }).catch(function () { wb.disabled = false; main.appendChild(notice(t.error, true)); });
+      });
+      w.appendChild(wb);
+      nodes.push(w);
+      return show(nodes);
+    }
+    nodes.push(el('p', t.why));
+    var a = el('div', null, 'card'); a.appendChild(el('h2', t.whatTitle)); a.appendChild(list(t.what(euros(info.esimPriceCents), euros(info.premiumPriceCents), gb(info.premiumDataMb)))); nodes.push(a);
+    var b = el('div', null, 'card'); b.appendChild(el('h2', t.adsTitle)); b.appendChild(list(t.ads)); nodes.push(b);
+    var c = el('div', null, 'card'); c.appendChild(el('h2', t.dataTitle)); c.appendChild(list(t.data)); nodes.push(c);
+    nodes.push(el('p', t.withdrawNote, 'muted'));
+    var boxes = [t.parent, t.agree].map(function (text) {
+      var l = el('label', null, 'check'); var i = document.createElement('input'); i.type = 'checkbox';
+      l.appendChild(i); l.appendChild(el('span', text)); nodes.push(l); return i;
+    });
+    var go = el('button', info.esimPriceCents > 0 ? t.pay(euros(info.esimPriceCents)) : t.agreeFree);
+    go.disabled = true;
+    boxes.forEach(function (i) { i.addEventListener('change', function () { go.disabled = !boxes.every(function (x) { return x.checked; }); }); });
+    go.addEventListener('click', function () {
+      go.disabled = true;
+      call('POST', '/v1/parent/consent').then(function (r) {
+        if (r.checkoutUrl) { location.href = r.checkoutUrl; return; }
+        show([notice(t.done)]);
+      }).catch(function () { go.disabled = false; main.appendChild(notice(t.error, true)); });
+    });
+    nodes.push(go);
+    show(nodes);
+  }
+
+  document.getElementById('lang').addEventListener('click', function (e) { e.preventDefault(); lang = lang === 'nl' ? 'en' : 'nl'; render(); });
+  render();
+  if (token) {
+    call('GET', '/v1/parent').then(function (data) { info = data; render(); })
+      .catch(function (err) { show([notice(err.status === 404 ? T[lang].invalid : T[lang].error, true)]); });
+  }
+})();
+</script>
+</body>
+</html>

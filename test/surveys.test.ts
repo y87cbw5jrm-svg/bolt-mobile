@@ -33,7 +33,7 @@ describe('rewarded surveys (BitLabs)', () => {
     assert.equal((await off.app.inject({ method: 'POST', url: '/v1/me/surveys', headers: a.auth })).statusCode, 403);
 
     const h = withSurveys({ minAge: 13 });
-    const young = await h.join(15, { parentalConsentRef: 'consent-ref-001' });
+    const young = await h.join(15);
     assert.equal((await me(h, young.auth)).surveys, null);
     assert.equal((await h.app.inject({ method: 'POST', url: '/v1/me/surveys', headers: young.auth })).json().error, 'surveys_unavailable');
     const sixteen = await h.join(16);

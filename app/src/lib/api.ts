@@ -43,6 +43,8 @@ export interface MemberStatus {
   /** A brand paying for this member's data for a week, until endsAt. */
   sponsoredWeek: { sponsor: string; endsAt: string } | null;
   isMinor: boolean;
+  /** Under 16: whether a parent has agreed yet. Until they have, BOLT doesn't start. null from 16. */
+  parentConsent: 'needed' | 'given' | null;
   /**
    * Rewarded surveys (BitLabs), or null when the member can't have them. off: 'reversals' after too many were
    * rejected, 'network' while the survey company pauses them. owedMb: data from rejected surveys, paid back first.
@@ -236,6 +238,8 @@ export function createApi(baseUrl: string, getToken: () => string | null, fetchI
     exportData: () => call<Record<string, unknown>>('GET', '/v1/me/export'),
     deleteAccount: () => call<{ deleted: true }>('DELETE', '/v1/me', { confirm: 'DELETE' }),
     startView: () => call<ViewStart>('POST', '/v1/me/views'),
+    /** Under 16: a link for a parent, who agrees and pays the eSIM on their own phone. */
+    parentLink: () => call<{ url: string; expiresAt: string }>('POST', '/v1/me/parent-link'),
     /** A one-time ticket for the next ad-network ad, given to Google instead of the member id. */
     adTicket: () => call<{ ticket: string; expiresAt: string }>('POST', '/v1/me/ad-ticket'),
     /** Turn surveys on (after showing who runs them) and get the survey wall's link. */

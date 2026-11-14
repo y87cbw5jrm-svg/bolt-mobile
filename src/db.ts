@@ -40,6 +40,13 @@ CREATE TABLE IF NOT EXISTS members (
   -- surveys_off is set when they stopped for good: 'reversals' after surveyReversalLimit surveys were taken back,
   -- 'network' while the survey network bans the member. survey_owed_mb is data from taken-back surveys, paid back
   -- from what the member earns next (like data used past the 32 kbit/s reserve).
+  -- Under 16 (the Dutch age of digital consent) a parent has to agree first. They do on BOLT's parent page, from a
+  -- link the member shares (parent_token_hash, valid until parent_token_expires), by paying the eSIM with iDEAL:
+  -- parent_consent_at is when that payment arrived, consent_ref_enc the order it was. The same link lets the
+  -- parent withdraw consent, which deletes the account.
+  parent_consent_at    TEXT,
+  parent_token_hash    TEXT UNIQUE,
+  parent_token_expires TEXT,
   surveys_on_at        TEXT,
   surveys_off          TEXT CHECK (surveys_off IN ('reversals', 'network')),
   survey_reversals     INTEGER NOT NULL DEFAULT 0 CHECK (survey_reversals >= 0),
@@ -126,6 +133,8 @@ CREATE TABLE IF NOT EXISTS esim_orders (
   member_id    TEXT NOT NULL REFERENCES members(id),
   amount_cents INTEGER NOT NULL,
   kind         TEXT NOT NULL DEFAULT 'esim' CHECK (kind IN ('esim', 'replacement')),
+  -- Paid by a parent from the parent page: paying it is their consent for a member under 16.
+  parent_consent INTEGER NOT NULL DEFAULT 0,
   status       TEXT NOT NULL CHECK (status IN ('open', 'paid', 'failed', 'refund_due', 'refunded')),
   created_at   TEXT NOT NULL,
   paid_at      TEXT,
@@ -322,7 +331,7 @@ CREATE TABLE IF NOT EXISTS events (
 `;
 
 /** Bump when SCHEMA changes in a way CREATE TABLE IF NOT EXISTS can't apply to an existing file. */
-const SCHEMA_VERSION = 27;
+const SCHEMA_VERSION = 28;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);

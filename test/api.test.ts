@@ -22,20 +22,16 @@ describe('joining', () => {
     assert.equal(h.network.buckets.get(m.esim.simId), 50 + 5, 'plus the hidden 32 kbit/s reserve');
   });
 
-  it('refuses members under the pilot minimum age', async () => {
+  it('refuses members under the minimum age (13)', async () => {
     const h = harness();
-    const res = await h.app.inject({ method: 'POST', url: '/v1/members', payload: { birthDate: '2011-06-01' } });
+    const res = await h.app.inject({ method: 'POST', url: '/v1/members', payload: { birthDate: '2014-06-01' } });
     assert.equal(res.statusCode, 403);
     assert.equal(res.json().error, 'below_min_age');
   });
 
-  it('requires parental consent under 16 when the minimum age is lowered', async () => {
+  it('lets a 14-year-old join once a parent agrees', async () => {
     const h = harness({ minAge: 13 });
-    const without = await h.app.inject({ method: 'POST', url: '/v1/members', payload: { birthDate: '2012-03-01' } });
-    assert.equal(without.statusCode, 403);
-    assert.equal(without.json().error, 'parental_consent_required');
-
-    const m = await h.join(14, { parentalConsentRef: 'consent-ref-001' });
+    const m = await h.join(14);
     const me = (await h.app.inject({ method: 'GET', url: '/v1/me', headers: m.auth })).json();
     assert.equal(me.isMinor, true);
     // Under the Dutch age of consent, ad networks treat the member as a child.

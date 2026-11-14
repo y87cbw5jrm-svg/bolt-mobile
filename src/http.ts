@@ -102,7 +102,6 @@ export function buildApp(
           additionalProperties: false,
           properties: {
             birthDate: { type: 'string' },
-            parentalConsentRef: { type: 'string', minLength: 1, maxLength: 200 },
             gender: { type: 'string', enum: [...GENDERS] },
             country: { type: 'string', pattern: '^[A-Za-z]{2}$' },
           },
@@ -110,7 +109,7 @@ export function buildApp(
       },
     },
     async (req, reply) => {
-      const result = await bolt.signup(req.body as { birthDate: string; parentalConsentRef?: string; gender?: Gender; country?: string });
+      const result = await bolt.signup(req.body as { birthDate: string; gender?: Gender; country?: string });
       return reply.status(201).send(result);
     },
   );
@@ -122,6 +121,9 @@ export function buildApp(
     { schema: { body: { type: 'object', required: ['gender'], additionalProperties: false, properties: { gender: { type: 'string', enum: [...GENDERS] } } } } },
     async (req) => bolt.updateProfile(member(req), req.body as { gender: Gender }),
   );
+
+  // The static pages (staff console, sponsor portal, parent page), read once at start.
+  const page = (file: string) => readFileSync(new URL(file, import.meta.url), 'utf8');
 
   const privacy = opts.privacy;
   if (privacy) {
@@ -138,6 +140,35 @@ export function buildApp(
         },
       },
       async (req) => privacy.deleteAccount(member(req)),
+    );
+
+    // ------------------------------------------------ parents (members under 16)
+
+    // A link for a parent, which the app shares. Under 16 a parent has to agree before BOLT starts.
+    app.post('/v1/me/parent-link', async (req, reply) => reply.status(201).send(bolt.parentLink(member(req))));
+
+    // The parent page. Its token is in the URL fragment, which never reaches the server; the page sends it as a header.
+    const parentPage = page('./parent/index.html');
+    const parentCsp = pageCsp(parentPage);
+    app.get('/parent', async (_req, reply) =>
+      reply.header('content-security-policy', parentCsp).header('cache-control', 'no-store').type('text/html; charset=utf-8').send(parentPage),
+    );
+    const parentToken = (req: FastifyRequest): string => {
+      const token = bearer(req);
+      if (!token) throw new BoltError('invalid_parent_link', 404, 'This link is no longer valid. Ask your child to send a new one from the BOLT app.');
+      return token;
+    };
+    app.get('/v1/parent', async (req) => bolt.parentPage(parentToken(req)));
+    app.post('/v1/parent/consent', async (req) => bolt.parentConsent(parentToken(req)));
+    // Withdrawing consent deletes the account: the line ends and personal data is erased, as when the member deletes it.
+    app.post(
+      '/v1/parent/withdraw',
+      {
+        schema: {
+          body: { type: 'object', required: ['confirm'], additionalProperties: false, properties: { confirm: { type: 'string', const: 'DELETE' } } },
+        },
+      },
+      async (req) => privacy.deleteAccount(bolt.memberForParentToken(parentToken(req))),
     );
   }
 
@@ -428,7 +459,6 @@ export function buildApp(
       .type('text/csv; charset=utf-8')
       .header('content-disposition', `attachment; filename="bolt-${id}-${from ?? 'start'}-${to ?? 'now'}.csv"`)
       .send(csv);
-  const page = (file: string) => readFileSync(new URL(file, import.meta.url), 'utf8');
 
   // ------------------------------------------------------ staff console
 

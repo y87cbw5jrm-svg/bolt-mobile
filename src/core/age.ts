@@ -33,12 +33,12 @@ export function ageOn(birthDate: string, today: string): number {
 }
 
 export type AgeDecision =
-  | { allowed: true; age: number; isMinor: boolean }
-  | { allowed: false; age: number; reason: 'below_min_age' | 'parental_consent_required' };
+  | { allowed: true; age: number; isMinor: boolean; needsParent: boolean }
+  | { allowed: false; age: number; reason: 'below_min_age' };
 
-export function checkAge(birthDate: string, today: string, minAge: number, hasParentalConsent: boolean): AgeDecision {
+/** Whether someone can sign up. Under the age of digital consent they can, but a parent has to agree before BOLT starts. */
+export function checkAge(birthDate: string, today: string, minAge: number): AgeDecision {
   const age = ageOn(birthDate, today);
   if (age < minAge) return { allowed: false, age, reason: 'below_min_age' };
-  if (age < DIGITAL_CONSENT_AGE && !hasParentalConsent) return { allowed: false, age, reason: 'parental_consent_required' };
-  return { allowed: true, age, isMinor: age < ADULT_AGE };
+  return { allowed: true, age, isMinor: age < ADULT_AGE, needsParent: age < DIGITAL_CONSENT_AGE };
 }

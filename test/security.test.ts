@@ -37,7 +37,7 @@ describe('HTTP protections', () => {
 
   it('refuses oversized requests', async () => {
     const h = harness();
-    const res = await h.app.inject({ method: 'POST', url: '/v1/members', payload: { birthDate: '2000-01-01', parentalConsentRef: 'x'.repeat(70_000) } });
+    const res = await h.app.inject({ method: 'POST', url: '/v1/members', payload: { birthDate: '2000-01-01', country: 'x'.repeat(70_000) } });
     assert.equal(res.statusCode, 413);
   });
 });

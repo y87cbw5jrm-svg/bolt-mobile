@@ -312,6 +312,10 @@ export function fundingProblems(config: Config): string[] {
         `, more than premium brings in without VAT (${premiumNet}). Lower it, or raise PREMIUM_PRICE_CENTS.`,
     );
   }
+  // Under 16 a parent agrees by paying the eSIM with iDEAL; a free eSIM would leave only a click as proof.
+  if (config.minAge < 16 && config.esimPriceCents === 0) {
+    problems.push(`MIN_AGE (${config.minAge}) is below 16, so ESIM_PRICE_CENTS must be above 0: the parent's payment is how BOLT checks a parent agreed.`);
+  }
   if (netOfVatCents(config.replacementPriceCents, costs.vatPercent) < costs.esimCents) {
     problems.push(`ESIM_REPLACEMENT_PRICE_CENTS (${config.replacementPriceCents}) must pay for a new eSIM (${costs.esimCents}) without VAT.`);
   }

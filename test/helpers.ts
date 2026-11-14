@@ -141,9 +141,24 @@ export function harness(overrides: Partial<Config> = {}, opts: { mollie?: boolea
   }
 
   /** A member with a paid, installed eSIM, whose phone gets notifications. */
+  /** Under 16: the member shares a parent link, and the parent agrees and pays the eSIM on the parent page. */
+  async function parentAgrees(auth: Record<string, string>) {
+    const link = await app.inject({ method: 'POST', url: '/v1/me/parent-link', headers: auth });
+    if (link.statusCode !== 201) throw new Error(`parent link refused: ${link.statusCode} ${link.body}`);
+    const parent = { authorization: `Bearer ${new URL((link.json() as { url: string }).url).hash.slice(1)}` };
+    const consent = await app.inject({ method: 'POST', url: '/v1/parent/consent', headers: parent });
+    if (consent.statusCode !== 200) throw new Error(`parent consent refused: ${consent.statusCode} ${consent.body}`);
+    // A free eSIM (development) needs no payment.
+    if ((consent.json() as { checkoutUrl: string | null }).checkoutUrl === null) return parent;
+    const orderId = payments.oneOffs.at(-1)!.orderId;
+    await app.inject({ method: 'POST', url: '/internal/order-events', headers: INTERNAL, payload: { eventId: `evt-${orderId}-paid`, orderId, type: 'order.paid' } });
+    return parent;
+  }
+
   async function join(age: number, extra: Record<string, string> = {}) {
     const m = await signup(age, extra);
-    if (!m.esim) await payOrder(m.auth);
+    if (age < 16) await parentAgrees(m.auth);
+    else if (!m.esim) await payOrder(m.auth);
     const esim = network.provisioned.get(m.memberId);
     if (!esim) throw new Error('eSIM was not created');
     const pushToken = `ExponentPushToken[phone-${m.memberId.replace(/[^A-Za-z0-9]/g, '')}]`;
@@ -182,5 +197,5 @@ export function harness(overrides: Partial<Config> = {}, opts: { mollie?: boolea
     });
   }
 
-  return { clock, config, db, vault, network, payments, push, surveys, mollieMock, bolt, privacy, campaigns, staffAccounts, app, privateKey, signup, payOrder, join, payment, balance, mollieWebhook, adTicket };
+  return { clock, config, db, vault, network, payments, push, surveys, mollieMock, bolt, privacy, campaigns, staffAccounts, app, privateKey, signup, payOrder, parentAgrees, join, payment, balance, mollieWebhook, adTicket };
 }
