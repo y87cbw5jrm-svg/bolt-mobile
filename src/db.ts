@@ -28,7 +28,7 @@ CREATE TABLE IF NOT EXISTS members (
   poll_strikes         INTEGER NOT NULL DEFAULT 0 CHECK (poll_strikes >= 0),
   polls_blocked_until  TEXT,
   bucket_updated_at    TEXT NOT NULL,
-  applied_profile      TEXT CHECK (applied_profile IN ('FLOOR_32K', 'FREE_1M', 'SPONSORED_MAX', 'PREMIUM_MAX')),
+  applied_profile      TEXT CHECK (applied_profile IN ('FLOOR_32K', 'FREE_1M', 'PREMIUM_MAX')),
   created_at           TEXT NOT NULL,
   -- Set when the member deleted their account. The row stays, emptied of personal data,
   -- so the payment records the tax rules require us to keep still have something to point at.
@@ -175,7 +175,7 @@ CREATE TABLE IF NOT EXISTS poll_answers (
   PRIMARY KEY (campaign_id, question, option, age_band, gender, country)
 );
 
--- A member's sponsored month: a brand paid for their data, which runs at full speed until ends_at.
+-- A member's sponsored month: a brand paid for their data (at 1 Mbit/s, like all free data) until ends_at.
 CREATE TABLE IF NOT EXISTS sponsored_months (
   id          TEXT PRIMARY KEY,
   member_id   TEXT NOT NULL REFERENCES members(id),
@@ -267,7 +267,7 @@ CREATE TABLE IF NOT EXISTS events (
 `;
 
 /** Bump when SCHEMA changes in a way CREATE TABLE IF NOT EXISTS can't apply to an existing file. */
-const SCHEMA_VERSION = 19;
+const SCHEMA_VERSION = 20;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);

@@ -16,11 +16,10 @@ Payments run through **Mollie** (iDEAL first payment, then a monthly SEPA direct
 | Profile | Speed | When |
 | --- | --- | --- |
 | `PREMIUM_MAX` | Full 5G | A paid premium period is running |
-| `SPONSORED_MAX` | Full 5G | A brand is paying for the member's month, and they have data left |
-| `FREE_1M` | 1 Mbit/s | Free member with sponsored data left |
+| `FREE_1M` | 1 Mbit/s | Free member with sponsored data left, also during a brand's sponsored month |
 | `FLOOR_32K` | 32 kbit/s | Free member whose data is used up (the app shows 0 MB). Still connected: messages, notifications and polls get through. Uses the hidden reserve (below), which is already paid for |
 
-There is no "barred" profile in the code. `decideProfile` in `src/core/policy.ts` is the single place that picks a profile, and it can only return these four.
+There is no "barred" profile in the code. `decideProfile` in `src/core/policy.ts` is the single place that picks a profile, and it can only return these three.
 
 ## Rules the code enforces
 
@@ -102,11 +101,11 @@ There is no "barred" profile in the code. `decideProfile` in `src/core/policy.ts
 - Premium members get no messages and earn no ad data.
 
 **Sponsored months** (`Bolt.offers`, `Bolt.claimOffer`, `Bolt.completeView`)
-- A second way for brands to pay: a brand pays for a member's month of data, for example 2 GB at full speed for €5 per member. Staff set it up as a campaign of kind `month` with the data per member (`monthMb`) and the price per member (`monthPriceCents`).
-- A member joins by watching the brand's message once, through the same server-issued view and token as any message. Only when it has fully played does the month start: the data is credited and the line runs at full speed (`SPONSORED_MAX`) for 30 days while there is data left. Data earned from other messages in that month runs at full speed too.
+- A second way for brands to pay: a brand pays for a member's month of data, for example 2 GB for €5 per member. Staff set it up as a campaign of kind `month` with the data per member (`monthMb`) and the price per member (`monthPriceCents`).
+- A member joins by watching the brand's message once, through the same server-issued view and token as any message. Only when it has fully played does the month start: the data is credited. It runs at 1 Mbit/s like all free data: at full speed a phone can stream HD video and use 2 GB in an evening. Polls and other messages stay available during the month.
 - During the month, that brand's other messages come first in the member's rotation.
 - One month at a time, each brand's month once per member, never for premium members or before the eSIM. Joining doesn't count towards the day's message cap.
-- When the month ends the line goes back to 1 Mbit/s and the data left stays. When the data runs out first, it drops to 32 kbit/s like any free line: never cut off.
+- When the month ends the data left stays. When the data runs out first, it drops to 32 kbit/s like any free line: never cut off.
 - The sponsor pays per member who joins, and the budget is a number of members. Two quick claims, or premium starting while the message plays, never start a second month or bill the sponsor twice.
 - Sponsors see exactly what they see for messages: how many joined, by age group, gender and country, with small groups folded. Never who.
 

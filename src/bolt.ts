@@ -78,7 +78,7 @@ export interface MemberStatus {
   subscription: SubscriptionStatus | null;
   /** A new eSIM waiting to take over after a lost phone. */
   replacement: { state: 'waiting'; effectiveAt: string } | null;
-  /** A brand paying for this member's month: their data runs at full speed until endsAt. */
+  /** A brand paying for this member's month of data (at 1 Mbit/s, like all free data), until endsAt. */
   sponsoredMonth: { sponsor: string; endsAt: string } | null;
   isMinor: boolean;
   messagesLeftToday: number;
@@ -1316,7 +1316,6 @@ export class Bolt {
   private lineState(m: MemberRow): LineState {
     return {
       premiumUntil: this.premiumEnds(this.subscription(m.id)),
-      sponsoredUntil: this.activeSponsoredMonth(m.id)?.endsAt ?? null,
       bucketMb: m.bucket_mb,
       reserveMb: this.config.floorReserveMb,
     };

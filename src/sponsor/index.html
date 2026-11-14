@@ -150,7 +150,7 @@
       main.innerHTML = '<h2>Your campaigns</h2>' + (list.length ? list.map(function (c) {
         return '<div class="card"><div class="row" style="justify-content:space-between;align-items:center"><h3>' + esc(c.name) + '</h3>' +
           '<span class="chip ' + esc(c.state) + '">' + esc(c.state.replace('_', ' ')) + '</span></div>' +
-          (c.kind === 'month' ? '<div>Sponsored month: you give each member who joins ' + esc(gb(c.monthMb)) + ' at full speed for 30 days.</div>' : '') +
+          (c.kind === 'month' ? '<div>Sponsored month: you give each member who joins ' + esc(gb(c.monthMb)) + ' for 30 days.</div>' : '') +
           (c.kind === 'poll' ? '<div>Poll: ' + (c.questions || []).length + ' questions. You see the answers as totals once it closes.</div>' : '') +
           '<div class="muted">' + esc(targeting(c.targeting)) + ' · ' + day(c.startsAt) + ' → ' + day(c.endsAt) + '</div>' +
           '<div class="tiles"><div class="tile"><span class="v">' + num(c.finished) + '</span><span class="k">' + units(c.kind).finished + (c.maxViews ? ' of ' + num(c.maxViews) : '') + '</span></div>' +

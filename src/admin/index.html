@@ -277,7 +277,7 @@
         '<fieldset style="border:1px solid var(--line);border-radius:8px;padding:6px 10px"><legend class="muted" style="font-size:13px">Genders (optional, 18+ only)</legend>' +
         ['female', 'male', 'other'].map(function (g) { return '<label style="display:inline-flex;gap:6px;margin-right:10px;color:var(--ink)"><input type="checkbox" name="genders" value="' + g + '">' + GENDER[g] + '</label>'; }).join('') + '</fieldset>' +
         '<label data-kind="views">€ per 1,000 finished views (at least ' + euros(minimum.cpmCents) + ')<input name="cpm" type="number" min="0" step="0.01" value="15.00"></label>' +
-        '<label data-kind="month" hidden>Data per member (GB, 30 days at full speed)<input name="monthGb" type="number" min="0.1" step="0.1" value="2"></label>' +
+        '<label data-kind="month" hidden>Data per member (GB, for 30 days at 1 Mbit/s)<input name="monthGb" type="number" min="0.1" step="0.1" value="2"></label>' +
         '<label data-kind="month" hidden>€ per member who joins (at least ' + euros(minimum.monthCentsPerGb) + ' per GB)<input name="monthPrice" type="number" min="0.01" step="0.01" value="5.00"></label>' +
         '<label data-kind="poll" hidden>€ per answer (at least ' + euros(minimum.pollCents) + ')<input name="pollPrice" type="number" min="0.01" step="0.01" value="0.50"></label>' +
         '<label data-kind="poll" hidden style="grid-column:1/-1">Questions: one per line, then its choices, split by |. BOLT adds one check question to every poll by itself (usually &ldquo;pick X&rdquo;, sometimes a simple logic question): members who get it wrong get no data and a strike (three switch their polls off for a day), and the brand doesn\'t pay for or see it.<textarea name="pollQuestions" rows="5" data-req="1" ' +
@@ -287,7 +287,7 @@
         '<label><span id="budget-label">Budget in finished views (optional)</span><input name="maxViews" type="number" min="1"></label>' +
         '<button class="btn volt" type="submit">Add campaign</button></form>' +
         '<p class="muted">Targeting can only use age, gender and country. Gender targeting never reaches under-18s. Alcohol, gambling, tobacco and vaping are never shown to under-18s.</p>' +
-        '<p class="muted">A sponsored month: members join by watching the message once, then get the data at full speed for 30 days, and this sponsor\'s other messages come first for them. One month at a time per member, never for premium members, and each month is offered to a member once. The sponsor sees only how many joined, by age group, gender and country.</p>';
+        '<p class="muted">A sponsored month: members join by watching the message once, then get the data for 30 days at 1 Mbit/s (like all free data, so it isn\'t gone in an evening), and this sponsor\'s other messages come first for them. Polls stay available. One month at a time per member, never for premium members, and each month is offered to a member once. The sponsor sees only how many joined, by age group, gender and country.</p>';
 
       var kind = document.getElementById('kind');
       kind.addEventListener('change', function () {

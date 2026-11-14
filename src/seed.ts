@@ -16,7 +16,7 @@ const insert = db.prepare(
 );
 for (const c of EXAMPLES) insert.run(c.id, c.sponsor, c.creative_url, c.duration_sec, c.category, c.min_age, c.cpm_cents);
 
-// An example sponsored month: 2 GB at full speed for 30 days, €5 per member who joins.
+// An example sponsored month: 2 GB at 1 Mbit/s for 30 days, €5 per member who joins.
 db.prepare(
   `INSERT OR IGNORE INTO campaigns (id, sponsor, creative_url, duration_sec, category, min_age, kind, month_mb, month_price_cents)
    VALUES (?, ?, ?, ?, ?, ?, 'month', ?, ?)`,

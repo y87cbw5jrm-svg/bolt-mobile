@@ -1,6 +1,6 @@
 /** Typed client for the BOLT backend (see ../../../README.md for the API). */
 
-export type Profile = 'FLOOR_32K' | 'FREE_1M' | 'SPONSORED_MAX' | 'PREMIUM_MAX';
+export type Profile = 'FLOOR_32K' | 'FREE_1M' | 'PREMIUM_MAX';
 export type SubscriptionStatus = 'active' | 'past_due' | 'lapsed' | 'cancelled';
 export type Gender = 'female' | 'male' | 'other' | 'undisclosed';
 
@@ -34,7 +34,7 @@ export interface MemberStatus {
   subscription: SubscriptionStatus | null;
   /** A new eSIM waiting to take over after a lost phone. */
   replacement: { state: 'waiting'; effectiveAt: string } | null;
-  /** A brand paying for this member's month: full speed until endsAt while data lasts. */
+  /** A brand paying for this member's month of data, until endsAt. */
   sponsoredMonth: { sponsor: string; endsAt: string } | null;
   isMinor: boolean;
   messagesLeftToday: number;

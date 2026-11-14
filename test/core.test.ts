@@ -10,7 +10,7 @@ const FUTURE = '2026-12-11T09:00:00.000Z';
 const PAST = '2026-11-01T09:00:00.000Z';
 
 describe('decideProfile', () => {
-  const line = (premiumUntil: string | null, bucketMb: number, sponsoredUntil: string | null = null, reserveMb = 0) => ({ premiumUntil, sponsoredUntil, bucketMb, reserveMb });
+  const line = (premiumUntil: string | null, bucketMb: number, reserveMb = 0) => ({ premiumUntil, bucketMb, reserveMb });
 
   it('gives premium speed only while a paid period is running', () => {
     assert.equal(decideProfile(line(FUTURE, 0), NOW), 'PREMIUM_MAX');
@@ -19,34 +19,24 @@ describe('decideProfile', () => {
     assert.equal(decideProfile(line(null, 1), NOW), 'FREE_1M');
   });
 
-  it('gives full speed during a sponsored month while its data lasts', () => {
-    assert.equal(decideProfile(line(null, 5000, FUTURE), NOW), 'SPONSORED_MAX');
-    assert.equal(decideProfile(line(null, 0, FUTURE), NOW), 'FLOOR_32K');
-    assert.equal(decideProfile(line(null, 5000, PAST), NOW), 'FREE_1M');
-    assert.equal(decideProfile(line(FUTURE, 5000, FUTURE), NOW), 'PREMIUM_MAX');
-  });
-
   it('out of data: the 32 kbit/s floor, never off', () => {
     assert.equal(decideProfile(line(null, 0), NOW), 'FLOOR_32K');
     assert.equal(decideProfile(line(FUTURE, 0), NOW), 'PREMIUM_MAX');
   });
 
   it('keeps the hidden reserve for 32 kbit/s: only data above it counts as data left', () => {
-    assert.equal(decideProfile(line(null, 20, null, 20), NOW), 'FLOOR_32K');
-    assert.equal(decideProfile(line(null, 7, null, 20), NOW), 'FLOOR_32K');
-    assert.equal(decideProfile(line(null, 21, null, 20), NOW), 'FREE_1M');
-    assert.equal(decideProfile(line(null, 20, FUTURE, 20), NOW), 'FLOOR_32K');
-    assert.equal(decideProfile(line(FUTURE, 0, null, 20), NOW), 'PREMIUM_MAX');
+    assert.equal(decideProfile(line(null, 20, 20), NOW), 'FLOOR_32K');
+    assert.equal(decideProfile(line(null, 7, 20), NOW), 'FLOOR_32K');
+    assert.equal(decideProfile(line(null, 21, 20), NOW), 'FREE_1M');
+    assert.equal(decideProfile(line(FUTURE, 0, 20), NOW), 'PREMIUM_MAX');
   });
 
-  it('never returns anything outside the four speed profiles (there is no "barred"), whatever the state', () => {
-    assert.deepEqual([...PROFILES], ['FLOOR_32K', 'FREE_1M', 'SPONSORED_MAX', 'PREMIUM_MAX']);
+  it('never returns anything outside the three speed profiles (there is no "barred"), whatever the state', () => {
+    assert.deepEqual([...PROFILES], ['FLOOR_32K', 'FREE_1M', 'PREMIUM_MAX']);
     for (const premiumUntil of [null, PAST, FUTURE, 'not a date']) {
-      for (const sponsoredUntil of [null, PAST, FUTURE, 'not a date']) {
-        for (const bucketMb of [0, 1, 20, 50, 10_000]) {
-          for (const reserveMb of [0, 20]) {
-            assert.ok(PROFILES.includes(decideProfile(line(premiumUntil, bucketMb, sponsoredUntil, reserveMb), NOW)));
-          }
+      for (const bucketMb of [0, 1, 20, 50, 10_000]) {
+        for (const reserveMb of [0, 20]) {
+          assert.ok(PROFILES.includes(decideProfile(line(premiumUntil, bucketMb, reserveMb), NOW)));
         }
       }
     }

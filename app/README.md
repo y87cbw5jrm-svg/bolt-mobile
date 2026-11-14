@@ -9,7 +9,7 @@ The iPhone and Android app for BOLT members, built with Expo (SDK 58) and Expo R
 | Welcome | Reads the promise and the prices, enters their date of birth. Under the pilot's minimum age they're told so. |
 | Order your eSIM | Pays the one-time eSIM price on Mollie's payment page, or (under 18) shares the payment link with a parent. Moves on by itself once the payment is in. |
 | Install your eSIM | Installs the eSIM: one tap on iPhone (iOS 17.4+), the SM-DP+ address and activation code to copy on this phone, or a QR code to scan from another screen. |
-| Home | Sees their speed (full speed, 1 Mbit/s, or the 32 kbit/s floor), data left, messages left today, and any payment notice. Sees sponsored months they can join, or which brand is paying for their current month and until when. |
+| Home | Sees their speed (full speed with premium, 1 Mbit/s, or the 32 kbit/s floor), data left, messages left today, and any payment notice. Sees sponsored months they can join, or which brand is paying for their current month and until when. |
 | Sponsored message | Watches a message full screen (BOLT's own sponsors), or an AdMob rewarded ad when there's none. When it ends, the server checks it and adds the data. Joining a sponsored month plays the brand's message the same way; when it ends the month starts. |
 | Log in | Logs back in on a new or reset phone with their passkey (Face ID, fingerprint or PIN) or the recovery code they saved at sign-up. No texts. |
 | Account | Adds a passkey, gets a new recovery code, turns on notifications, gets a new eSIM after losing their phone (or stops one they didn't ask for), gets a copy of their data, deletes their account. |

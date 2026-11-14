@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { noticeText } from '../src/core/messages.js';
-import { harness, HOUR, RICH_CPM, STAFF } from './helpers.js';
+import { harness, HOUR, RICH_CPM, STAFF, withCheck } from './helpers.js';
 
 type H = ReturnType<typeof harness>;
 type Member = Awaited<ReturnType<H['join']>>;
 const DAY = 24 * HOUR;
 
-/** A sponsored month: 2 GB at full speed for €5 per member who joins (the data costs €3 at €1.50/GB). */
+/** A sponsored month: 2 GB at 1 Mbit/s for €5 per member who joins (the data costs €3 at €1.50/GB). */
 async function monthCampaign(h: H, extra: Record<string, unknown> = {}) {
   const res = await h.app.inject({
     method: 'POST',
@@ -40,7 +40,7 @@ async function joinMonth(h: H, m: Member, campaignId: string) {
 }
 
 describe('sponsored months', () => {
-  it('a brand pays for the month: the member watches once and gets 2 GB at full speed for 30 days', async () => {
+  it('a brand pays for the month: the member watches once and gets 2 GB for 30 days, at 1 Mbit/s like all free data', async () => {
     const h = harness();
     const id = await monthCampaign(h);
     const m = await h.join(20);
@@ -60,16 +60,16 @@ describe('sponsored months', () => {
 
     assert.equal(done.outcome, 'credited');
     assert.equal(done.mb, 2000);
-    assert.equal(done.status.profile, 'SPONSORED_MAX');
+    assert.equal(done.status.profile, 'FREE_1M', 'not full speed: 2 GB would be gone in an evening');
     assert.equal(done.status.bucketMb, before.bucketMb + 2000);
     assert.deepEqual(done.status.sponsoredMonth, { sponsor: 'Snack brand (example)', endsAt: new Date(h.clock.now().getTime() + 30 * DAY).toISOString() });
-    assert.equal(h.network.profiles.get(m.esim.simId), 'SPONSORED_MAX');
+    assert.equal(h.network.profiles.get(m.esim.simId), 'FREE_1M');
     assert.equal(h.network.buckets.get(m.esim.simId), before.bucketMb + 5 + 2000); // what they saw, the hidden reserve, and the month
 
     // It doesn't use up the day's sponsored messages.
     assert.equal(done.status.messagesLeftToday, before.messagesLeftToday);
 
-    // After 30 days: back to 1 Mbit/s, and the data that's left stays.
+    // After 30 days the month is over, and the data that's left stays.
     h.clock.advance(30 * DAY + HOUR);
     await h.bolt.tick();
     const after = (await h.app.inject({ method: 'GET', url: '/v1/me', headers: m.auth })).json();
@@ -89,11 +89,32 @@ describe('sponsored months', () => {
     assert.equal(res.json().status.profile, 'FLOOR_32K');
     assert.deepEqual(h.push.sent, [{ token: m.pushToken, ...noticeText({ kind: 'bucketEmpty' }, 'en') }]);
 
-    // Data earned from messages during the month also runs at full speed.
+    // Messages still earn data during the month.
     const v = (await h.app.inject({ method: 'POST', url: '/v1/me/views', headers: m.auth })).json();
     h.clock.advance(v.campaign.durationSec * 1000);
     const earned = (await h.app.inject({ method: 'POST', url: `/v1/me/views/${v.viewId}/complete`, headers: m.auth, payload: { viewToken: v.viewToken } })).json();
-    assert.equal(earned.status.profile, 'SPONSORED_MAX');
+    assert.equal(earned.status.profile, 'FREE_1M');
+  });
+
+  it('keeps polls available during the month', async () => {
+    const h = harness();
+    const id = await monthCampaign(h);
+    const poll = await h.app.inject({
+      method: 'POST',
+      url: '/admin/api/campaigns',
+      headers: STAFF,
+      payload: { sponsor: 'Other brand (example)', category: 'food', kind: 'poll', pollPriceCents: 50, pollQuestions: [{ text: 'Bike or bus?', options: ['Bike', 'Bus'] }] },
+    });
+    const m = await h.join(20);
+    await joinMonth(h, m, id);
+    assert.ok((await h.app.inject({ method: 'GET', url: '/v1/me', headers: m.auth })).json().sponsoredMonth);
+
+    const polls = (await h.app.inject({ method: 'GET', url: '/v1/me/polls', headers: m.auth })).json();
+    assert.deepEqual(polls.polls.map((p: { id: string }) => p.id), [poll.json().id]);
+    const s = (await h.app.inject({ method: 'POST', url: `/v1/me/polls/${poll.json().id}/start`, headers: m.auth })).json();
+    h.clock.advance(s.minSeconds * 1000);
+    const done = await h.app.inject({ method: 'POST', url: `/v1/me/views/${s.viewId}/answers`, headers: m.auth, payload: { viewToken: s.viewToken, answers: withCheck(h.db, s.viewId, [0]) } });
+    assert.deepEqual([done.json().outcome, done.json().mb], ['credited', 233]);
   });
 
   it('one month at a time, and only one of two quick claims counts', async () => {
