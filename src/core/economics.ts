@@ -19,7 +19,7 @@ export interface CostModel {
   /**
    * Share of every sponsor euro BOLT keeps back, in percent, for the costs no
    * single action pays for: line fees, eSIMs beyond their fee, and data used at
-   * 32 kbit/s that members haven't paid back yet. The rest buys the member's
+   * 32 kbit/s past the reserve that members haven't paid back yet. The rest buys the member's
    * data. Raised automatically when those costs need more.
    */
   marginPercent: number;
@@ -81,11 +81,11 @@ export interface FreeLedger {
   costMonthData: number;
   /** Data members earned by answering polls. */
   costPollData: number;
-  /** The welcome data that comes with a new eSIM. */
+  /** The welcome data and 32 kbit/s reserve that come with a new eSIM. */
   costWelcome: number;
   /** eSIM profiles, new and replacement. */
   costEsim: number;
-  /** Data used at 32 kbit/s, less what members have paid back from data they earned since. */
+  /** Data used at 32 kbit/s past the reserve, less what members have paid back from data they earned since. */
   costFloor: number;
   /** Monthly line fees for free lines, if the network charges them. */
   costLines: number;

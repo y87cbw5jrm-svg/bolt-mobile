@@ -244,7 +244,7 @@ export function buildApp(
       const result = await bolt.answerPoll(member(req), viewId, viewToken, answers);
       if (!(req.query as { brief?: boolean }).brief) return result;
       const { status } = result;
-      return { outcome: result.outcome, mb: result.mb, paidBackMb: result.paidBackMb, profile: status.profile, bucketMb: status.bucketMb, floorOwedMb: status.floorOwedMb };
+      return { outcome: result.outcome, mb: result.mb, keptMb: result.keptMb, profile: status.profile, bucketMb: status.bucketMb, floorOwedMb: status.floorOwedMb };
     },
   );
   app.post(

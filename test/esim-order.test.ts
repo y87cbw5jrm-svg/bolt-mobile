@@ -59,7 +59,7 @@ describe('buying the eSIM', () => {
     assert.equal(me.profile, 'FREE_1M');
     const sim = h.network.provisioned.get(m.memberId)!.simId;
     assert.equal(h.network.profiles.get(sim), 'FREE_1M');
-    assert.equal(h.network.buckets.get(sim), 50);
+    assert.equal(h.network.buckets.get(sim), 50 + 20, 'welcome data plus the hidden 32 kbit/s reserve');
   });
 
   it('a member who pays twice gets one eSIM, and the second payment is marked for a refund', async () => {

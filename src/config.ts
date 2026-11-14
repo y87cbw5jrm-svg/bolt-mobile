@@ -13,6 +13,11 @@ export interface Config {
   mbPerMessage: number;
   /** A campaign must pay for at least this much data per message, or it can't be added. */
   minMbPerMessage: number;
+  /**
+   * The last MB of each account, hidden from the member and used at the 32 kbit/s floor. Prepaid (by the
+   * eSIM fee at first, then topped up from earned data), so the floor is paid for before it's used.
+   */
+  floorReserveMb: number;
   /** The most data one poll answer can give. What it gives is what the poll's price pays for. */
   pollMaxMb: number;
   /** A poll must pay for at least this much data per answer, or it can't be added. */
@@ -137,6 +142,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     welcomeBucketMb: int(env, 'WELCOME_BUCKET_MB', 50),
     mbPerMessage: int(env, 'MB_PER_MESSAGE', 50),
     minMbPerMessage: int(env, 'MIN_MB_PER_MESSAGE', 2),
+    floorReserveMb: int(env, 'FLOOR_RESERVE_MB', 20),
     pollMaxMb: int(env, 'POLL_MAX_MB', 500),
     minMbPerPoll: int(env, 'MIN_MB_PER_POLL', 50),
     dailyPollCap: int(env, 'DAILY_POLL_CAP', 3),

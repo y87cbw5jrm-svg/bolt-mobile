@@ -10,7 +10,7 @@ import { useSession } from '../lib/session';
 type Phase =
   | { kind: 'loading' }
   | { kind: 'answering'; poll: PollStart; startedAt: number }
-  | { kind: 'done'; mb: number; paidBackMb: number }
+  | { kind: 'done'; mb: number; keptMb: number }
   | { kind: 'error'; text: string };
 
 /**
@@ -69,18 +69,18 @@ export default function Poll() {
         const { viewId, viewToken } = phase.poll;
         let outcome: string;
         let mb: number;
-        let paidBackMb: number;
+        let keptMb: number;
         if (lowData && status) {
           // At 32 kbit/s: only what changed comes back, not the whole status.
           const brief = await api.answerPollBrief(viewId, viewToken, answers as number[]);
-          ({ outcome, mb, paidBackMb } = brief);
+          ({ outcome, mb, keptMb } = brief);
           setStatus({ ...status, profile: brief.profile, bucketMb: brief.bucketMb, floorOwedMb: brief.floorOwedMb });
         } else {
           const result = await api.answerPoll(viewId, viewToken, answers as number[]);
-          ({ outcome, mb, paidBackMb } = result);
+          ({ outcome, mb, keptMb } = result);
           setStatus(result.status);
         }
-        setPhase(outcome === 'credited' ? { kind: 'done', mb, paidBackMb } : { kind: 'error', text: t.poll.notCredited });
+        setPhase(outcome === 'credited' ? { kind: 'done', mb, keptMb } : { kind: 'error', text: t.poll.notCredited });
         break;
       } catch (err) {
         // The phone's clock and the server's can differ by a moment.
@@ -148,9 +148,9 @@ export default function Poll() {
           <Txt variant="big" style={{ textAlign: 'center' }}>
             {t.poll.credited(formatMb(phase.mb, lang))}
           </Txt>
-          {phase.paidBackMb > 0 ? (
+          {phase.keptMb > 0 ? (
             <Txt tone="muted" style={{ textAlign: 'center' }}>
-              {t.poll.paidBack(formatMb(phase.paidBackMb, lang))}
+              {t.common.kept(formatMb(phase.keptMb, lang))}
             </Txt>
           ) : null}
           <Txt tone="muted" style={{ textAlign: 'center' }}>

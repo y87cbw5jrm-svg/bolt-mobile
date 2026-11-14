@@ -18,7 +18,7 @@ Payments run through **Mollie** (iDEAL first payment, then a monthly SEPA direct
 | `PREMIUM_MAX` | Full 5G | A paid premium period is running |
 | `SPONSORED_MAX` | Full 5G | A brand is paying for the member's month, and they have data left |
 | `FREE_1M` | 1 Mbit/s | Free member with sponsored data left |
-| `FLOOR_32K` | 32 kbit/s | Free member with an empty bucket. Still connected: messages, notifications and polls get through. Data used here is owed and paid back from the member's next earned data |
+| `FLOOR_32K` | 32 kbit/s | Free member whose data is used up (the app shows 0 MB). Still connected: messages, notifications and polls get through. Uses the hidden reserve (below), which is already paid for |
 
 There is no "barred" profile in the code. `decideProfile` in `src/core/policy.ts` is the single place that picks a profile, and it can only return these four.
 
@@ -28,15 +28,16 @@ There is no "barred" profile in the code. `decideProfile` in `src/core/policy.ts
 - Sponsors and eSIM fees have to cover everything the free plan costs, without counting premium.
 - **Every MB is paid for when it's given.** Of every sponsor payment, `FREE_MARGIN_PERCENT` (30%) is BOLT's margin and the rest buys the member's data, never more than `MB_PER_MESSAGE`. At €1.50 per GB, €5 per 1,000 views (about what ad networks pay for rewarded video in Western Europe) pays for 2 MB, €15 for 7 MB and €30 for 14 MB. A campaign whose price can't pay for `MIN_MB_PER_MESSAGE` (2 MB: €4.29 per 1,000 at those costs) can't be added. AdMob rewards are sized the same way from `ADMOB_FLOOR_ECPM_CENTS` (€5 by default), the floor set on the ad units in AdMob.
 - **Sponsored months** must be priced to pay for their data after the margin: at least €2.15 per GB per member at those costs. 2 GB for €5 works; 5 GB for €3 doesn't.
-- **The eSIM fee pays for the eSIM and its welcome data.** The server won't start in production with an eSIM or replacement price that can't, or an AdMob floor below the minimum.
-- **Ads pay for the 32 kbit/s floor too.** When the data is used up the line drops to 32 kbit/s, still connected. The network reports what's used there (`floorKb`); it's owed, and the next data the member earns pays it back first (they get the rest). A quick poll is the way back up: it works at 32 kbit/s and a whole poll takes under 2 kB from the server (a test holds it to that). In low-data mode the app shows only polls.
-- **The margin pays for what no single action does**: line fees, eSIMs beyond what their fee paid, and floor data not paid back yet (a member who never earns again). Every sponsor payment and every cost goes into a ledger of daily totals (no member ids). When those shared costs over the last 30 days need more than the configured margin, the margin goes up by itself, up to 90%, and each message gives less data until the plan is covered again. Campaigns whose price pays for no data at the margin in force aren't shown.
+- **The eSIM fee pays for the eSIM, its welcome data and the 32 kbit/s reserve.** The server won't start in production with an eSIM or replacement price that can't, or an AdMob floor below the minimum.
+- **The 32 kbit/s floor is paid for before it's used.** The last `FLOOR_RESERVE_MB` (20 MB) on every line is a hidden reserve: the member never sees it, and when the data they see is used up (0 MB) the line drops to 32 kbit/s and runs on the reserve, still connected. A new eSIM starts with the welcome data plus the reserve, paid by the eSIM fee. After that, data the member earns refills the reserve first and they see the rest: a 233 MB poll after 13 MB used at 32 kbit/s shows "+220 MB" (the app says where the 13 went), and the line holds all 233. A quick poll is the way back up: it works at 32 kbit/s and a whole poll takes under 2 kB from the server (a test holds it to that). In low-data mode the app shows only polls.
+- **Backstop: past the whole reserve.** 20 MB at 32 kbit/s is about 80 minutes of nonstop transfer, far more for chats and notifications. If a line still uses it all, the network reports what it uses after that (`floorKb`); it's owed, and the next data the member earns pays it back first, before the reserve.
+- **The margin pays for what no single action does**: line fees, eSIMs beyond what their fee paid, and data used past the reserve that's not paid back yet (a member who never earns again). Every sponsor payment and every cost goes into a ledger of daily totals (no member ids). When those shared costs over the last 30 days need more than the configured margin, the margin goes up by itself, up to 90%, and each message gives less data until the plan is covered again. Campaigns whose price pays for no data at the margin in force aren't shown.
 - The staff console shows, for the last 30 days, what the free plan brought in and cost, the margin in force, and the lowest prices campaigns can have.
 - Costs are settings (`DATA_COST_CENTS_PER_GB`, `ESIM_COST_CENTS`, `LINE_COST_CENTS_PER_MONTH`, `VAT_PERCENT`, `FREE_MARGIN_PERCENT`). The defaults are placeholders: set the real numbers from the MVNE contract.
-- **Limit:** floor data is used first and paid back later, and a member who never comes back never pays it back. At 32 kbit/s it's small; the margin covers it and goes up if it doesn't.
+- **Limit:** only data used past the whole reserve is paid back later, and a member who never comes back never pays it back. At 32 kbit/s, after 20 MB of reserve, it's small; the margin covers it and goes up if it doesn't.
 
 **The eSIM costs a one-time fee** (`Bolt.orderEsim`, `Bolt.applyOrderEvent`)
-- A new member pays `ESIM_PRICE_CENTS` once (€5.00 by default, including VAT) before their eSIM is created. Without VAT it has to cover the eSIM and its welcome data (see above); 0 gives the eSIM away at sign-up, which is only allowed outside production.
+- A new member pays `ESIM_PRICE_CENTS` once (€5.00 by default, including VAT) before their eSIM is created. Without VAT it has to cover the eSIM, its welcome data and the reserve (see above); 0 gives the eSIM away at sign-up, which is only allowed outside production.
 - Until it's paid there is no eSIM, no data and nothing on the network: sponsored messages, ads and premium all answer `no_esim`.
 - A paid order creates the eSIM and gives the welcome data. If the network is down at that moment, the next tick creates it.
 - A second payment for the same member never creates a second eSIM. The extra order is marked `refund_due` for a manual refund.
@@ -155,7 +156,7 @@ Member app (header `Authorization: Bearer <token from signup>`):
 | `GET` | `/v1/me/offers` | Sponsored months the member can join now |
 | `GET` | `/v1/me/polls` | Sponsored polls the member can answer now, and how many more today |
 | `POST` | `/v1/me/polls/:campaignId/start` | Start a poll: its questions, a view token, and the data it gives |
-| `POST` | `/v1/me/views/:viewId/answers` | `{ viewToken, answers }`: one choice per question. Credits data (after paying back floor data). `?brief=true` returns only what changed, for phones at 32 kbit/s |
+| `POST` | `/v1/me/views/:viewId/answers` | `{ viewToken, answers }`: one choice per question. Credits data: `mb` is what the member sees, `keptMb` what refilled the reserve (and paid back data used past it). `?brief=true` returns only what changed, for phones at 32 kbit/s |
 | `POST` | `/v1/me/offers/:campaignId/claim` | Join a sponsored month: starts a view of the brand's message, completed like any other |
 | `POST` | `/v1/me/premium` | Start premium. Returns a checkout URL and who pays |
 | `DELETE` | `/v1/me/premium` | Cancel premium. It runs to the end of the paid month |
@@ -186,7 +187,7 @@ Internal (header `Authorization: Bearer $INTERNAL_TOKEN`), for the payment and n
 | --- | --- | --- |
 | `POST` | `/internal/order-events` | `{ eventId, orderId, type: order.paid \| order.failed }` |
 | `POST` | `/internal/payment-events` | `{ eventId, memberId, type: payment.succeeded \| payment.failed \| subscription.cancelled, paidThrough? }` |
-| `POST` | `/internal/network-events` | `{ simId, remainingMb, observedAt, floorKb? }`. `floorKb`: kB used at the 32 kbit/s floor since the last report, owed and paid back from the member's next earned data |
+| `POST` | `/internal/network-events` | `{ simId, remainingMb, observedAt, floorKb? }`. `remainingMb` includes the hidden reserve. `floorKb`: kB used at 32 kbit/s since the last report after the whole bucket, reserve included, ran out; owed and paid back from the member's next earned data |
 
 ## Staff console
 

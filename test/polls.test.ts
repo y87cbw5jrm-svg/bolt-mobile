@@ -70,7 +70,7 @@ describe('sponsored polls', () => {
     assert.equal(done.json().outcome, 'credited');
     assert.equal(done.json().mb, 233);
     assert.equal(done.json().status.bucketMb, 50 + 233);
-    assert.equal(h.network.buckets.get(m.esim.simId), 50 + 233);
+    assert.equal(h.network.buckets.get(m.esim.simId), 50 + 20 + 233);
 
     // Once per member.
     assert.equal((await answers({ viewToken: s.viewToken, answers: [0, 1] })).json().error, 'already_completed');

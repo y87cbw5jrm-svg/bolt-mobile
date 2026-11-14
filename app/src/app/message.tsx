@@ -13,7 +13,7 @@ type Phase =
   | { kind: 'loading' }
   | { kind: 'playing'; view: ViewStart }
   | { kind: 'crediting'; view: ViewStart }
-  | { kind: 'done'; mb: number; month: { sponsor: string; endsAt: string } | null }
+  | { kind: 'done'; mb: number; keptMb: number; month: { sponsor: string; endsAt: string } | null }
   | { kind: 'error'; text: string };
 
 const PLACEHOLDER = process.env.EXPO_PUBLIC_PLACEHOLDER_CREATIVES === '1';
@@ -75,7 +75,7 @@ export default function Message() {
         try {
           const result = await api.completeView(view.viewId, view.viewToken);
           setStatus(result.status);
-          if (result.outcome === 'credited') return setPhase({ kind: 'done', mb: result.mb, month: offer ? result.status.sponsoredMonth : null });
+          if (result.outcome === 'credited') return setPhase({ kind: 'done', mb: result.mb, keptMb: result.keptMb, month: offer ? result.status.sponsoredMonth : null });
           if (offer) return setPhase({ kind: 'error', text: t.message.offerGone });
           return setPhase({ kind: 'error', text: result.outcome === 'daily_cap' ? t.message.dailyCap : t.message.notCredited });
         } catch (err) {
@@ -138,6 +138,7 @@ export default function Message() {
             {phase.month ? (
               <Txt style={{ color: PAPER, textAlign: 'center' }}>{t.message.monthStartedNote(phase.month.sponsor, formatDay(phase.month.endsAt, lang))}</Txt>
             ) : null}
+            {phase.keptMb > 0 ? <Txt style={{ color: PAPER, textAlign: 'center' }}>{t.common.kept(formatMb(phase.keptMb, lang))}</Txt> : null}
           </View>
         ) : null}
 

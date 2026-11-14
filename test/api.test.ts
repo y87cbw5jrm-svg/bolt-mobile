@@ -19,7 +19,7 @@ describe('joining', () => {
     assert.equal(me.rewardMbPerMessage, 50);
     assert.equal(me.networkSynced, true);
     assert.equal(h.network.profiles.get(m.esim.simId), 'FREE_1M');
-    assert.equal(h.network.buckets.get(m.esim.simId), 50);
+    assert.equal(h.network.buckets.get(m.esim.simId), 50 + 20, 'plus the hidden 32 kbit/s reserve');
   });
 
   it('refuses members under the pilot minimum age', async () => {
@@ -65,7 +65,7 @@ describe('direct-sold sponsored messages', () => {
     assert.equal(done.statusCode, 200);
     assert.equal(done.json().outcome, 'credited');
     assert.equal(done.json().status.bucketMb, 100);
-    assert.equal(h.network.buckets.get(m.esim.simId), 100);
+    assert.equal(h.network.buckets.get(m.esim.simId), 100 + 20);
 
     assert.equal((await complete(view.viewToken)).json().error, 'already_completed');
   });
@@ -241,7 +241,7 @@ describe('never cut off', () => {
     const done = await h.app.inject({ method: 'POST', url: `/v1/me/views/${v.viewId}/complete`, headers: m.auth, payload: { viewToken: v.viewToken } });
     assert.equal(done.json().outcome, 'credited');
     assert.equal(done.json().status.networkSynced, false);
-    assert.equal(h.network.buckets.get(m.esim.simId), 50);
+    assert.equal(h.network.buckets.get(m.esim.simId), 50 + 20);
 
     // Someone pays for an eSIM while the network is down: the payment is kept, the eSIM follows.
     const late = await h.signup(30);
@@ -250,7 +250,7 @@ describe('never cut off', () => {
 
     h.network.down = false;
     assert.deepEqual(await h.bolt.tick(), { retries: 0, replacements: 0, checked: 2, failed: 0 });
-    assert.equal(h.network.buckets.get(m.esim.simId), 100);
+    assert.equal(h.network.buckets.get(m.esim.simId), 100 + 20);
     assert.equal((await h.app.inject({ method: 'GET', url: '/v1/me', headers: m.auth })).json().networkSynced, true);
     const lateStatus = (await h.app.inject({ method: 'GET', url: '/v1/me', headers: late.auth })).json();
     assert.equal(lateStatus.esim.state, 'ready');

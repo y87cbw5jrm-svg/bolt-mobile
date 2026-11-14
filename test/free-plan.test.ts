@@ -64,6 +64,7 @@ describe('free plan rules', () => {
     assert.deepEqual(fundingProblems(loadConfig({})), []);
     assert.match(fundingProblems(loadConfig({ ESIM_PRICE_CENTS: '0' })).join(), /ESIM_PRICE_CENTS/);
     assert.match(fundingProblems(loadConfig({ ESIM_REPLACEMENT_PRICE_CENTS: '0' })).join(), /ESIM_REPLACEMENT_PRICE_CENTS/);
+    assert.match(fundingProblems(loadConfig({ FLOOR_RESERVE_MB: '3000' })).join(), /32 kbit\/s reserve/, 'the eSIM fee has to pay for the reserve too');
     assert.match(fundingProblems(loadConfig({ ADMOB_AD_UNITS: 'x', ADMOB_FLOOR_ECPM_CENTS: '200' })).join(), /ADMOB_FLOOR_ECPM_CENTS/);
     assert.deepEqual(fundingProblems(loadConfig({ ADMOB_AD_UNITS: 'x' })), []);
     assert.throws(() => loadConfig({ FREE_MARGIN_PERCENT: '95' }), /at most 90/);

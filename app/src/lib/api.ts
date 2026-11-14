@@ -139,9 +139,10 @@ export interface PollStart {
 
 export interface CreditResult {
   outcome: 'credited' | 'daily_cap' | 'not_eligible' | 'duplicate';
-  /** Data added. Floor data owed was paid back first (paidBackMb). */
+  /** Data added that the member can see. */
   mb: number;
-  paidBackMb: number;
+  /** What went first to the hidden backup data that keeps the line at 32 kbit/s when the rest runs out. */
+  keptMb: number;
   status: MemberStatus;
 }
 

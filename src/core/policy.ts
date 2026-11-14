@@ -14,8 +14,13 @@ export interface LineState {
   premiumUntil: string | null;
   /** End of the member's current sponsored month (full speed while data lasts), or null. */
   sponsoredUntil: string | null;
-  /** Sponsored data left, in MB. */
+  /** Data on the line, in MB, including the hidden reserve. */
   bucketMb: number;
+  /**
+   * The last MB of every account, kept back for use at 32 kbit/s: prepaid, so the floor's cost is
+   * covered before it's used. The member sees bucketMb minus this.
+   */
+  reserveMb: number;
 }
 
 export function isPremium(premiumUntil: string | null, now: Date): boolean {
@@ -24,12 +29,12 @@ export function isPremium(premiumUntil: string | null, now: Date): boolean {
 
 export function decideProfile(line: LineState, now: Date): Profile {
   if (isPremium(line.premiumUntil, now)) return 'PREMIUM_MAX';
-  if (line.bucketMb > 0) {
+  if (line.bucketMb > line.reserveMb) {
     // A brand is paying for this month: the member's data runs at full speed.
     const sponsored = line.sponsoredUntil !== null && Date.parse(line.sponsoredUntil) > now.getTime();
     return sponsored ? 'SPONSORED_MAX' : 'FREE_1M';
   }
-  // Out of data: the 32 kbit/s floor. Never off: messages, notifications and polls still get through.
-  // Data used here is paid back from what the member earns next.
+  // Out of data the member can see: the 32 kbit/s floor, using the hidden reserve. Never off: messages,
+  // notifications and polls still get through.
   return 'FLOOR_32K';
 }

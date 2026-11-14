@@ -42,11 +42,12 @@ export const WINDOW_DAYS = 30;
  *
  * Every sponsor payment and every free-plan cost is added to a ledger of daily
  * totals. Data for a message or a sponsored month is sized from what its sponsor
- * pays, after the margin. Data a member uses at the 32 kbit/s floor is owed and
- * paid back first from the data they earn next, so their own ads pay for it.
+ * pays, after the margin. The 32 kbit/s floor runs on a hidden reserve on every
+ * line, paid by the eSIM fee and refilled first from the data the member earns.
+ * Data used past the whole reserve is owed and paid back from what they earn next.
  * The margin covers the costs no single action pays for (line fees, eSIMs
- * beyond what their fee paid, and floor data not paid back yet), and rises by
- * itself when those costs need more.
+ * beyond what their fee paid, and data not paid back yet), and rises by itself
+ * when those costs need more.
  */
 export class FreePlan {
   constructor(private readonly deps: { db: DatabaseSync; config: Config; now: () => Date }) {}
@@ -84,11 +85,12 @@ export class FreePlan {
   esimRefunded(amountCents: number) {
     this.record('revEsim', -netOfVatCents(amountCents, this.costs.vatPercent) * MC_PER_CENT, -1);
   }
+  /** A new eSIM, with its welcome data and 32 kbit/s reserve. */
   esimCreated(welcomeMb: number) {
     this.record('costEsim', this.costs.esimCents * MC_PER_CENT, 1);
     this.record('costWelcome', dataCostMc(welcomeMb, this.costs), welcomeMb);
   }
-  /** Data used at the 32 kbit/s floor (positive), or paid back from data the member earned (negative). */
+  /** Data used at 32 kbit/s past the reserve (positive), or paid back from data the member earned (negative). */
   floorUsed(kb: number) {
     this.record('costFloor', kbCostMc(kb, this.costs), kb);
   }
@@ -231,11 +233,11 @@ export class FreePlan {
 export function fundingProblems(config: Config): string[] {
   const { costs } = config;
   const problems: string[] = [];
-  const welcomeCents = Math.ceil(dataCostMc(config.welcomeBucketMb, costs) / MC_PER_CENT);
+  const welcomeCents = Math.ceil(dataCostMc(config.welcomeBucketMb + config.floorReserveMb, costs) / MC_PER_CENT);
   const esimNet = netOfVatCents(config.esimPriceCents, costs.vatPercent);
   if (esimNet < costs.esimCents + welcomeCents) {
     problems.push(
-      `ESIM_PRICE_CENTS (${config.esimPriceCents}, ${esimNet} without VAT) must pay for the eSIM (${costs.esimCents}) and the welcome data (${welcomeCents}).`,
+      `ESIM_PRICE_CENTS (${config.esimPriceCents}, ${esimNet} without VAT) must pay for the eSIM (${costs.esimCents}) and the welcome data and 32 kbit/s reserve (${welcomeCents}).`,
     );
   }
   if (netOfVatCents(config.replacementPriceCents, costs.vatPercent) < costs.esimCents) {
