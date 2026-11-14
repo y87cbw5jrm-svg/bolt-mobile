@@ -137,7 +137,7 @@ describe('staff console: pilot dashboard', () => {
     assert.equal(d.sponsors.directViews, 2);
     assert.equal(d.sponsors.directRevenueCents, 60);
     assert.equal(d.sponsors.revenuePerFreeMemberPerMonthCents, 60);
-    assert.equal(d.data.mbGiven, 240); // two welcome buckets with their 20 MB reserves, and two messages
+    assert.equal(d.data.mbGiven, 210); // two welcome buckets with their 5 MB reserves, and two messages
     assert.equal(d.premium.share, 0.5);
     assert.deepEqual(d.esim, { ordersPaid: 2, revenueCents: 1000, refundsDue: 0 });
   });

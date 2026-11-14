@@ -64,7 +64,7 @@ describe('sponsored months', () => {
     assert.equal(done.status.bucketMb, before.bucketMb + 2000);
     assert.deepEqual(done.status.sponsoredMonth, { sponsor: 'Snack brand (example)', endsAt: new Date(h.clock.now().getTime() + 30 * DAY).toISOString() });
     assert.equal(h.network.profiles.get(m.esim.simId), 'SPONSORED_MAX');
-    assert.equal(h.network.buckets.get(m.esim.simId), before.bucketMb + 20 + 2000); // what they saw, the hidden reserve, and the month
+    assert.equal(h.network.buckets.get(m.esim.simId), before.bucketMb + 5 + 2000); // what they saw, the hidden reserve, and the month
 
     // It doesn't use up the day's sponsored messages.
     assert.equal(done.status.messagesLeftToday, before.messagesLeftToday);

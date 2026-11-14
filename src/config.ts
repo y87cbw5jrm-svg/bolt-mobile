@@ -142,7 +142,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     welcomeBucketMb: int(env, 'WELCOME_BUCKET_MB', 50),
     mbPerMessage: int(env, 'MB_PER_MESSAGE', 50),
     minMbPerMessage: int(env, 'MIN_MB_PER_MESSAGE', 2),
-    floorReserveMb: int(env, 'FLOOR_RESERVE_MB', 20),
+    floorReserveMb: int(env, 'FLOOR_RESERVE_MB', 5),
     pollMaxMb: int(env, 'POLL_MAX_MB', 500),
     minMbPerPoll: int(env, 'MIN_MB_PER_POLL', 50),
     dailyPollCap: int(env, 'DAILY_POLL_CAP', 3),

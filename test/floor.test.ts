@@ -58,27 +58,27 @@ describe('the 32 kbit/s floor', () => {
   it('keeps a hidden reserve on every line, paid by the eSIM fee, so 32 kbit/s is paid for before it is used', async () => {
     const { h } = await setup();
     const m = await h.join(20);
-    // 50 MB welcome data the member sees, and 20 MB they don't.
-    assert.equal(h.network.buckets.get(m.esim.simId), 70);
+    // 50 MB welcome data the member sees, and 5 MB they don't.
+    assert.equal(h.network.buckets.get(m.esim.simId), 55);
     assert.equal((await me(h, m)).bucketMb, 50);
     const fp = h.bolt.freePlan.report();
     assert.equal(fp.units.esims, 1);
-    assert.equal(fp.costCents.welcomeData, Math.round((70 * 150) / 1000), 'the welcome data and the reserve are counted as eSIM costs');
+    assert.equal(fp.costCents.welcomeData, Math.round((55 * 150) / 1000), 'the welcome data and the reserve are counted as eSIM costs');
   });
 
   it('runs at 32 kbit/s when the data the member sees is used up: slower, never off, and tells them a poll gets them back', async () => {
     const { h } = await setup();
     const m = await h.join(20);
-    const res = (await report(h, m, 20, 0)).json().status; // the 50 MB used: only the reserve is left
+    const res = (await report(h, m, 5, 0)).json().status; // the 50 MB used: only the reserve is left
     assert.equal(res.profile, 'FLOOR_32K');
     assert.equal(res.bucketMb, 0, 'shows 0 MB');
     assert.equal(h.network.profiles.get(m.esim.simId), 'FLOOR_32K');
     assert.deepEqual(h.push.sent.at(-1), { token: m.pushToken, ...noticeText({ kind: 'bucketEmpty' }, 'en') });
     assert.match(noticeText({ kind: 'bucketEmpty' }, 'en').body, /32 kbit\/s.*poll/);
 
-    // 13 MB used at the floor comes out of the reserve: nothing owed, no repeated notice.
+    // 3 MB used at the floor comes out of the reserve: nothing owed, no repeated notice.
     const notices = h.push.sent.length;
-    const after = (await report(h, m, 7, 0)).json().status;
+    const after = (await report(h, m, 2, 0)).json().status;
     assert.equal(after.bucketMb, 0);
     assert.equal(after.floorOwedMb, 0);
     assert.equal(h.push.sent.length, notices);
@@ -88,33 +88,34 @@ describe('the 32 kbit/s floor', () => {
   it('tops the reserve back up first from the next data the member earns', async () => {
     const { h, pollId } = await setup();
     const m = await h.join(20);
-    await report(h, m, 7, 0); // 13 MB of the reserve used at 32 kbit/s
+    await report(h, m, 2, 0); // 3 MB of the reserve used at 32 kbit/s
 
-    // A €0.50 poll pays for 233 MB: 13 of it refills the reserve, the member sees 220.
+    // A €0.50 poll pays for 233 MB: 3 of it refills the reserve, the member sees 230.
     const done = (await answerPoll(h, m, pollId)).done.json();
-    assert.deepEqual([done.mb, done.keptMb], [220, 13]);
+    assert.deepEqual([done.mb, done.keptMb], [230, 3]);
     assert.equal(done.status.profile, 'FREE_1M');
-    assert.equal(done.status.bucketMb, 220);
-    assert.equal(lineMb(h, m), 7 + 233, 'all of it is on the line');
+    assert.equal(done.status.bucketMb, 230);
+    assert.equal(lineMb(h, m), 2 + 233, 'all of it is on the line');
     assert.equal(h.bolt.freePlan.report().units.mbFromPolls, 233, 'the sponsor paid for all of it');
   });
 
-  it('refills the reserve from messages too, a bit at a time', async () => {
+  it('pays back and refills from messages too, a bit at a time', async () => {
     const { h } = await setup();
     const m = await h.join(20);
-    await report(h, m, 0, 0); // the whole reserve used
+    await report(h, m, 0, 10_000); // the whole reserve used, and 10 MB more
     const view = async () => {
       const v = (await h.app.inject({ method: 'POST', url: '/v1/me/views', headers: m.auth })).json();
       h.clock.advance(15_000);
       return (await h.app.inject({ method: 'POST', url: `/v1/me/views/${v.viewId}/complete`, headers: m.auth, payload: { viewToken: v.viewToken } })).json();
     };
     let done = await view();
-    assert.deepEqual([done.mb, done.keptMb], [0, 14], 'all 14 MB goes to the reserve');
+    assert.deepEqual([done.mb, done.keptMb], [0, 14], '10 MB pays back what was owed, 4 refills the reserve');
     assert.equal(done.status.profile, 'FLOOR_32K', 'still at the floor: nothing to see yet');
+    assert.equal(owedKb(h, m), 0);
     done = await view();
-    assert.deepEqual([done.mb, done.keptMb], [8, 6]);
+    assert.deepEqual([done.mb, done.keptMb], [13, 1]);
     assert.equal(done.status.profile, 'FREE_1M');
-    assert.equal(lineMb(h, m), 28);
+    assert.equal(lineMb(h, m), 4 + 14);
   });
 
   it('counts data used at 32 kbit/s beyond the whole reserve as owed, and pays it back first', async () => {
@@ -125,9 +126,9 @@ describe('the 32 kbit/s floor', () => {
     assert.equal((await me(h, m)).floorOwedMb, 13);
     assert.equal(h.bolt.freePlan.report().units.mbFloor, 13);
 
-    // 233 MB: 13 pays back what's owed, 20 refills the reserve, the member sees 200.
+    // 233 MB: 13 pays back what's owed, 5 refills the reserve, the member sees 215.
     const done = (await answerPoll(h, m, pollId)).done.json();
-    assert.deepEqual([done.mb, done.keptMb], [200, 33]);
+    assert.deepEqual([done.mb, done.keptMb], [215, 18]);
     assert.equal(done.status.floorOwedMb, 0);
     assert.equal(owedKb(h, m), 0);
     assert.equal(lineMb(h, m), 220);
@@ -139,7 +140,7 @@ describe('the 32 kbit/s floor', () => {
   it('keeps a whole poll round trip at the floor to a few kilobytes', async () => {
     const { h, pollId } = await setup();
     const m = await h.join(20);
-    await report(h, m, 7, 0);
+    await report(h, m, 2, 0);
 
     const list = await h.app.inject({ method: 'GET', url: '/v1/me/polls', headers: m.auth });
     const { start, done } = await answerPoll(h, m, pollId, true);

@@ -39,7 +39,7 @@ describe('new eSIM after a lost phone', () => {
     assert.ok(h.network.terminated.has(oldSim));
     const newSim = h.network.replaced.get(oldSim)!.simId;
     assert.equal(h.network.profiles.get(newSim), 'FREE_1M');
-    assert.equal(h.network.buckets.get(newSim), 50 + 20, 'data balance, reserve included, moves with the line');
+    assert.equal(h.network.buckets.get(newSim), 50 + 5, 'data balance, reserve included, moves with the line');
   });
 
   it('can be stopped by the real owner with their passkey, and the payment is marked for a refund', async () => {
