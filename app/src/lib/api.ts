@@ -34,7 +34,7 @@ export interface MemberStatus {
   subscription: SubscriptionStatus | null;
   /** A new eSIM waiting to take over after a lost phone. */
   replacement: { state: 'waiting'; effectiveAt: string } | null;
-  /** A brand paying for this member's month of data, until endsAt. */
+  /** A brand paying for this member's data for a week, until endsAt. */
   sponsoredMonth: { sponsor: string; endsAt: string } | null;
   isMinor: boolean;
   messagesLeftToday: number;
@@ -102,7 +102,7 @@ export interface ViewStart {
   expiresAt: string;
 }
 
-/** A sponsored month the member can join by watching the brand's message once. */
+/** A sponsored week the member can join by watching the brand's message once. */
 export interface Offer {
   id: string;
   sponsor: string;

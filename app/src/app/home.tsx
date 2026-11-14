@@ -21,7 +21,7 @@ export default function Home() {
   const signedIn = Boolean(session?.activationCode);
   // At 32 kbit/s on mobile data: polls only, nothing heavy.
   const lowData = useLowData();
-  // Videos (ads, messages, sponsored-month offers) only on Wi-Fi: on mobile data one can cost more data than it earns.
+  // Videos (ads, messages, sponsored-week offers) only on Wi-Fi: on mobile data one can cost more data than it earns.
   const videos = useConnection() === 'wifi';
   const statusLoaded = status !== null;
   const loadOffers = useCallback(async () => {

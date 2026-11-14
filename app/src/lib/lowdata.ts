@@ -5,7 +5,7 @@ import { useSession } from './session';
 
 /**
  * How the phone is connected. Sponsored videos (ad-network ads, BOLT's own messages and the message
- * that starts a sponsored month) play only on Wi-Fi: a video can take more data to watch than it
+ * that starts a sponsored week) play only on Wi-Fi: a video can take more data to watch than it
  * earns, so on mobile data the app offers polls, which take a few kilobytes.
  */
 export function useConnection(): Connection {

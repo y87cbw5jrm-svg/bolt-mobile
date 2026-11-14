@@ -16,11 +16,11 @@ const insert = db.prepare(
 );
 for (const c of EXAMPLES) insert.run(c.id, c.sponsor, c.creative_url, c.duration_sec, c.category, c.min_age, c.cpm_cents);
 
-// An example sponsored month: 2 GB at 1 Mbit/s for 30 days, €5 per member who joins.
+// An example sponsored week: 1 GB at 1 Mbit/s for 7 days, €2.50 per member who joins.
 db.prepare(
   `INSERT OR IGNORE INTO campaigns (id, sponsor, creative_url, duration_sec, category, min_age, kind, month_mb, month_price_cents)
    VALUES (?, ?, ?, ?, ?, ?, 'month', ?, ?)`,
-).run('cmp_example_month', 'Example sponsor: snack brand', 'https://cdn.example.invalid/month.mp4', 20, 'food', 0, 2000, 500);
+).run('cmp_example_month', 'Example sponsor: snack brand', 'https://cdn.example.invalid/month.mp4', 20, 'food', 0, 1000, 250);
 // An example poll: two questions, €0.50 per answer (233 MB per answer at €1.50/GB and a 30% margin).
 db.prepare(
   `INSERT OR IGNORE INTO campaigns (id, sponsor, creative_url, duration_sec, category, min_age, kind, poll_price_cents, poll_questions)

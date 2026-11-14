@@ -16,7 +16,7 @@ Payments run through **Mollie** (iDEAL first payment, then a monthly SEPA direct
 | Profile | Speed | When |
 | --- | --- | --- |
 | `PREMIUM_MAX` | Full 5G | A paid premium period is running |
-| `FREE_1M` | 1 Mbit/s | Free member with sponsored data left, also during a brand's sponsored month |
+| `FREE_1M` | 1 Mbit/s | Free member with sponsored data left, also during a brand's sponsored week |
 | `FLOOR_32K` | 32 kbit/s | Free member whose data is used up (the app shows 0 MB). Still connected: messages, notifications and polls get through. Uses the hidden reserve (below), which is already paid for |
 
 There is no "barred" profile in the code. `decideProfile` in `src/core/policy.ts` is the single place that picks a profile, and it can only return these three.
@@ -26,10 +26,10 @@ There is no "barred" profile in the code. `decideProfile` in `src/core/policy.ts
 **The free plan pays for itself** (`src/free-plan.ts`, `src/core/economics.ts`)
 - Sponsors and eSIM fees have to cover everything the free plan costs, without counting premium.
 - **Every MB is paid for when it's given.** Of every sponsor payment, `FREE_MARGIN_PERCENT` (30%) is BOLT's margin and the rest buys the member's data, never more than `MB_PER_MESSAGE`. At €1.50 per GB, €5 per 1,000 views (about what ad networks pay for rewarded video in Western Europe) pays for 2 MB, €15 for 7 MB and €30 for 14 MB. A campaign whose price can't pay for `MIN_MB_PER_MESSAGE` (2 MB: €4.29 per 1,000 at those costs) can't be added. AdMob rewards are sized the same way from `ADMOB_FLOOR_ECPM_CENTS` (€5 by default), the floor set on the ad units in AdMob.
-- **Sponsored months** must be priced to pay for their data after the margin: at least €2.15 per GB per member at those costs. 2 GB for €5 works; 5 GB for €3 doesn't.
+- **Sponsored weeks** must be priced to pay for their data after the margin: at least €2.15 per GB per member at those costs. 1 GB for €2.50 works; 5 GB for €3 doesn't.
 - **The eSIM fee pays for the eSIM, its welcome data and the 32 kbit/s reserve.** The server won't start in production with an eSIM or replacement price that can't, or an AdMob floor below the minimum.
 - **The 32 kbit/s floor is paid for before it's used.** The last `FLOOR_RESERVE_MB` (5 MB) on every line is a hidden reserve: the member never sees it, and when the data they see is used up (0 MB) the line drops to 32 kbit/s and runs on the reserve, still connected. A new eSIM starts with the welcome data plus the reserve, paid by the eSIM fee. After that, data the member earns refills the reserve first and they see the rest: a 233 MB poll after 3 MB used at 32 kbit/s shows "+230 MB" (the app says where the 3 went), and the line holds all 233. A quick poll is the way back up: it works at 32 kbit/s and a whole poll takes under 2 kB from the server (a test holds it to that).
-- **Videos only on Wi-Fi.** A video ad can take more data to watch than it earns, so the app plays sponsored videos (ad-network ads, BOLT's own messages, sponsored-month starts) only on Wi-Fi. On mobile data it offers polls.
+- **Videos only on Wi-Fi.** A video ad can take more data to watch than it earns, so the app plays sponsored videos (ad-network ads, BOLT's own messages, sponsored-week starts) only on Wi-Fi. On mobile data it offers polls.
 - **Backstop: past the whole reserve.** A poll needs only a few kB; the reserve is there for what else the phone does at 32 kbit/s (chats, notifications, background updates) and for what's used in the moment before the network applies the slower speed. 5 MB is about 20 minutes of nonstop transfer at 32 kbit/s, or roughly a day of a phone idling with notifications on, for under 1 cent per line. If a line still uses it all, the network reports what it uses after that (`floorKb`); it's owed, and the next data the member earns pays it back first, before the reserve.
 - **The margin pays for what no single action does**: line fees, eSIMs beyond what their fee paid, and data used past the reserve that's not paid back yet (a member who never earns again). Every sponsor payment and every cost goes into a ledger of daily totals (no member ids). When those shared costs over the last 30 days need more than the configured margin, the margin goes up by itself, up to 90%, and each message gives less data until the plan is covered again. Campaigns whose price pays for no data at the margin in force aren't shown.
 - The staff console shows, for the last 30 days, what the free plan brought in and cost, the margin in force, and the lowest prices campaigns can have.
@@ -100,13 +100,13 @@ There is no "barred" profile in the code. `decideProfile` in `src/core/policy.ts
 - A daily cap per member, counted in Amsterdam days.
 - Premium members get no messages and earn no ad data.
 
-**Sponsored months** (`Bolt.offers`, `Bolt.claimOffer`, `Bolt.completeView`)
-- A second way for brands to pay: a brand pays for a member's month of data, for example 2 GB for €5 per member. Staff set it up as a campaign of kind `month` with the data per member (`monthMb`) and the price per member (`monthPriceCents`).
-- A member joins by watching the brand's message once, through the same server-issued view and token as any message. Only when it has fully played does the month start: the data is credited. It runs at 1 Mbit/s like all free data: at full speed a phone can stream HD video and use 2 GB in an evening. Polls and other messages stay available during the month.
-- During the month, that brand's other messages come first in the member's rotation.
-- One month at a time, each brand's month once per member, never for premium members or before the eSIM. Joining doesn't count towards the day's message cap.
-- When the month ends the data left stays. When the data runs out first, it drops to 32 kbit/s like any free line: never cut off.
-- The sponsor pays per member who joins, and the budget is a number of members. Two quick claims, or premium starting while the message plays, never start a second month or bill the sponsor twice.
+**Sponsored weeks** (`Bolt.offers`, `Bolt.claimOffer`, `Bolt.completeView`)
+- A second way for brands to pay: a brand pays for a member's data for a week, for example 1 GB for €2.50 per member. Staff set it up as a campaign of kind `month` with the data per member (`monthMb`) and the price per member (`monthPriceCents`). The code still calls it a sponsored "month" (`sponsored_months`, `sponsoredMonth`), from when it lasted 30 days; it lasts `SPONSORED_DAYS` (7).
+- A member joins by watching the brand's message once, through the same server-issued view and token as any message. Only when it has fully played does the week start: the data is credited. It runs at 1 Mbit/s like all free data: at full speed a phone can stream HD video and use 2 GB in an evening. Polls and other messages stay available during the week.
+- For the 7 days the brand's name is on the member's data in the app, and that brand's other messages come first in the member's rotation.
+- One sponsored week at a time, each campaign once per member, never for premium members or before the eSIM. Joining doesn't count towards the day's message cap.
+- When the week ends the data left stays. When the data runs out first, it drops to 32 kbit/s like any free line: never cut off.
+- The sponsor pays per member who joins, and the budget is a number of members. Two quick claims, or premium starting while the message plays, never start a second week or bill the sponsor twice.
 - Sponsors see exactly what they see for messages: how many joined, by age group, gender and country, with small groups folded. Never who.
 
 **Sponsored polls** (`Bolt.polls`, `Bolt.startPoll`, `Bolt.answerPoll`, `Campaigns.report`)
@@ -154,12 +154,12 @@ Member app (header `Authorization: Bearer <token from signup>`):
 | `PUT` | `/v1/me/push-token` | `{ token, lang? }`: this phone's Expo push token, or `null` to stop notifications |
 | `POST` | `/v1/me/views` | Start a sponsored message. Returns the campaign and a view token |
 | `POST` | `/v1/me/ad-ticket` | A one-time ticket for the next AdMob ad. The app gives it to Google as the reward's user id instead of the member id; it credits one ad and expires after an hour |
-| `POST` | `/v1/me/views/:viewId/complete` | `{ viewToken }` after the message has played. Credits data, or starts a sponsored month |
-| `GET` | `/v1/me/offers` | Sponsored months the member can join now |
+| `POST` | `/v1/me/views/:viewId/complete` | `{ viewToken }` after the message has played. Credits data, or starts a sponsored week |
+| `GET` | `/v1/me/offers` | Sponsored weeks the member can join now |
 | `GET` | `/v1/me/polls` | Sponsored polls the member can answer now, and how many more today |
 | `POST` | `/v1/me/polls/:campaignId/start` | Start a poll: its questions, a view token, and the data it gives |
 | `POST` | `/v1/me/views/:viewId/answers` | `{ viewToken, answers }`: one choice per question. Credits data: `mb` is what the member sees, `keptMb` what refilled the reserve (and paid back data used past it). `?brief=true` returns only what changed, for phones at 32 kbit/s |
-| `POST` | `/v1/me/offers/:campaignId/claim` | Join a sponsored month: starts a view of the brand's message, completed like any other |
+| `POST` | `/v1/me/offers/:campaignId/claim` | Join a sponsored week: starts a view of the brand's message, completed like any other |
 | `POST` | `/v1/me/premium` | Start premium. Returns a checkout URL and who pays |
 | `DELETE` | `/v1/me/premium` | Cancel premium. It runs to the end of the paid month |
 
@@ -202,7 +202,7 @@ npm run staff -- disable stf_...        # her token stops working at once
 ```
 
 - **Pilot**: whether the free plan paid for itself over the last 30 days (what it brought in and cost, the margin in force, the data a message gives at common prices, and the lowest prices campaigns can have); then the three numbers that decide the pilot (sponsor revenue and data given per free member per month, premium share), plus members, sponsored months, eSIM fees and premium payments for the last 7, 30 or 90 days.
-- **Campaigns**: add a campaign of messages (price per 1,000 finished views, budget in views), a sponsored month (data and price per member, budget in members) or a poll (questions and price per answer, budget in answers), with dates, targeting (age range, countries, genders) and the sponsor login that may see it; pause and resume. A campaign stops by itself when it ends or its budget is used.
+- **Campaigns**: add a campaign of messages (price per 1,000 finished views, budget in views), a sponsored week (data and price per member, budget in members) or a poll (questions and price per answer, budget in answers), with dates, targeting (age range, countries, genders) and the sponsor login that may see it; pause and resume. A campaign stops by itself when it ends or its budget is used.
 - **Report**: exactly what the sponsor sees: totals per day, and per age group, gender and country with small groups folded together, plus a CSV for the invoice. For a closed poll, the answers per choice, overall and per group.
 - **Sponsors**: create a login for an advertiser (the token is shown once) or disable one.
 - **Members**: find a member by BOLT number or id; see their plan, orders, passkeys, data earned and history.
@@ -219,7 +219,7 @@ Requires Node 22.13 or later (uses the built-in `node:sqlite`).
 npm install
 cp .env.example .env   # then set INTERNAL_TOKEN and the two DATA_* keys
 npm run staff -- add "Your name"   # your login for /admin
-npm run seed           # example campaigns, including a sponsored month
+npm run seed           # example campaigns, including a sponsored week
 npm run dev            # http://127.0.0.1:3000
 npm test
 ```

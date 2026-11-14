@@ -38,13 +38,13 @@ export interface Campaign {
   cpmCents: number;
   startsAt: string | null;
   endsAt: string | null;
-  /** The sponsor's budget: finished views, or for a sponsored month, members. null: no cap. */
+  /** The sponsor's budget: finished views, or for a sponsored week, members. null: no cap. */
   maxViews: number | null;
-  /** 'views': paid per 1,000 finished messages. 'month': a sponsored month, paid per member who joins. 'poll': paid per completed answer. */
+  /** 'views': paid per 1,000 finished messages. 'month': a sponsored week, paid per member who joins. 'poll': paid per completed answer. */
   kind: CampaignKind;
-  /** Sponsored month: data each member gets, in MB. */
+  /** Sponsored week: data each member gets, in MB. */
   monthMb: number | null;
-  /** Sponsored month: what the sponsor pays per member, in cents. */
+  /** Sponsored week: what the sponsor pays per member, in cents. */
   monthPriceCents: number | null;
   /** Poll: what the sponsor pays per completed answer, in cents. */
   pollPriceCents: number | null;
@@ -112,7 +112,7 @@ export function campaignState(c: Campaign, finishedViews: number, now: Date): Ca
 /** Revenue in cents for a number of finished views. */
 export const revenueCents = (finishedViews: number, cpmCents: number) => Math.round((finishedViews * cpmCents) / 1000);
 
-/** What a campaign has earned: per 1,000 views, or per member for a sponsored month. */
+/** What a campaign has earned: per 1,000 views, or per member for a sponsored week. */
 export function campaignRevenueCents(c: Pick<Campaign, 'kind' | 'cpmCents' | 'monthPriceCents' | 'pollPriceCents'>, finished: number): number {
   if (c.kind === 'month') return finished * (c.monthPriceCents ?? 0);
   if (c.kind === 'poll') return finished * (c.pollPriceCents ?? 0);
@@ -136,8 +136,11 @@ export function groupsToShow<T extends { size: number }>(groups: T[]): { shown: 
   return { shown, folded };
 }
 
-/** How long a sponsored month lasts. */
-export const SPONSORED_MONTH_DAYS = 30;
+/**
+ * How long a brand's sponsorship of a member's data lasts: a week. (The code calls it a sponsored
+ * "month", campaign kind `month`, from when it lasted 30 days.)
+ */
+export const SPONSORED_DAYS = 7;
 
 /**
  * Whether a campaign may be shown to a viewer. Only age, gender and country

@@ -7,7 +7,7 @@ type H = ReturnType<typeof harness>;
 type Member = Awaited<ReturnType<H['join']>>;
 const DAY = 24 * HOUR;
 
-/** A sponsored month: 2 GB at 1 Mbit/s for €5 per member who joins (the data costs €3 at €1.50/GB). */
+/** A sponsored week: 2 GB at 1 Mbit/s for €5 per member who joins (the data costs €3 at €1.50/GB). */
 async function monthCampaign(h: H, extra: Record<string, unknown> = {}) {
   const res = await h.app.inject({
     method: 'POST',
@@ -39,15 +39,15 @@ async function joinMonth(h: H, m: Member, campaignId: string) {
   return h.app.inject({ method: 'POST', url: `/v1/me/views/${view.viewId}/complete`, headers: m.auth, payload: { viewToken: view.viewToken } });
 }
 
-describe('sponsored months', () => {
-  it('a brand pays for the month: the member watches once and gets 2 GB for 30 days, at 1 Mbit/s like all free data', async () => {
+describe('sponsored weeks', () => {
+  it('a brand pays for the week: the member watches once and gets the data, at 1 Mbit/s like all free data, with the brand on it for 7 days', async () => {
     const h = harness();
     const id = await monthCampaign(h);
     const m = await h.join(20);
     const before = (await h.app.inject({ method: 'GET', url: '/v1/me', headers: m.auth })).json();
     assert.equal(before.sponsoredMonth, null);
 
-    assert.deepEqual(await offers(h, m), [{ id, sponsor: 'Snack brand (example)', mb: 2000, days: 30, durationSec: 20 }]);
+    assert.deepEqual(await offers(h, m), [{ id, sponsor: 'Snack brand (example)', mb: 2000, days: 7, durationSec: 20 }]);
 
     // The message has to play to the end first.
     const claim = (await h.app.inject({ method: 'POST', url: `/v1/me/offers/${id}/claim`, headers: m.auth })).json();
@@ -62,15 +62,17 @@ describe('sponsored months', () => {
     assert.equal(done.mb, 2000);
     assert.equal(done.status.profile, 'FREE_1M', 'not full speed: 2 GB would be gone in an evening');
     assert.equal(done.status.bucketMb, before.bucketMb + 2000);
-    assert.deepEqual(done.status.sponsoredMonth, { sponsor: 'Snack brand (example)', endsAt: new Date(h.clock.now().getTime() + 30 * DAY).toISOString() });
+    assert.deepEqual(done.status.sponsoredMonth, { sponsor: 'Snack brand (example)', endsAt: new Date(h.clock.now().getTime() + 7 * DAY).toISOString() });
     assert.equal(h.network.profiles.get(m.esim.simId), 'FREE_1M');
     assert.equal(h.network.buckets.get(m.esim.simId), before.bucketMb + 5 + 2000); // what they saw, the hidden reserve, and the month
 
     // It doesn't use up the day's sponsored messages.
     assert.equal(done.status.messagesLeftToday, before.messagesLeftToday);
 
-    // After 30 days the month is over, and the data that's left stays.
-    h.clock.advance(30 * DAY + HOUR);
+    // Still on after 6 days; after 7 the week is over, and the data that's left stays.
+    h.clock.advance(6 * DAY);
+    assert.ok((await h.app.inject({ method: 'GET', url: '/v1/me', headers: m.auth })).json().sponsoredMonth);
+    h.clock.advance(DAY + HOUR);
     await h.bolt.tick();
     const after = (await h.app.inject({ method: 'GET', url: '/v1/me', headers: m.auth })).json();
     assert.equal(after.sponsoredMonth, null);
@@ -96,7 +98,7 @@ describe('sponsored months', () => {
     assert.equal(earned.status.profile, 'FREE_1M');
   });
 
-  it('keeps polls available during the month', async () => {
+  it('keeps polls available during the week', async () => {
     const h = harness();
     const id = await monthCampaign(h);
     const poll = await h.app.inject({
@@ -282,7 +284,7 @@ describe('sponsored months', () => {
     const left = () => (h.db.prepare('SELECT member_id FROM sponsored_months').all() as { member_id: string }[]).map((r) => r.member_id);
     assert.deepEqual(left(), [other.memberId]);
 
-    h.clock.advance(30 * DAY + 89 * DAY);
+    h.clock.advance(7 * DAY + 89 * DAY);
     assert.equal(h.privacy.runRetention().sponsoredMonths, 0);
     h.clock.advance(2 * DAY);
     assert.equal(h.privacy.runRetention().sponsoredMonths, 1);

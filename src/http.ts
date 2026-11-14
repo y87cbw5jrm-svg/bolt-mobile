@@ -209,7 +209,7 @@ export function buildApp(
 
   app.post('/v1/me/views', async (req, reply) => reply.status(201).send(bolt.startView(member(req))));
 
-  // Sponsored months: a brand pays for a member's month of data. Joining starts a view of the brand's message;
+  // Sponsored weeks: a brand pays for a member's data for a week. Joining starts a view of the brand's message;
   // completing it (POST /v1/me/views/:viewId/complete) starts the month.
   app.get('/v1/me/offers', async (req) => bolt.offers(member(req)));
 

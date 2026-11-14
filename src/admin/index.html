@@ -90,7 +90,7 @@
   function euros(cents) { return cents == null ? '–' : '€' + (cents / 100).toFixed(2); }
   function num(n) { return n == null ? '–' : Number(n).toLocaleString('en-GB'); }
   function gb(mb) { return mb == null ? '–' : mb >= 1000 ? (mb / 1000).toLocaleString('en-GB', { maximumFractionDigits: 1 }) + ' GB' : mb + ' MB'; }
-  /** What a campaign charges: per 1,000 views, or per member for a sponsored month. */
+  /** What a campaign charges: per 1,000 views, or per member for a sponsored week. */
   function price(c) {
     if (c.kind === 'month') return euros(c.monthPriceCents) + ' per member · ' + gb(c.monthMb);
     if (c.kind === 'poll') return euros(c.pollPriceCents) + ' per answer · ' + (c.pollQuestions || []).length + ' questions';
@@ -190,8 +190,8 @@
         '</div><h3>Money and messages in this period</h3><div class="tiles">' +
         tile(euros(d.sponsors.directRevenueCents), 'Owed by direct sponsors') +
         tile(num(d.sponsors.directViews), 'Finished direct-sponsor messages') +
-        tile(num(d.sponsors.sponsoredMonthsJoined) + ' · ' + euros(d.sponsors.sponsoredMonthRevenueCents), 'Sponsored months joined · owed (included above)') +
-        tile(num(d.sponsors.sponsoredMonthsActive), 'Members in a sponsored month now') +
+        tile(num(d.sponsors.sponsoredMonthsJoined) + ' · ' + euros(d.sponsors.sponsoredMonthRevenueCents), 'Sponsored weeks joined · owed (included above)') +
+        tile(num(d.sponsors.sponsoredMonthsActive), 'Members in a sponsored week now') +
         tile(num(d.sponsors.pollAnswers) + ' · ' + euros(d.sponsors.pollRevenueCents), 'Poll answers · owed (included above)') +
         tile(num(d.sponsors.adNetworkViews), 'Finished ad-network messages (revenue in AdMob)') +
         tile(euros(d.esim.revenueCents), 'eSIM fees (' + num(d.esim.ordersPaid) + ' paid)') +
@@ -218,13 +218,13 @@
       '<div class="tile"><span class="v">' + f.rewardAtCpm.map(function (x) { return x.mb; }).join(' · ') + ' MB</span><span class="k">Per message at ' +
         f.rewardAtCpm.map(function (x) { return euros(x.cpmCents); }).join(' · ') + ' per 1,000</span></div>' +
       '<div class="tile"><span class="v">' + euros(f.minimumPrices.cpmCents) + '</span><span class="k">Lowest campaign price per 1,000 (' + f.minimumPrices.minMbPerMessage + ' MB)</span></div>' +
-      '<div class="tile"><span class="v">' + euros(f.minimumPrices.monthCentsPerGb) + '</span><span class="k">Lowest sponsored-month price per GB per member</span></div>' +
+      '<div class="tile"><span class="v">' + euros(f.minimumPrices.monthCentsPerGb) + '</span><span class="k">Lowest sponsored-week price per GB per member</span></div>' +
       '</div><div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(260px,1fr))">' +
       '<table><thead><tr><th>Brought in</th><th class="num"></th></tr></thead><tbody>' +
-      row('Sponsored messages (' + num(f.units.messagesPaid) + ')', r.messages) + row('Sponsored months (' + num(f.units.monthsJoined) + ')', r.sponsoredMonths) + row('Poll answers (' + num(f.units.pollAnswers) + ')', r.polls) +
+      row('Sponsored messages (' + num(f.units.messagesPaid) + ')', r.messages) + row('Sponsored weeks (' + num(f.units.monthsJoined) + ')', r.sponsoredMonths) + row('Poll answers (' + num(f.units.pollAnswers) + ')', r.polls) +
       row('eSIM fees, without VAT', r.esimFees) + '<tr><th>Total</th><th class="num">' + euros(r.total) + '</th></tr></tbody></table>' +
       '<table><thead><tr><th>Cost</th><th class="num"></th></tr></thead><tbody>' +
-      row('Data from messages (' + num(f.units.mbFromMessages) + ' MB)', c.messageData) + row('Data from sponsored months (' + num(f.units.mbFromMonths) + ' MB)', c.sponsoredMonthData) + row('Data from polls (' + num(f.units.mbFromPolls) + ' MB)', c.pollData) +
+      row('Data from messages (' + num(f.units.mbFromMessages) + ' MB)', c.messageData) + row('Data from sponsored weeks (' + num(f.units.mbFromMonths) + ' MB)', c.sponsoredMonthData) + row('Data from polls (' + num(f.units.mbFromPolls) + ' MB)', c.pollData) +
       row('Welcome data and 32 kbit/s reserves', c.welcomeData) + row('eSIMs (' + num(f.units.esims) + ')', c.esims) +
       row('Data used at 32 kbit/s past the reserve, not paid back yet (' + num(f.units.mbFloor) + ' MB)', c.floorData) +
       row('Line fees', c.lineFees) + '</tbody></table></div>' +
@@ -252,7 +252,7 @@
         '<th>Campaign</th><th>Sponsor login</th><th>Category</th><th>Shown to</th><th>State</th><th class="num">Price</th>' +
         '<th class="num">Finished / joined</th><th class="num">Budget</th><th class="num">Owed</th><th>Dates</th><th></th></tr></thead><tbody>' +
         (list.length ? list.map(function (c) {
-          return '<tr><td>' + esc(c.sponsor) + (c.kind === 'month' ? ' <span class="chip">sponsored month</span>' : c.kind === 'poll' ? ' <span class="chip">poll</span>' : '') + '<br><span class="muted mono">' + esc(c.id) + '</span></td>' +
+          return '<tr><td>' + esc(c.sponsor) + (c.kind === 'month' ? ' <span class="chip">sponsored week</span>' : c.kind === 'poll' ? ' <span class="chip">poll</span>' : '') + '<br><span class="muted mono">' + esc(c.id) + '</span></td>' +
             '<td>' + esc(sponsorName[c.sponsorAccountId] || '–') + '</td><td>' + esc(c.category) + '</td>' +
             '<td>' + esc(targeting(c.targeting)) + '</td><td><span class="chip ' + esc(c.state) + '">' + esc(c.state.replace('_', ' ')) + '</span></td>' +
             '<td class="num">' + esc(price(c)) + '</td><td class="num">' + num(c.finished) + '</td>' +
@@ -264,7 +264,7 @@
         '</tbody></table></div>' +
         '<h3>New campaign</h3><form class="grid" id="new">' +
         '<label>Kind<select name="kind" id="kind"><option value="views">Messages (per 1,000 views)</option>' +
-        '<option value="month">Sponsored month (per member)</option><option value="poll">Poll (per answer)</option></select></label>' +
+        '<option value="month">Sponsored week (per member)</option><option value="poll">Poll (per answer)</option></select></label>' +
         '<label>Campaign name<input name="sponsor" required maxlength="120"></label>' +
         '<label>Sponsor login<select name="sponsorAccountId"><option value="">None</option>' +
         sponsors.filter(function (a) { return !a.disabled; }).map(function (a) { return '<option value="' + esc(a.id) + '">' + esc(a.name) + '</option>'; }).join('') + '</select></label>' +
@@ -277,8 +277,8 @@
         '<fieldset style="border:1px solid var(--line);border-radius:8px;padding:6px 10px"><legend class="muted" style="font-size:13px">Genders (optional, 18+ only)</legend>' +
         ['female', 'male', 'other'].map(function (g) { return '<label style="display:inline-flex;gap:6px;margin-right:10px;color:var(--ink)"><input type="checkbox" name="genders" value="' + g + '">' + GENDER[g] + '</label>'; }).join('') + '</fieldset>' +
         '<label data-kind="views">€ per 1,000 finished views (at least ' + euros(minimum.cpmCents) + ')<input name="cpm" type="number" min="0" step="0.01" value="15.00"></label>' +
-        '<label data-kind="month" hidden>Data per member (GB, for 30 days at 1 Mbit/s)<input name="monthGb" type="number" min="0.1" step="0.1" value="2"></label>' +
-        '<label data-kind="month" hidden>€ per member who joins (at least ' + euros(minimum.monthCentsPerGb) + ' per GB)<input name="monthPrice" type="number" min="0.01" step="0.01" value="5.00"></label>' +
+        '<label data-kind="month" hidden>Data per member (GB, at 1 Mbit/s; the sponsor\'s name is on it for 7 days)<input name="monthGb" type="number" min="0.1" step="0.1" value="1"></label>' +
+        '<label data-kind="month" hidden>€ per member who joins (at least ' + euros(minimum.monthCentsPerGb) + ' per GB)<input name="monthPrice" type="number" min="0.01" step="0.01" value="2.50"></label>' +
         '<label data-kind="poll" hidden>€ per answer (at least ' + euros(minimum.pollCents) + ')<input name="pollPrice" type="number" min="0.01" step="0.01" value="0.50"></label>' +
         '<label data-kind="poll" hidden style="grid-column:1/-1">Questions: one per line, then its choices, split by |. BOLT adds one check question to every poll by itself (usually &ldquo;pick X&rdquo;, sometimes a simple logic question): members who get it wrong get no data and a strike (three switch their polls off for a day), and the brand doesn\'t pay for or see it.<textarea name="pollQuestions" rows="5" data-req="1" ' +
         'placeholder="How do you get to school or work? | Bike | Bus or train | Walk | Other&#10;Which snack do you like most? | Fruit | Crisps | Chocolate"></textarea></label>' +
@@ -287,7 +287,7 @@
         '<label><span id="budget-label">Budget in finished views (optional)</span><input name="maxViews" type="number" min="1"></label>' +
         '<button class="btn volt" type="submit">Add campaign</button></form>' +
         '<p class="muted">Targeting can only use age, gender and country. Gender targeting never reaches under-18s. Alcohol, gambling, tobacco and vaping are never shown to under-18s.</p>' +
-        '<p class="muted">A sponsored month: members join by watching the message once, then get the data for 30 days at 1 Mbit/s (like all free data, so it isn\'t gone in an evening), and this sponsor\'s other messages come first for them. Polls stay available. One month at a time per member, never for premium members, and each month is offered to a member once. The sponsor sees only how many joined, by age group, gender and country.</p>';
+        '<p class="muted">A sponsored week: members join by watching the message once, then get the data at 1 Mbit/s (like all free data, so it isn\'t gone in an evening), and for 7 days the sponsor\'s name is on their data and its other messages come first for them. Polls stay available. One sponsored week at a time per member, never for premium members, and each campaign is offered to a member once. The sponsor sees only how many joined, by age group, gender and country.</p>';
 
       var kind = document.getElementById('kind');
       kind.addEventListener('change', function () {

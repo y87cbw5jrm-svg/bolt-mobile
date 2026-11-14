@@ -60,7 +60,7 @@ export function minCpmCents(mb: number, marginPercent: number, costs: CostModel)
   return Math.ceil((mb * costs.dataCentsPerGb * 100) / (100 - marginPercent));
 }
 
-/** The lowest price per member, in cents, that pays for a sponsored month of `mb`. */
+/** The lowest price per member, in cents, that pays for a sponsored week of `mb`. */
 export function minMonthPriceCents(mb: number, marginPercent: number, costs: CostModel): number {
   return Math.ceil((dataCostMc(mb, costs) * 100) / (100 - marginPercent) / MC_PER_CENT);
 }
@@ -69,7 +69,7 @@ export function minMonthPriceCents(mb: number, marginPercent: number, costs: Cos
 export interface FreeLedger {
   /** Sponsors paying for messages: direct campaigns and the ad network. */
   revMessages: number;
-  /** Sponsors paying for sponsored months. */
+  /** Sponsors paying for sponsored weeks. */
   revMonths: number;
   /** Sponsors paying for poll answers. */
   revPolls: number;
@@ -77,7 +77,7 @@ export interface FreeLedger {
   revEsim: number;
   /** Data members earned from messages. */
   costMessageData: number;
-  /** Data given with sponsored months. */
+  /** Data given with sponsored weeks. */
   costMonthData: number;
   /** Data members earned by answering polls. */
   costPollData: number;

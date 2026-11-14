@@ -24,7 +24,7 @@ import { hashToken, newId, newToken } from './core/tokens.js';
  * with fewer than MIN_GROUP_SIZE finished views are folded together, so a
  * small group can't point at one person.
  *
- * For a sponsored month, a "finished view" is a member who joined: they
+ * For a sponsored week, a "finished view" is a member who joined: they
  * watched the brand's message once and their month started. The sponsor pays
  * per member, so the same counts and the same folding apply.
  */
@@ -37,10 +37,10 @@ export interface CampaignSummary {
   creativeUrl: string;
   durationSec: number;
   targeting: { minAge: number; maxAge: number | null; countries: string[] | null; genders: Gender[] | null };
-  /** 'views': paid per 1,000 finished messages. 'month': a sponsored month, paid per member who joins. 'poll': paid per answer. */
+  /** 'views': paid per 1,000 finished messages. 'month': a sponsored week, paid per member who joins. 'poll': paid per answer. */
   kind: CampaignKind;
   cpmCents: number;
-  /** Sponsored month: data per member (MB) and price per member (cents). */
+  /** Sponsored week: data per member (MB) and price per member (cents). */
   monthMb: number | null;
   monthPriceCents: number | null;
   /** Poll: price per completed answer (cents) and the questions. */
@@ -204,7 +204,7 @@ export class Campaigns {
     if (!current) throw new BoltError('unknown_campaign', 404, 'Campaign not found.');
     // The kind is fixed: switching would change what members were promised and what the sponsor was billed for.
     if (patch.kind !== undefined && patch.kind !== current.kind) {
-      throw new BoltError('kind_fixed', 400, 'A campaign cannot change between messages, sponsored months and polls. Create a new one.');
+      throw new BoltError('kind_fixed', 400, 'A campaign cannot change between messages, sponsored weeks and polls. Create a new one.');
     }
     // Changing questions once people have answered would mix answers to different questions.
     if (patch.pollQuestions !== undefined && current.kind === 'poll' && this.get(id).finished > 0) {
@@ -508,10 +508,10 @@ export class Campaigns {
     if (kind !== 'month') return;
     const { monthMb, monthPriceCents } = f;
     if (monthMb === null || !Number.isInteger(monthMb) || monthMb < 100) {
-      throw new BoltError('invalid_month', 400, 'A sponsored month needs data per member: at least 100 MB.');
+      throw new BoltError('invalid_month', 400, 'A sponsored week needs data per member: at least 100 MB.');
     }
     if (monthPriceCents === null || !Number.isInteger(monthPriceCents) || monthPriceCents < 1) {
-      throw new BoltError('invalid_month', 400, 'A sponsored month needs a price per member.');
+      throw new BoltError('invalid_month', 400, 'A sponsored week needs a price per member.');
     }
   }
 

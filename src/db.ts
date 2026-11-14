@@ -151,7 +151,7 @@ CREATE TABLE IF NOT EXISTS campaigns (
   target_genders   TEXT,
   -- The sponsor login allowed to see this campaign's report.
   sponsor_account_id TEXT REFERENCES sponsor_accounts(id),
-  -- 'views': paid per 1,000 finished messages. 'month': a sponsored month, paid per member who joins.
+  -- 'views': paid per 1,000 finished messages. 'month': a sponsored week, paid per member who joins.
   -- 'poll': a sponsored poll, paid per completed answer.
   kind         TEXT NOT NULL DEFAULT 'views' CHECK (kind IN ('views', 'month', 'poll')),
   month_mb     INTEGER,
@@ -175,7 +175,7 @@ CREATE TABLE IF NOT EXISTS poll_answers (
   PRIMARY KEY (campaign_id, question, option, age_band, gender, country)
 );
 
--- A member's sponsored month: a brand paid for their data (at 1 Mbit/s, like all free data) until ends_at.
+-- A member's sponsored week: a brand paid for their data (at 1 Mbit/s, like all free data) until ends_at.
 CREATE TABLE IF NOT EXISTS sponsored_months (
   id          TEXT PRIMARY KEY,
   member_id   TEXT NOT NULL REFERENCES members(id),

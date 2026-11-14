@@ -9,8 +9,8 @@ The iPhone and Android app for BOLT members, built with Expo (SDK 58) and Expo R
 | Welcome | Reads the promise and the prices, enters their date of birth. Under the pilot's minimum age they're told so. |
 | Order your eSIM | Pays the one-time eSIM price on Mollie's payment page, or (under 18) shares the payment link with a parent. Moves on by itself once the payment is in. |
 | Install your eSIM | Installs the eSIM: one tap on iPhone (iOS 17.4+), the SM-DP+ address and activation code to copy on this phone, or a QR code to scan from another screen. |
-| Home | Sees their speed (full speed with premium, 1 Mbit/s, or the 32 kbit/s floor), data left, messages left today, and any payment notice. Sees sponsored months they can join, or which brand is paying for their current month and until when. |
-| Sponsored message | Watches a message full screen (BOLT's own sponsors), or an AdMob rewarded ad when there's none. When it ends, the server checks it and adds the data. Joining a sponsored month plays the brand's message the same way; when it ends the month starts. |
+| Home | Sees their speed (full speed with premium, 1 Mbit/s, or the 32 kbit/s floor), data left, messages left today, and any payment notice. Sees sponsored weeks they can join, or which brand is paying for their current week and until when. |
+| Sponsored message | Watches a message full screen (BOLT's own sponsors), or an AdMob rewarded ad when there's none. When it ends, the server checks it and adds the data. Joining a sponsored week plays the brand's message the same way; when it ends the week starts. |
 | Log in | Logs back in on a new or reset phone with their passkey (Face ID, fingerprint or PIN) or the recovery code they saved at sign-up. No texts. |
 | Account | Adds a passkey, gets a new recovery code, turns on notifications, gets a new eSIM after losing their phone (or stops one they didn't ask for), gets a copy of their data, deletes their account. |
 | Premium | Starts premium (€20 a month) through the payment page, or, under 18, sends the payment link to a parent. Cancels premium. |
@@ -53,7 +53,7 @@ Passkeys, notifications and AdMob use native code, so they need a development bu
 
 The web preview logs in with the browser's passkeys, gets no notifications, and plays only BOLT's own sponsored messages.
 
-**Videos only on Wi-Fi.** A sponsored video can take more data to watch than it earns (an ad-network ad earns about 2 MB and is often bigger than that), so videos play only on Wi-Fi: ad-network ads, BOLT's own messages and the message that starts a sponsored month. On mobile data the home screen says so and offers polls, which take a few kilobytes; sponsored-month offers aren't even fetched. A message screen opened off Wi-Fi waits for Wi-Fi, and a video stops if the phone leaves Wi-Fi (it starts again from the beginning once it's back). The connection type comes from `expo-network` (`src/lib/connection.ts`); a VPN or an unknown connection counts as mobile data.
+**Videos only on Wi-Fi.** A sponsored video can take more data to watch than it earns (an ad-network ad earns about 2 MB and is often bigger than that), so videos play only on Wi-Fi: ad-network ads, BOLT's own messages and the message that starts a sponsored week. On mobile data the home screen says so and offers polls, which take a few kilobytes; sponsored-month offers aren't even fetched. A message screen opened off Wi-Fi waits for Wi-Fi, and a video stops if the phone leaves Wi-Fi (it starts again from the beginning once it's back). The connection type comes from `expo-network` (`src/lib/connection.ts`); a VPN or an unknown connection counts as mobile data.
 
 **Low-data mode.** When a member's data is used up the line runs at 32 kbit/s. Off Wi-Fi the app then fetches as little as it can: quick polls only, and poll answers come back in brief.
 

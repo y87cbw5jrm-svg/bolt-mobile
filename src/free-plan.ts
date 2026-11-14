@@ -41,7 +41,7 @@ export const WINDOW_DAYS = 30;
  * Keeps the free plan paying for itself.
  *
  * Every sponsor payment and every free-plan cost is added to a ledger of daily
- * totals. Data for a message or a sponsored month is sized from what its sponsor
+ * totals. Data for a message or a sponsored week is sized from what its sponsor
  * pays, after the margin. The 32 kbit/s floor runs on a hidden reserve on every
  * line, paid by the eSIM fee and refilled first from the data the member earns.
  * Data used past the whole reserve is owed and paid back from what they earn next.
@@ -168,7 +168,7 @@ export class FreePlan {
     return messageRewardMb(cpmCents, costs.marginPercent, mbPerMessage, costs) >= minMbPerMessage ? null : minCpmCents(minMbPerMessage, costs.marginPercent, costs);
   }
 
-  /** Whether a sponsored month's price pays for its data. Returns the minimum price when it doesn't. */
+  /** Whether a sponsored week's price pays for its data. Returns the minimum price when it doesn't. */
   checkMonth(monthMb: number, priceCents: number): number | null {
     const { costs } = this.deps.config;
     const min = minMonthPriceCents(monthMb, costs.marginPercent, costs);
