@@ -22,9 +22,6 @@ describe('the fee for getting money early is a cost, not BOLT', () => {
     const plan = (await h.app.inject({ method: 'GET', url: '/admin/api/free-plan', headers: STAFF })).json();
     assert.equal(plan.revenueCents.surveys, 76, 'what BOLT actually receives');
     assert.equal(plan.marginPercent, 30, 'the margin is untouched');
-    // BitLabs still owes the full amount (to BOLT, or to whoever paid BOLT early).
-    const owed = (await h.app.inject({ method: 'GET', url: '/admin/api/networks', headers: STAFF })).json();
-    assert.equal(owed.networks.find((n: { network: string }) => n.network === 'bitlabs').earnedCents, 80);
   });
 
   it('takes a factoring fee on sponsor invoices off their data, and raises the lowest prices to match', () => {

@@ -50,12 +50,6 @@ export interface Config {
   /** Surveys BitLabs takes back (reconciliations) after which surveys switch off for the member for good. */
   surveyReversalLimit: number;
   /**
-   * The most the ad and survey networks (AdMob, BitLabs) may owe BOLT at once, in cents. They pay a month or
-   * more after members get their data; when what they owe reaches this, their ads and surveys pause until staff
-   * record a payout. So this is the most BOLT can lose if a network never pays. 0 fronts nothing.
-   */
-  unpaidNetworkLimitCents: number;
-  /**
    * The most one campaign's sponsor may owe BOLT at once, in cents. Sponsors are invoiced after their campaign
    * runs; when one owes this much, that campaign waits until staff record a payment. So it's the most BOLT can
    * lose on a campaign whose sponsor never pays.
@@ -232,7 +226,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     surveyMinAge,
     surveyEurCentsPerUsd: int(env, 'SURVEY_EUR_CENTS_PER_USD', 80),
     surveyReversalLimit: int(env, 'SURVEY_REVERSAL_LIMIT', 3),
-    unpaidNetworkLimitCents: int(env, 'UNPAID_NETWORK_LIMIT_CENTS', 20_000),
     unpaidCampaignLimitCents: int(env, 'UNPAID_CAMPAIGN_LIMIT_CENTS', 50_000),
     costs: {
       dataCentsPerGb: int(env, 'DATA_COST_CENTS_PER_GB', 150),

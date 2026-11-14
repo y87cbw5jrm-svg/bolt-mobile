@@ -99,9 +99,8 @@ export interface MemberStatus {
    * Rewarded surveys, or null when the member can't have them (too young, or BOLT has no survey network).
    * off: 'reversals' after too many surveys were taken back, 'network' while the survey network bans them.
    * owedMb: data from taken-back surveys, paid back from what the member earns next.
-   * paused: the survey and ad networks owe BOLT as much as it fronts (UNPAID_NETWORK_LIMIT_CENTS); back after they pay.
    */
-  surveys: { on: boolean; off: 'reversals' | 'network' | null; owedMb: number; paused: boolean } | null;
+  surveys: { on: boolean; off: 'reversals' | 'network' | null; owedMb: number } | null;
   isMinor: boolean;
   /** How ad networks treat this member: Google's age treatment in the app. */
   adAge: AdAge;
@@ -115,9 +114,6 @@ export interface MemberStatus {
 type CreditSource = 'welcome' | 'courtesy' | 'premium' | 'admob' | 'direct' | 'sponsor_week' | 'poll' | 'survey';
 type CreditOutcome = 'credited' | 'daily_cap' | 'not_eligible';
 type SurveysOff = 'reversals' | 'network';
-/** Ad and survey networks that pay BOLT after the fact. */
-const NETWORKS = ['admob', 'bitlabs'] as const;
-type Network = (typeof NETWORKS)[number];
 /** The most one survey can plausibly pay, in dollars. */
 const MAX_SURVEY_USD = 20;
 
@@ -578,7 +574,6 @@ export class Bolt {
     const premium = profile === 'PREMIUM_MAX';
     const hasSim = m.sim_id !== null;
     const week = this.activeSponsoredWeek(memberId);
-    const networksPaused = this.networksPaused();
     return {
       memberId,
       esim: {
@@ -606,16 +601,13 @@ export class Bolt {
       subscription: sub?.status ?? null,
       replacement: this.waitingReplacement(memberId),
       sponsoredWeek: week ? { sponsor: week.sponsor, endsAt: week.endsAt } : null,
-      surveys: this.surveysOffered(m)
-        ? { on: m.surveys_on_at !== null, off: m.surveys_off, owedMb: m.survey_owed_mb, paused: networksPaused }
-        : null,
+      surveys: this.surveysOffered(m) ? { on: m.surveys_on_at !== null, off: m.surveys_off, owedMb: m.survey_owed_mb } : null,
       isMinor: ageOn(m.birth_date, this.today()) < ADULT_AGE,
       adAge: adAgeOf(ageOn(m.birth_date, this.today())),
       messagesLeftToday: premium || !hasSim ? 0 : Math.max(0, this.config.dailyMessageCap - this.adCreditsToday(memberId)),
       // What the next message would give: it depends on what its sponsor pays.
       rewardMbPerMessage: premium || !hasSim ? 0 : (this.nextMessage(m)?.rewardMb ?? 0),
-      // No ad-network ads while the networks owe BOLT as much as it fronts: the app shows BOLT's own messages.
-      adRewardMb: premium || !hasSim || this.config.admobAdUnits.length === 0 || networksPaused ? 0 : this.freePlan.admobReward(),
+      adRewardMb: premium || !hasSim || this.config.admobAdUnits.length === 0 ? 0 : this.freePlan.admobReward(),
     };
   }
 
@@ -996,7 +988,6 @@ export class Bolt {
    */
   newAdTicket(memberId: string): { ticket: string; expiresAt: string } {
     this.member(memberId);
-    if (this.networksPaused()) throw new BoltError('networks_paused', 409, 'Ads from the ad network are paused for a while. Polls work now.');
     const now = this.now();
     const recent = (
       this.db.prepare('SELECT COUNT(*) AS n FROM ad_tickets WHERE member_id = ? AND created_at > ?').get(memberId, new Date(now.getTime() - AD_TICKET_TTL_MS).toISOString()) as {
@@ -1048,56 +1039,8 @@ export class Bolt {
       this.freePlan.admobReward(),
       this.freePlan.received('admob', this.config.admobFloorEcpmCents),
     );
-    if (result.outcome !== 'duplicate') {
-      this.freePlan.messageEarned(this.config.admobFloorEcpmCents, 'admob');
-      // Google pays for it next month: until then it's money BOLT fronted.
-      this.networkEarned('admob', this.config.admobFloorEcpmCents);
-    }
+    if (result.outcome !== 'duplicate') this.freePlan.messageEarned(this.config.admobFloorEcpmCents, 'admob');
     return { outcome: result.outcome, mb: result.mb };
-  }
-
-  // ------------------------------------------------- money the networks owe
-
-  /** Add to what a network owes BOLT (negative: it took money back). */
-  private networkEarned(network: Network, amountMc: number) {
-    this.db
-      .prepare('INSERT INTO network_earnings (network, earned_mc) VALUES (?, ?) ON CONFLICT (network) DO UPDATE SET earned_mc = earned_mc + excluded.earned_mc')
-      .run(network, Math.round(amountMc));
-  }
-
-  /**
-   * What each ad and survey network owes BOLT: what it paid for, less what staff recorded as received. A payout
-   * larger than what was counted (Google pays more than the floor, BitLabs' dollars are worth more than counted)
-   * doesn't make room for the other network.
-   */
-  networkMoney() {
-    const earned = this.db.prepare('SELECT network, earned_mc FROM network_earnings').all() as { network: Network; earned_mc: number }[];
-    const paid = this.db.prepare('SELECT network, SUM(amount_cents) AS cents FROM network_payouts GROUP BY network').all() as { network: Network; cents: number }[];
-    const networks = NETWORKS.map((network) => {
-      const earnedCents = Math.ceil((earned.find((e) => e.network === network)?.earned_mc ?? 0) / MC_PER_CENT);
-      const paidCents = paid.find((p) => p.network === network)?.cents ?? 0;
-      return { network, earnedCents, paidCents, owedCents: Math.max(0, earnedCents - paidCents) };
-    });
-    const owedCents = networks.reduce((sum, n) => sum + n.owedCents, 0);
-    const limitCents = this.config.unpaidNetworkLimitCents;
-    const payouts = this.db.prepare('SELECT network, amount_cents AS amountCents, received_on AS receivedOn FROM network_payouts ORDER BY received_on DESC, created_at DESC LIMIT 20').all();
-    return { networks, owedCents, limitCents, paused: owedCents >= limitCents, payouts };
-  }
-
-  /** Staff record money a network paid into BOLT's account. */
-  recordNetworkPayout(input: { network: string; amountCents: number; receivedOn: string }) {
-    if (!NETWORKS.includes(input.network as Network)) throw new BoltError('unknown_network', 400, `network must be one of ${NETWORKS.join(', ')}.`);
-    if (!Number.isInteger(input.amountCents) || input.amountCents <= 0) throw new BoltError('invalid_amount', 400, 'amountCents must be a positive whole number.');
-    if (!isValidDate(input.receivedOn) || input.receivedOn > this.today()) throw new BoltError('invalid_date', 400, 'receivedOn must be a date (YYYY-MM-DD), not in the future.');
-    this.db
-      .prepare('INSERT INTO network_payouts (id, network, amount_cents, received_on, created_at) VALUES (?, ?, ?, ?, ?)')
-      .run(newId('pay'), input.network, input.amountCents, input.receivedOn, this.now().toISOString());
-    return this.networkMoney();
-  }
-
-  /** The networks owe BOLT as much as it will front: no new ads or surveys from them until they pay. */
-  private networksPaused(): boolean {
-    return this.networkMoney().paused;
   }
 
   // ---------------------------------------------------------------- surveys
@@ -1118,7 +1061,6 @@ export class Bolt {
     if (!m.sim_id) throw new BoltError('no_esim', 409, 'Get your eSIM first: surveys pay in data.');
     if (m.surveys_off === 'reversals') throw new BoltError('surveys_off', 403, 'Surveys are off for you: too many of your answers were rejected.');
     if (m.surveys_off === 'network') throw new BoltError('surveys_off', 403, "The survey company has paused surveys for you. Ask BOLT's support if you think that's wrong.");
-    if (this.networksPaused()) throw new BoltError('networks_paused', 409, 'Surveys are paused for a while. Polls work now.');
     const now = this.now().toISOString();
     const uid = transaction(this.db, () => {
       const current = this.db.prepare('SELECT uid FROM survey_ids WHERE member_id = ? AND forget_at IS NULL').get(memberId) as { uid: string } | undefined;
@@ -1255,7 +1197,6 @@ export class Bolt {
         this.db.prepare('UPDATE members SET bucket_mb = bucket_mb + ?, bucket_updated_at = ? WHERE id = ?').run(added, now.toISOString(), memberId);
       }
       this.freePlan.surveyEarned(revenueMc, mb);
-      this.networkEarned('bitlabs', revenueMc);
       this.fundLine(memberId, this.freePlan.received('surveys', revenueMc), mb);
       return { outcome, mb: shownMb, keptMb };
     });
@@ -1292,7 +1233,6 @@ export class Bolt {
       const mb = original?.mb ?? this.freePlan.rewardForSurvey(revenueMc);
       record(revenueMc, mb);
       this.freePlan.surveyReversed(revenueMc, mb);
-      this.networkEarned('bitlabs', -revenueMc);
       const kept = Math.max(0, Math.round(this.freePlan.received('surveys', revenueMc) - dataCostMc(mb, this.config.costs)));
       this.db
         .prepare(

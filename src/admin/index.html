@@ -172,10 +172,10 @@
   // -------------------------------------------------------------- dashboard
   function dashboard(days) {
     days = days || 30;
-    Promise.all([api('/admin/api/dashboard?days=' + days), api('/admin/api/free-plan'), api('/admin/api/networks')]).then(function (res) {
-      var d = res[0], f = res[1], n = res[2];
+    Promise.all([api('/admin/api/dashboard?days=' + days), api('/admin/api/free-plan')]).then(function (res) {
+      var d = res[0], f = res[1];
       var tile = function (v, k) { return '<div class="tile"><span class="v">' + v + '</span><span class="k">' + esc(k) + '</span></div>'; };
-      main.innerHTML = freePlan(f) + networks(n) +
+      main.innerHTML = freePlan(f) +
         '<div class="row"><h2>Pilot numbers</h2><span class="muted">last</span>' +
         '<select id="days">' + [7, 30, 90].map(function (n) { return '<option' + (n === days ? ' selected' : '') + '>' + n + '</option>'; }).join('') + '</select>' +
         '<span class="muted">days</span></div>' +
@@ -200,36 +200,7 @@
         tile(num(d.esim.refundsDue), 'Duplicate eSIM payments to refund') +
         '</div><p class="muted">Data given is what free members earned (welcome, courtesy and messages), not measured use.</p>';
       document.getElementById('days').addEventListener('change', function (e) { dashboard(Number(e.target.value)); });
-      document.getElementById('payout').addEventListener('submit', function (e) {
-        e.preventDefault();
-        var p = new FormData(e.target);
-        api('/admin/api/network-payouts', { method: 'POST', body: {
-          network: p.get('network'), amountCents: Math.round(Number(p.get('amount')) * 100), receivedOn: p.get('receivedOn'),
-        } }).then(function () { dashboard(days); }).catch(fail);
-      });
     }).catch(fail);
-  }
-
-  var NETWORK = { admob: 'Google AdMob (ads)', bitlabs: 'BitLabs (surveys)' };
-
-  /** What the ad and survey networks owe BOLT, against the most it fronts, and a form to record their payouts. */
-  function networks(n) {
-    return '<h2>Money the ad and survey networks owe BOLT</h2>' +
-      '<div class="notice' + (n.paused ? ' bad' : '') + '">' +
-      (n.paused
-        ? 'Ads and surveys from these networks are paused: they owe ' + euros(n.owedCents) + ', the most BOLT fronts is ' + euros(n.limitCents) + '. They come back as soon as you record a payout below.'
-        : 'They owe ' + euros(n.owedCents) + ' of the ' + euros(n.limitCents) + ' BOLT fronts at most. Their ads and surveys pause when it is reached, so that is the most BOLT can lose if a network never pays.') +
-      '</div><table><thead><tr><th>Network</th><th class="num">Earned</th><th class="num">Received</th><th class="num">Owed</th></tr></thead><tbody>' +
-      n.networks.map(function (x) {
-        return '<tr><td>' + esc(NETWORK[x.network] || x.network) + '</td><td class="num">' + euros(x.earnedCents) + '</td><td class="num">' + euros(x.paidCents) + '</td><td class="num">' + euros(x.owedCents) + '</td></tr>';
-      }).join('') + '</tbody></table>' +
-      '<p class="muted">Earned is counted when members get their data: AdMob at the eCPM floor, BitLabs\' dollars at the rate BOLT counts. Record each payout when it is in BOLT\'s bank account, in euros.</p>' +
-      '<form class="row" id="payout"><label>Network<select name="network">' +
-      Object.keys(NETWORK).map(function (k) { return '<option value="' + k + '">' + esc(NETWORK[k]) + '</option>'; }).join('') + '</select></label>' +
-      '<label>Amount received (€)<input name="amount" type="number" min="0.01" step="0.01" required></label>' +
-      '<label>Received on<input name="receivedOn" type="date" required></label>' +
-      '<button class="btn" type="submit">Record payout</button></form>' +
-      (n.payouts.length ? '<p class="muted">Last payouts: ' + n.payouts.map(function (p) { return esc(NETWORK[p.network] || p.network) + ' ' + euros(p.amountCents) + ' on ' + esc(p.receivedOn); }).join(' · ') + '</p>' : '');
   }
 
   /** Whether the free plan paid for itself over the last 30 days, without premium. */

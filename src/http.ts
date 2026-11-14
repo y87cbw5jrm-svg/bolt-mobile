@@ -498,37 +498,6 @@ export function buildApp(
       return bolt.freePlan.report();
     });
 
-    // What AdMob and BitLabs owe BOLT, against the most it fronts; and recording what they paid.
-    app.get('/admin/api/networks', async (req) => {
-      staff(req);
-      return bolt.networkMoney();
-    });
-
-    app.post(
-      '/admin/api/network-payouts',
-      {
-        schema: {
-          body: {
-            type: 'object',
-            required: ['network', 'amountCents', 'receivedOn'],
-            additionalProperties: false,
-            properties: {
-              network: { type: 'string', enum: ['admob', 'bitlabs'] },
-              amountCents: { type: 'integer', minimum: 1, maximum: 100_000_000 },
-              receivedOn: date,
-            },
-          },
-        },
-      },
-      async (req) => {
-        const who = staff(req);
-        const body = req.body as { network: string; amountCents: number; receivedOn: string };
-        const result = bolt.recordNetworkPayout(body);
-        staffAccounts.record(who, 'network.payout_recorded', `${body.network} ${body.amountCents} cents on ${body.receivedOn}`);
-        return result;
-      },
-    );
-
     app.get('/admin/api/audit', async (req) => {
       staff(req);
       return staffAccounts.recent(200);

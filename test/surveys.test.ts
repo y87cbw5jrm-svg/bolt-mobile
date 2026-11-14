@@ -37,7 +37,7 @@ describe('rewarded surveys (BitLabs)', () => {
     assert.equal((await me(h, young.auth)).surveys, null);
     assert.equal((await h.app.inject({ method: 'POST', url: '/v1/me/surveys', headers: young.auth })).json().error, 'surveys_unavailable');
     const sixteen = await h.join(16);
-    assert.deepEqual((await me(h, sixteen.auth)).surveys, { on: false, off: null, owedMb: 0, paused: false });
+    assert.deepEqual((await me(h, sixteen.auth)).surveys, { on: false, off: null, owedMb: 0 });
 
     assert.throws(() => loadConfig({ SURVEY_MIN_AGE: '15' }), /below 16/);
     assert.throws(() => loadConfig({ BITLABS_APP_TOKEN: 'x' }), /together/);
@@ -215,72 +215,5 @@ describe('rewarded surveys (BitLabs)', () => {
     h.clock.advance(2 * 24 * HOUR);
     h.privacy.runRetention();
     assert.equal(h.db.prepare('SELECT COUNT(*) AS n FROM survey_payments').get()!.n, 0);
-  });
-});
-
-describe('money the ad and survey networks owe BOLT', () => {
-  const STAFF = { authorization: 'Bearer admin-test-token' };
-
-  it('pauses their ads and surveys at the limit, and brings them back when staff record a payout', async () => {
-    // The most BOLT fronts: €3. One AdMob ad counts €2 here (the floor in the tests), one $1 survey €0.80.
-    const h = withSurveys({ unpaidNetworkLimitCents: 300 });
-    const m = await h.join(20);
-    const { uid } = await openSurveys(h, m.auth);
-    const ad = await h.app.inject({
-      method: 'GET',
-      url: `/v1/rewards/admob?${signAdmobQuery({ ad_unit: ADMOB_UNIT, transaction_id: 'ad-1', user_id: await h.adTicket(m.auth) }, h.privateKey)}`,
-    });
-    assert.equal(ad.statusCode, 200, ad.body);
-    await paid(h, uid, 'tx-1', '1.00');
-    let now = await me(h, m.auth);
-    assert.equal(now.surveys.paused, false);
-    assert.ok(now.adRewardMb > 0);
-
-    // €3.60 owed: over the limit. No new surveys or network ads; BOLT's own messages and polls carry on.
-    await paid(h, uid, 'tx-2', '1.00');
-    now = await me(h, m.auth);
-    assert.deepEqual([now.surveys.paused, now.adRewardMb], [true, 0]);
-    assert.equal((await h.app.inject({ method: 'POST', url: '/v1/me/surveys', headers: m.auth })).json().error, 'networks_paused');
-    assert.equal((await h.app.inject({ method: 'POST', url: '/v1/me/ad-ticket', headers: m.auth })).json().error, 'networks_paused');
-    assert.equal((await h.app.inject({ method: 'POST', url: '/v1/me/views', headers: m.auth })).statusCode, 201);
-    // A survey already started still pays: BitLabs pays for it.
-    assert.equal((await paid(h, uid, 'tx-3', '1.00')).json().outcome, 'credited');
-
-    const owed = (await h.app.inject({ method: 'GET', url: '/admin/api/networks', headers: STAFF })).json();
-    assert.deepEqual(
-      owed.networks.map((n: { network: string; owedCents: number }) => [n.network, n.owedCents]),
-      [['admob', 200], ['bitlabs', 240]],
-    );
-    assert.deepEqual([owed.owedCents, owed.limitCents, owed.paused], [440, 300, true]);
-
-    // Google pays: €2 in the bank.
-    const pay = (body: Record<string, unknown>) => h.app.inject({ method: 'POST', url: '/admin/api/network-payouts', headers: STAFF, payload: body });
-    assert.equal((await pay({ network: 'admob', amountCents: 200, receivedOn: '2026-11-11' })).statusCode, 200);
-    now = await me(h, m.auth);
-    assert.deepEqual([now.surveys.paused, now.adRewardMb > 0], [false, true]);
-    const audit = (await h.app.inject({ method: 'GET', url: '/admin/api/audit', headers: STAFF })).json() as { action: string }[];
-    assert.ok(audit.some((a) => a.action === 'network.payout_recorded'));
-
-    // More than was counted (BitLabs' dollars were worth more): nothing owed, and no room made for the other network.
-    await pay({ network: 'bitlabs', amountCents: 500, receivedOn: '2026-11-11' });
-    const after = (await h.app.inject({ method: 'GET', url: '/admin/api/networks', headers: STAFF })).json();
-    assert.deepEqual(after.networks.map((n: { owedCents: number }) => n.owedCents), [0, 0]);
-
-    // Mistakes are refused.
-    assert.equal((await pay({ network: 'facebook', amountCents: 100, receivedOn: '2026-11-11' })).statusCode, 400);
-    assert.equal((await pay({ network: 'admob', amountCents: 0, receivedOn: '2026-11-11' })).statusCode, 400);
-    assert.equal((await pay({ network: 'admob', amountCents: 100, receivedOn: '2027-01-01' })).statusCode, 400);
-    assert.equal((await h.app.inject({ method: 'GET', url: '/admin/api/networks' })).statusCode, 401);
-  });
-
-  it('counts a taken-back survey off what BitLabs owes', async () => {
-    const h = withSurveys();
-    const m = await h.join(20);
-    const { uid } = await openSurveys(h, m.auth);
-    await paid(h, uid, 'tx-1', '1.00');
-    await paid(h, uid, 'tx-2', '0.50');
-    await takenBack(h, uid, 'rtx-1', '-1.00', 'tx-1');
-    const owed = (await h.app.inject({ method: 'GET', url: '/admin/api/networks', headers: STAFF })).json();
-    assert.equal(owed.networks.find((n: { network: string }) => n.network === 'bitlabs').earnedCents, 40);
   });
 });

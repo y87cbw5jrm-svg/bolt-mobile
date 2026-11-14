@@ -46,9 +46,8 @@ export interface MemberStatus {
   /**
    * Rewarded surveys (BitLabs), or null when the member can't have them. off: 'reversals' after too many were
    * rejected, 'network' while the survey company pauses them. owedMb: data from rejected surveys, paid back first.
-   * paused: for a while, until the survey company has paid BOLT for earlier surveys.
    */
-  surveys: { on: boolean; off: 'reversals' | 'network' | null; owedMb: number; paused: boolean } | null;
+  surveys: { on: boolean; off: 'reversals' | 'network' | null; owedMb: number } | null;
   /** How ad networks treat this member: under 16 as a child, 16–17 as a teen. */
   adAge: 'child' | 'teen' | 'adult';
   messagesLeftToday: number;

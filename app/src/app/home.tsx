@@ -326,9 +326,9 @@ export default function Home() {
               <Txt variant="small" tone="muted">
                 {t.home.surveysPay}
               </Txt>
-              {lowData || status.surveys.paused ? (
+              {lowData ? (
                 <Txt variant="small" tone="muted">
-                  {lowData ? t.home.surveysLowData : t.home.surveysWaiting}
+                  {t.home.surveysLowData}
                 </Txt>
               ) : (
                 <Button
