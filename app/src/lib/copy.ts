@@ -205,7 +205,7 @@ const en = {
     gone: "This poll isn't available any more.",
     notCredited: "Your answers were sent, but this one didn't add data.",
     honest: (left: number) =>
-      `Answer truthfully. Some polls have a question that checks you're reading. A wrong answer there gives no data. ${left === 1 ? 'One more' : `${left} wrong answers`} and polls switch off for a day.`,
+      `Answer truthfully. Every poll has a question that checks you're reading. A wrong answer there gives no data. ${left === 1 ? 'One more' : `${left} wrong answers`} and polls switch off for a day.`,
     failedCheck: (left: number) =>
       `One answer showed you didn't read the question, so this poll gives no data. ${left === 1 ? 'One more' : `${left} more`} and polls switch off for a day.`,
     blocked: (until: string | null) =>
@@ -445,7 +445,7 @@ const nl: Copy = {
     gone: 'Deze poll is niet meer beschikbaar.',
     notCredited: 'Je antwoorden zijn verstuurd, maar deze leverde geen data op.',
     honest: (left: number) =>
-      `Antwoord eerlijk. Sommige polls hebben een vraag die checkt of je leest. Een fout antwoord daar levert geen data op. ${left === 1 ? 'Nog één' : `${left} fouten`} en polls gaan een dag uit.`,
+      `Antwoord eerlijk. Elke poll heeft een vraag die checkt of je leest. Een fout antwoord daar levert geen data op. ${left === 1 ? 'Nog één' : `${left} fouten`} en polls gaan een dag uit.`,
     failedCheck: (left: number) =>
       `Eén antwoord liet zien dat je de vraag niet las, dus deze poll levert geen data op. Nog ${left === 1 ? 'één' : left} en polls gaan een dag uit.`,
     blocked: (until: string | null) =>

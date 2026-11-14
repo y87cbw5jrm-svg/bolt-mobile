@@ -218,7 +218,12 @@ CREATE TABLE IF NOT EXISTS views (
   -- The data promised when the view started, sized from the sponsor's price (see src/free-plan.ts).
   reward_mb     INTEGER NOT NULL DEFAULT 0,
   -- Operational only (who may complete which view, rotation). Reports come from campaign_stats.
-  completed_at  TEXT
+  completed_at  TEXT,
+  -- Polls: where BOLT put its check question, its right answer and how many choices it had. Never the
+  -- member's answer.
+  check_pos     INTEGER,
+  check_answer  INTEGER,
+  check_choices INTEGER
 );
 CREATE INDEX IF NOT EXISTS views_started ON views(started_at);
 CREATE INDEX IF NOT EXISTS views_member_started ON views(member_id, started_at);
@@ -262,7 +267,7 @@ CREATE TABLE IF NOT EXISTS events (
 `;
 
 /** Bump when SCHEMA changes in a way CREATE TABLE IF NOT EXISTS can't apply to an existing file. */
-const SCHEMA_VERSION = 18;
+const SCHEMA_VERSION = 19;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);

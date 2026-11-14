@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { noticeText } from '../src/core/messages.js';
-import { harness, INTERNAL, STAFF } from './helpers.js';
+import { harness, INTERNAL, STAFF, withCheck } from './helpers.js';
 
 type H = ReturnType<typeof harness>;
 type Member = Awaited<ReturnType<H['join']>>;
@@ -47,7 +47,7 @@ async function answerPoll(h: H, m: Member, pollId: string, brief = false) {
     method: 'POST',
     url: `/v1/me/views/${s.viewId}/answers${brief ? '?brief=true' : ''}`,
     headers: m.auth,
-    payload: { viewToken: s.viewToken, answers: [0, 1] },
+    payload: { viewToken: s.viewToken, answers: withCheck(h.db, s.viewId, [0, 1]) },
   });
   return { start, done };
 }

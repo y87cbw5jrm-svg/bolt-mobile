@@ -218,8 +218,15 @@ export function buildApp(
   app.get('/v1/me/polls', async (req) => bolt.polls(member(req)));
   app.post(
     '/v1/me/polls/:campaignId/start',
-    { schema: { params: { type: 'object', required: ['campaignId'], properties: { campaignId: { type: 'string', maxLength: 60 } } } } },
-    async (req, reply) => reply.status(201).send(bolt.startPoll(member(req), (req.params as { campaignId: string }).campaignId)),
+    {
+      schema: {
+        params: { type: 'object', required: ['campaignId'], properties: { campaignId: { type: 'string', maxLength: 60 } } },
+        // The language of BOLT's check question; the app's language.
+        querystring: { type: 'object', properties: { lang } },
+      },
+    },
+    async (req, reply) =>
+      reply.status(201).send(bolt.startPoll(member(req), (req.params as { campaignId: string }).campaignId, (req.query as { lang?: 'en' | 'nl' }).lang)),
   );
   app.post(
     '/v1/me/views/:viewId/answers',
@@ -450,8 +457,6 @@ export function buildApp(
           properties: {
             text: { type: 'string', minLength: 1, maxLength: 200 },
             options: { type: 'array', minItems: 1, maxItems: 10, items: { type: 'string', minLength: 1, maxLength: 100 } },
-            // An attention check: the index of its one right choice.
-            check: { type: 'integer', minimum: 0, maximum: 9 },
           },
         },
       },
@@ -657,8 +662,8 @@ function forSponsor(c: import('./campaigns.js').CampaignSummary) {
     monthMb: c.monthMb,
     monthPriceCents: c.monthPriceCents,
     pollPriceCents: c.pollPriceCents,
-    // The brand's own questions only: BOLT's attention check, and its right answer, stay out.
-    questions: c.pollQuestions?.filter((q) => q.check === undefined).map((q) => ({ text: q.text, options: q.options })) ?? null,
+    // The brand's own questions. BOLT's check question is added per member and never shown here.
+    questions: c.pollQuestions?.map((q) => ({ text: q.text, options: q.options })) ?? null,
     startsAt: c.startsAt,
     endsAt: c.endsAt,
     maxViews: c.maxViews,

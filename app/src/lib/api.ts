@@ -225,7 +225,9 @@ export function createApi(baseUrl: string, getToken: () => string | null, fetchI
     /** Starts a view of the brand's message; completing it (completeView) starts the month. */
     claimOffer: (campaignId: string) => call<ViewStart>('POST', `/v1/me/offers/${encodeURIComponent(campaignId)}/claim`),
     polls: () => call<PollList>('GET', '/v1/me/polls'),
-    startPoll: (campaignId: string) => call<PollStart>('POST', `/v1/me/polls/${encodeURIComponent(campaignId)}/start`),
+    /** `lang`: the language of the check question BOLT adds to every poll. */
+    startPoll: (campaignId: string, lang: 'en' | 'nl') =>
+      call<PollStart>('POST', `/v1/me/polls/${encodeURIComponent(campaignId)}/start?lang=${lang}`),
     /** One answer per question: the index of the chosen option. */
     answerPoll: (viewId: string, viewToken: string, answers: number[]) =>
       call<PollResult>('POST', `/v1/me/views/${encodeURIComponent(viewId)}/answers`, { viewToken, answers }),

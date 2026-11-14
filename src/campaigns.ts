@@ -354,9 +354,8 @@ export class Campaigns {
   }
 
   private pollResults(campaign: CampaignSummary): PollResults {
-    // Attention checks aren't opinions: neither the brand nor staff get results for them.
-    const all = campaign.pollQuestions ?? [];
-    const questions = all.flatMap((q, index) => (q.check === undefined ? [{ ...q, index }] : []));
+    // BOLT's check question is added per member when the poll starts: it's never among these, and never counted.
+    const questions = (campaign.pollQuestions ?? []).map((q, index) => ({ ...q, index }));
     const responses = campaign.finished;
     const closed = campaign.state === 'ended' || campaign.state === 'budget_used';
     const reason = !closed ? 'open' : responses < MIN_GROUP_SIZE ? 'too_few' : null;

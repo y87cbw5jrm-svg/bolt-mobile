@@ -45,7 +45,7 @@ export default function Poll() {
     let alive = true;
     if (!id) return;
     api
-      .startPoll(id)
+      .startPoll(id, lang)
       .then((poll) => {
         if (!alive) return;
         setAnswers(poll.questions.map(() => null));
@@ -55,7 +55,7 @@ export default function Poll() {
     return () => {
       alive = false;
     };
-  }, [api, id, errorText]);
+  }, [api, id, errorText, lang]);
 
   // A short wait before sending, so the questions get read; the server checks it too.
   useEffect(() => {

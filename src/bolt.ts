@@ -1,3 +1,4 @@
+import { randomInt } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Config } from './config.js';
 import { ADULT_AGE, ageOn, checkAge, isValidDate, localDate } from './core/age.js';
@@ -6,8 +7,7 @@ import {
   campaignState,
   eligibleFor,
   GENDERS,
-  memberQuestion,
-  passesChecks,
+  pollMinSeconds,
   SPONSORED_MONTH_DAYS,
   type Campaign,
   type CampaignKind,
@@ -15,6 +15,7 @@ import {
   type PollQuestion,
   type Viewer,
 } from './core/campaigns.js';
+import { makeCheck } from './core/checks.js';
 import { noticeText, type Lang, type Notice } from './core/messages.js';
 import { decideProfile, isPremium, type LineState, type Profile } from './core/policy.js';
 import { FreePlan } from './free-plan.js';
@@ -210,6 +211,9 @@ interface ViewRow {
   duration_sec: number;
   reward_mb: number;
   completed_at: string | null;
+  check_pos: number | null;
+  check_answer: number | null;
+  check_choices: number | null;
 }
 
 /** How long a one-time AdMob ticket works: long enough for the ad and Google's callback. */
@@ -613,8 +617,9 @@ export class Bolt {
       .map((c) => ({
         id: c.id,
         sponsor: c.sponsor,
-        questions: c.pollQuestions?.length ?? 0,
-        seconds: c.durationSec,
+        // The brand's questions plus BOLT's check question.
+        questions: (c.pollQuestions?.length ?? 0) + 1,
+        seconds: pollMinSeconds((c.pollQuestions?.length ?? 0) + 1),
         rewardMb: this.freePlan.rewardForPoll(c.pollPriceCents ?? 0, margin),
       }))
       .filter((p) => p.rewardMb > 0);
@@ -641,7 +646,7 @@ export class Bolt {
   }
 
   /** Start answering a poll: returns its questions and a one-time token, like a message view. */
-  startPoll(memberId: string, campaignId: string) {
+  startPoll(memberId: string, campaignId: string, lang?: Lang) {
     const m = this.member(memberId);
     const { leftToday, blocked, polls } = this.polls(memberId);
     if (blocked) throw new BoltError('polls_blocked', 403, "Polls are off for a day: answers showed the questions weren't read.");
@@ -649,14 +654,19 @@ export class Bolt {
     const poll = polls.find((p) => p.id === campaignId);
     const campaign = this.runningCampaignsFor(m, 'poll').find((c) => c.id === campaignId);
     if (!poll || !campaign) throw new BoltError('poll_unavailable', 409, "This poll isn't available to you right now.");
-    const view = this.beginView(m, campaign, poll.rewardMb);
+    // BOLT's check question, new for this member and this poll, at a random place. Its right answer stays here.
+    const own = campaign.pollQuestions ?? [];
+    const check = makeCheck(lang ?? m.push_lang, this.config.pollLogicPercent);
+    const pos = randomInt(own.length + 1);
+    const questions = [...own.slice(0, pos), { text: check.text, options: check.options }, ...own.slice(pos)].map((q) => ({ text: q.text, options: q.options }));
+    const minSeconds = pollMinSeconds(questions.length);
+    const view = this.beginView(m, campaign, poll.rewardMb, { durationSec: minSeconds, check: { pos, answer: check.answer, choices: check.options.length } });
     return {
       viewId: view.viewId,
       viewToken: view.viewToken,
       sponsor: campaign.sponsor,
-      // Without the right answer of an attention check.
-      questions: (campaign.pollQuestions ?? []).map(memberQuestion),
-      minSeconds: campaign.durationSec,
+      questions,
+      minSeconds,
       rewardMb: poll.rewardMb,
       expiresAt: view.expiresAt,
     };
@@ -674,7 +684,16 @@ export class Bolt {
     const campaign = toCampaign(this.db.prepare('SELECT * FROM campaigns WHERE id = ?').get(view.campaign_id) as unknown as CampaignRow);
     const questions = campaign.pollQuestions;
     if (campaign.kind !== 'poll' || !questions) throw new BoltError('not_a_poll', 400, 'That is not a poll.');
-    if (answers.length !== questions.length || answers.some((a, i) => !Number.isInteger(a) || a < 0 || a >= questions[i]!.options.length)) {
+    // The answer to BOLT's check question sits at check_pos; the rest belong to the brand's questions, in order.
+    const pos = view.check_pos;
+    const checkAnswer = pos === null ? null : answers[pos];
+    const own = pos === null ? answers : [...answers.slice(0, pos), ...answers.slice(pos + 1)];
+    const inRange = (a: number | undefined, choices: number) => a !== undefined && Number.isInteger(a) && a >= 0 && a < choices;
+    if (
+      answers.length !== questions.length + (pos === null ? 0 : 1) ||
+      own.some((a, i) => !inRange(a, questions[i]!.options.length)) ||
+      (pos !== null && !inRange(checkAnswer ?? undefined, view.check_choices ?? 0))
+    ) {
       throw new BoltError('invalid_answers', 400, 'Pick one answer for every question.');
     }
     const elapsedMs = this.now().getTime() - Date.parse(view.started_at);
@@ -693,7 +712,7 @@ export class Bolt {
 
       // An attention check answered wrong: the answers aren't counted, the brand doesn't pay, the member gets
       // no data and a strike. At the limit, polls switch off for a day. Only the count is kept, never the answers.
-      if (!passesChecks(questions, answers)) {
+      if (pos !== null && checkAnswer !== view.check_answer) {
         const strikes = this.pollStanding(member).strikes + 1;
         const until = strikes >= this.config.pollStrikeLimit ? new Date(now.getTime() + this.config.pollBlockHours * 3_600_000).toISOString() : null;
         this.db.prepare('UPDATE members SET poll_strikes = ?, polls_blocked_until = ? WHERE id = ?').run(strikes, until, memberId);
@@ -707,10 +726,8 @@ export class Bolt {
         `INSERT INTO poll_answers (campaign_id, question, option, age_band, gender, country, count) VALUES (?, ?, ?, ?, ?, ?, 1)
          ON CONFLICT (campaign_id, question, option, age_band, gender, country) DO UPDATE SET count = count + 1`,
       );
-      // Attention checks aren't opinions: they're not counted.
-      answers.forEach((option, question) => {
-        if (questions[question]!.check === undefined) add.run(campaign.id, question, option, band, viewer.gender, viewer.country);
-      });
+      // Only the brand's questions. The check question isn't an opinion: it's never counted.
+      own.forEach((option, question) => add.run(campaign.id, question, option, band, viewer.gender, viewer.country));
 
       const eligible = Boolean(member.sim_id) && !isPremium(this.premiumEnds(this.subscription(memberId)), now);
       const mb = eligible ? view.reward_mb : 0;
@@ -804,15 +821,34 @@ export class Bolt {
   }
 
   /** Start a server-issued view of a campaign's message. */
-  private beginView(m: MemberRow, campaign: Campaign, rewardMb: number) {
+  private beginView(
+    m: MemberRow,
+    campaign: Campaign,
+    rewardMb: number,
+    poll?: { durationSec: number; check: { pos: number; answer: number; choices: number } },
+  ) {
     const viewer = this.viewer(m);
     const now = this.now();
     const viewId = newId('view');
     const viewToken = newToken();
     transaction(this.db, () => {
       this.db
-        .prepare('INSERT INTO views (id, member_id, campaign_id, token_hash, started_at, duration_sec, reward_mb) VALUES (?, ?, ?, ?, ?, ?, ?)')
-        .run(viewId, m.id, campaign.id, hashToken(viewToken), now.toISOString(), campaign.durationSec, rewardMb);
+        .prepare(
+          `INSERT INTO views (id, member_id, campaign_id, token_hash, started_at, duration_sec, reward_mb, check_pos, check_answer, check_choices)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          viewId,
+          m.id,
+          campaign.id,
+          hashToken(viewToken),
+          now.toISOString(),
+          poll?.durationSec ?? campaign.durationSec,
+          rewardMb,
+          poll?.check.pos ?? null,
+          poll?.check.answer ?? null,
+          poll?.check.choices ?? null,
+        );
       this.countForSponsor(campaign.id, viewer, { started: 1, finished: 0, mb: 0 });
     });
     return {

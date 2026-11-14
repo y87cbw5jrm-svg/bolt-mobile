@@ -35,6 +35,16 @@ export function signAdmobQuery(params: Record<string, string>, privateKey: KeyOb
   return `${signed}&signature=${signature}&key_id=${keyId}`;
 }
 
+/**
+ * A member's full answers to a poll they started: their answers to the brand's questions, with the check
+ * question BOLT put in at its place, answered right (or, with right = false, wrong).
+ */
+export function withCheck(db: { prepare(sql: string): { get(...args: string[]): unknown } }, viewId: string, own: number[], right = true): number[] {
+  const v = db.prepare('SELECT check_pos, check_answer, check_choices FROM views WHERE id = ?').get(viewId) as { check_pos: number; check_answer: number; check_choices: number };
+  const answer = right ? v.check_answer : (v.check_answer + 1) % v.check_choices;
+  return [...own.slice(0, v.check_pos), answer, ...own.slice(v.check_pos)];
+}
+
 export function harness(overrides: Partial<Config> = {}, opts: { mollie?: boolean; log?: string[] } = {}) {
   let now = new Date('2026-11-11T09:00:00Z'); // 10:00 in Amsterdam
   const clock = {

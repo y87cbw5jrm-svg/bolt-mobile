@@ -280,8 +280,8 @@
         '<label data-kind="month" hidden>Data per member (GB, 30 days at full speed)<input name="monthGb" type="number" min="0.1" step="0.1" value="2"></label>' +
         '<label data-kind="month" hidden>€ per member who joins (at least ' + euros(minimum.monthCentsPerGb) + ' per GB)<input name="monthPrice" type="number" min="0.01" step="0.01" value="5.00"></label>' +
         '<label data-kind="poll" hidden>€ per answer (at least ' + euros(minimum.pollCents) + ')<input name="pollPrice" type="number" min="0.01" step="0.01" value="0.50"></label>' +
-        '<label data-kind="poll" hidden style="grid-column:1/-1">Questions: one per line, then its choices, split by |. For one attention check, put * before its right choice: members who pick another get no data and a strike (three switch their polls off for a day), and the brand doesn\'t pay for or see it.<textarea name="pollQuestions" rows="5" data-req="1" ' +
-        'placeholder="How do you get to school or work? | Bike | Bus or train | Walk | Other&#10;To show you\'re reading, pick Crisps | Fruit | *Crisps | Chocolate&#10;Which snack do you like most? | Fruit | Crisps | Chocolate"></textarea></label>' +
+        '<label data-kind="poll" hidden style="grid-column:1/-1">Questions: one per line, then its choices, split by |. BOLT adds one check question to every poll by itself (usually &ldquo;pick X&rdquo;, sometimes a simple logic question): members who get it wrong get no data and a strike (three switch their polls off for a day), and the brand doesn\'t pay for or see it.<textarea name="pollQuestions" rows="5" data-req="1" ' +
+        'placeholder="How do you get to school or work? | Bike | Bus or train | Walk | Other&#10;Which snack do you like most? | Fruit | Crisps | Chocolate"></textarea></label>' +
         '<label>Starts (optional)<input name="startsAt" type="date"></label>' +
         '<label>Ends (optional)<input name="endsAt" type="date"></label>' +
         '<label><span id="budget-label">Budget in finished views (optional)</span><input name="maxViews" type="number" min="1"></label>' +
@@ -318,13 +318,7 @@
         var month = chosen === 'month', poll = chosen === 'poll';
         var questions = String(f.get('pollQuestions') || '').split('\n').map(function (line) {
           var parts = line.split('|').map(function (x) { return x.trim(); }).filter(Boolean);
-          if (!parts.length) return null;
-          var q = { text: parts[0], options: [] };
-          parts.slice(1).forEach(function (o, i) {
-            if (o.charAt(0) === '*') { q.check = i; o = o.slice(1).trim(); }
-            q.options.push(o);
-          });
-          return q;
+          return parts.length ? { text: parts[0], options: parts.slice(1) } : null;
         }).filter(Boolean);
         api('/admin/api/campaigns', { method: 'POST', body: Object.assign({
           kind: chosen,
