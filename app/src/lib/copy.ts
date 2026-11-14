@@ -164,6 +164,20 @@ const en = {
     androidAdId:
       "These ads come from Google. On Android, Google can see your phone's advertising ID and uses it to count ads and stop fraud. You can delete it: Settings → Google → Ads → Delete advertising ID.",
     adSettings: 'Open ad settings',
+    surveysTitle: 'Surveys',
+    surveysWho:
+      "Surveys are run by BitLabs, a survey company. You answer BitLabs directly: it sees your phone's internet address and may ask its own questions, like your postcode or what you do. BOLT only gives it a random number: never your name, phone number or age.",
+    surveysPay:
+      'You get data for what each survey pays BOLT, after BOLT\'s share. Answer honestly: data from rejected surveys is paid back from your next data, and after 3 rejected surveys they stop for you.',
+    surveysOn: 'Turn on surveys',
+    surveysOpen: 'Open surveys',
+    surveysOff: 'Turn surveys off',
+    surveysOffNote: 'BitLabs is then asked to delete what it holds about you.',
+    surveysDone: 'Data from a finished survey arrives a moment after you finish.',
+    surveysOwed: (data: string) => `${data} from rejected surveys. Your next data pays it back first.`,
+    surveysStopped: 'Surveys are off for you: too many of your answers were rejected.',
+    surveysPaused: 'The survey company has paused surveys for you.',
+    surveysLowData: 'Surveys need more than 32 kbit/s. Polls work now.',
     messagesLeft: (n: number) => (n === 1 ? '1 message left today' : `${n} messages left today`),
     capReached: "That's today's messages. More tomorrow.",
     goPremium: (price: string) => `Go premium · ${price} a month`,
@@ -408,6 +422,20 @@ const nl: Copy = {
     androidAdId:
       'Deze advertenties komen van Google. Op Android kan Google de advertentie-ID van je telefoon zien en gebruikt die om advertenties te tellen en fraude te stoppen. Je kunt hem verwijderen: Instellingen → Google → Advertenties → Advertentie-ID verwijderen.',
     adSettings: 'Advertentie-instellingen openen',
+    surveysTitle: 'Enquêtes',
+    surveysWho:
+      'Enquêtes worden gedaan door BitLabs, een enquêtebedrijf. Je antwoordt BitLabs rechtstreeks: het ziet het internetadres van je telefoon en kan eigen vragen stellen, zoals je postcode of wat je doet. BOLT geeft het alleen een willekeurig nummer: nooit je naam, telefoonnummer of leeftijd.',
+    surveysPay:
+      'Je krijgt data voor wat elke enquête BOLT betaalt, na het deel van BOLT. Antwoord eerlijk: data van afgekeurde enquêtes betaal je terug van je volgende data, en na 3 afgekeurde enquêtes stoppen ze voor jou.',
+    surveysOn: 'Enquêtes aanzetten',
+    surveysOpen: 'Enquêtes openen',
+    surveysOff: 'Enquêtes uitzetten',
+    surveysOffNote: 'We vragen BitLabs dan te wissen wat het over je heeft.',
+    surveysDone: 'Data van een afgeronde enquête komt even nadat je klaar bent.',
+    surveysOwed: (data: string) => `${data} van afgekeurde enquêtes. Je volgende data betaalt dat eerst terug.`,
+    surveysStopped: 'Enquêtes staan voor jou uit: te veel van je antwoorden zijn afgekeurd.',
+    surveysPaused: 'Het enquêtebedrijf heeft enquêtes voor jou gepauzeerd.',
+    surveysLowData: 'Enquêtes hebben meer nodig dan 32 kbit/s. Polls werken nu wel.',
     messagesLeft: (n: number) => (n === 1 ? 'Nog 1 bericht vandaag' : `Nog ${n} berichten vandaag`),
     capReached: 'Dat waren de berichten van vandaag. Morgen meer.',
     goPremium: (price: string) => `Neem premium · ${price} per maand`,

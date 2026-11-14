@@ -302,6 +302,11 @@ export function buildApp(
 
   app.delete('/v1/me/premium', async (req) => bolt.cancelPremium(member(req)));
 
+  // Rewarded surveys: turn on and get the survey wall's link (the app shows who runs them first), or turn off.
+  app.post('/v1/me/surveys', async (req) => bolt.openSurveys(member(req)));
+
+  app.delete('/v1/me/surveys', async (req) => bolt.closeSurveys(member(req)));
+
   // A one-time ticket for the next AdMob ad: the app passes it to Google instead of the member id.
   app.post('/v1/me/ad-ticket', async (req, reply) => reply.status(201).send(bolt.newAdTicket(member(req))));
 
@@ -313,6 +318,12 @@ export function buildApp(
     const q = url.indexOf('?');
     return bolt.handleAdmobCallback(q < 0 ? '' : url.slice(q + 1));
   });
+
+  // BitLabs survey callbacks. The signature covers the whole URL BitLabs called, so rebuild it exactly: the
+  // callback URLs set in BitLabs' dashboard must start with PUBLIC_BASE_URL.
+  app.get('/v1/rewards/bitlabs', async (req) => bolt.handleBitlabsCallback(`${config.publicBaseUrl}${req.raw.url ?? ''}`));
+
+  app.get('/v1/rewards/bitlabs/ban', async (req) => bolt.handleBitlabsBan(`${config.publicBaseUrl}${req.raw.url ?? ''}`));
 
   // ------------------------------------------------------- payment provider
 

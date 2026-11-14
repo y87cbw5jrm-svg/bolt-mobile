@@ -35,6 +35,20 @@ export interface Config {
    * so set the same floor on BOLT's ad units in AdMob.
    */
   admobFloorEcpmCents: number;
+  /**
+   * Opt-in rewarded surveys from BitLabs (Prodege), or null when not set up. The app token opens the survey wall;
+   * the app secret checks BitLabs' signature on its callbacks; the S2S token deletes a member's profile at BitLabs.
+   */
+  bitlabs: { appToken: string; appSecret: string; s2sToken: string } | null;
+  /** Youngest age that can turn surveys on. Never below 16. */
+  surveyMinAge: number;
+  /**
+   * Euro cents BOLT counts per US dollar BitLabs pays. Deliberately below the real rate: BitLabs pays in dollars
+   * a month or more later, so exchange-rate moves and transfer costs must not leave data unpaid.
+   */
+  surveyEurCentsPerUsd: number;
+  /** Surveys BitLabs takes back (reconciliations) after which surveys switch off for the member for good. */
+  surveyReversalLimit: number;
   /** What the free plan costs BOLT, and the margin it keeps. See src/core/economics.ts. */
   costs: CostModel;
   /** One-off data given when a premium payment fails and the member has no bucket left. 0 turns it off. */
@@ -143,11 +157,26 @@ function proxySetting(raw: string | undefined): boolean | number | string {
   return /^\d+$/.test(raw) ? Number(raw) : raw;
 }
 
+/** BitLabs is on only when all three keys are set: half a setup would take surveys it can't check or delete. */
+function bitlabs(env: NodeJS.ProcessEnv): Config['bitlabs'] {
+  const appToken = env.BITLABS_APP_TOKEN ?? '';
+  const appSecret = env.BITLABS_APP_SECRET ?? '';
+  const s2sToken = env.BITLABS_S2S_TOKEN ?? '';
+  const set = [appToken, appSecret, s2sToken].filter(Boolean).length;
+  if (set === 0) return null;
+  if (set < 3) throw new Error('Set BITLABS_APP_TOKEN, BITLABS_APP_SECRET and BITLABS_S2S_TOKEN together, or none of them');
+  return { appToken, appSecret, s2sToken };
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const minAge = int(env, 'MIN_AGE', 16);
   if (minAge < 13) throw new Error('MIN_AGE cannot be below 13');
 
   const esimPriceCents = int(env, 'ESIM_PRICE_CENTS', 500);
+  // Survey networks take part from 16 in the Netherlands (Toluna's default, Pollfish's youngest), and 16 is
+  // the age a member can consent on their own (UAVG art. 5).
+  const surveyMinAge = int(env, 'SURVEY_MIN_AGE', 16);
+  if (surveyMinAge < 16) throw new Error('SURVEY_MIN_AGE cannot be below 16');
   const retryDelaysHours = list(env, 'RETRY_DELAYS_HOURS', ['24', '72', '168']).map(Number);
   if (retryDelaysHours.some((h) => !Number.isFinite(h) || h <= 0)) {
     throw new Error('RETRY_DELAYS_HOURS must be a comma-separated list of positive numbers');
@@ -171,6 +200,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     pollLogicPercent: int(env, 'POLL_LOGIC_PERCENT', 30),
     // About what rewarded video earns in Western Europe (roughly $3–9 per 1,000). Set your real floor.
     admobFloorEcpmCents: int(env, 'ADMOB_FLOOR_ECPM_CENTS', 500),
+    bitlabs: bitlabs(env),
+    surveyMinAge,
+    surveyEurCentsPerUsd: int(env, 'SURVEY_EUR_CENTS_PER_USD', 80),
+    surveyReversalLimit: int(env, 'SURVEY_REVERSAL_LIMIT', 3),
     costs: {
       dataCentsPerGb: int(env, 'DATA_COST_CENTS_PER_GB', 150),
       esimCents: int(env, 'ESIM_COST_CENTS', 100),

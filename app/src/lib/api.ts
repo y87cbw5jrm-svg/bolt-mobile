@@ -43,6 +43,11 @@ export interface MemberStatus {
   /** A brand paying for this member's data for a week, until endsAt. */
   sponsoredWeek: { sponsor: string; endsAt: string } | null;
   isMinor: boolean;
+  /**
+   * Rewarded surveys (BitLabs), or null when the member can't have them. off: 'reversals' after too many were
+   * rejected, 'network' while the survey company pauses them. owedMb: data from rejected surveys, paid back first.
+   */
+  surveys: { on: boolean; off: 'reversals' | 'network' | null; owedMb: number } | null;
   /** How ad networks treat this member: under 16 as a child, 16–17 as a teen. */
   adAge: 'child' | 'teen' | 'adult';
   messagesLeftToday: number;
@@ -233,6 +238,10 @@ export function createApi(baseUrl: string, getToken: () => string | null, fetchI
     startView: () => call<ViewStart>('POST', '/v1/me/views'),
     /** A one-time ticket for the next ad-network ad, given to Google instead of the member id. */
     adTicket: () => call<{ ticket: string; expiresAt: string }>('POST', '/v1/me/ad-ticket'),
+    /** Turn surveys on (after showing who runs them) and get the survey wall's link. */
+    openSurveys: () => call<{ url: string }>('POST', '/v1/me/surveys'),
+    /** Turn surveys off: BitLabs is asked to delete its profile of the member. */
+    closeSurveys: () => call<MemberStatus>('DELETE', '/v1/me/surveys'),
     offers: () => call<Offer[]>('GET', '/v1/me/offers'),
     /** Starts a view of the brand's message; completing it (completeView) starts the week. */
     claimOffer: (campaignId: string) => call<ViewStart>('POST', `/v1/me/offers/${encodeURIComponent(campaignId)}/claim`),

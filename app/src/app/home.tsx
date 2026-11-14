@@ -1,4 +1,5 @@
 import { Redirect, router, useFocusEffect } from 'expo-router';
+import * as WebBrowser from 'expo-web-browser';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Offer, PollList } from '../lib/api';
 import { Linking, Platform, Pressable, View } from 'react-native';
@@ -17,6 +18,8 @@ export default function Home() {
   const [polls, setPolls] = useState<PollList>({ leftToday: 0, blocked: false, blockedUntil: null, polls: [] });
   const [adBusy, setAdBusy] = useState(false);
   const [adNote, setAdNote] = useState<string | null>(null);
+  const [surveyBusy, setSurveyBusy] = useState(false);
+  const [surveyNote, setSurveyNote] = useState<string | null>(null);
 
   const signedIn = Boolean(session?.activationCode);
   // At 32 kbit/s on mobile data: polls only, nothing heavy.
@@ -86,6 +89,34 @@ export default function Home() {
       setAdNote(t.message.noCampaign);
     }
     setAdBusy(false);
+  }
+
+  /** Open BitLabs' survey wall in the in-app browser (the first time turns surveys on). Data follows each finished survey. */
+  async function openSurveys() {
+    setSurveyBusy(true);
+    setSurveyNote(null);
+    try {
+      const { url } = await api.openSurveys();
+      await WebBrowser.openBrowserAsync(url);
+      setSurveyNote(t.home.surveysDone);
+      await refresh();
+    } catch {
+      setSurveyNote(t.common.genericError);
+    } finally {
+      setSurveyBusy(false);
+    }
+  }
+
+  async function closeSurveys() {
+    setSurveyBusy(true);
+    setSurveyNote(null);
+    try {
+      setStatus(await api.closeSurveys());
+    } catch {
+      setSurveyNote(t.common.genericError);
+    } finally {
+      setSurveyBusy(false);
+    }
   }
 
   const pull = useCallback(async () => {
@@ -280,6 +311,53 @@ export default function Home() {
             </Notice>
           ) : null}
         </View>
+      ) : null}
+
+      {status?.surveys ? (
+        <Card>
+          <Txt variant="label" tone="muted">
+            {t.home.surveysTitle}
+          </Txt>
+          {status.surveys.off ? (
+            <Txt variant="small">{status.surveys.off === 'reversals' ? t.home.surveysStopped : t.home.surveysPaused}</Txt>
+          ) : (
+            <>
+              <Txt variant="small">{t.home.surveysWho}</Txt>
+              <Txt variant="small" tone="muted">
+                {t.home.surveysPay}
+              </Txt>
+              {lowData ? (
+                <Txt variant="small" tone="muted">
+                  {t.home.surveysLowData}
+                </Txt>
+              ) : (
+                <Button
+                  label={status.surveys.on ? t.home.surveysOpen : t.home.surveysOn}
+                  kind={status.surveys.on ? 'volt' : 'ghost'}
+                  loading={surveyBusy}
+                  disabled={!status.esim.activationCode}
+                  onPress={() => void openSurveys()}
+                />
+              )}
+            </>
+          )}
+          {status.surveys.owedMb > 0 ? (
+            <Txt variant="small" tone="muted">
+              {t.home.surveysOwed(formatMb(status.surveys.owedMb, lang))}
+            </Txt>
+          ) : null}
+          {surveyNote ? <Notice>{surveyNote}</Notice> : null}
+          {status.surveys.on ? (
+            <Pressable accessibilityRole="button" hitSlop={8} disabled={surveyBusy} onPress={() => void closeSurveys()}>
+              <Txt variant="small" style={{ textDecorationLine: 'underline' }}>
+                {t.home.surveysOff}
+              </Txt>
+              <Txt variant="small" tone="muted">
+                {t.home.surveysOffNote}
+              </Txt>
+            </Pressable>
+          ) : null}
+        </Card>
       ) : null}
 
       <Button label={premium ? t.home.managePremium : t.home.goPremium(formatEuros(pricing.premiumPriceCents, lang))} kind="ghost" onPress={() => router.push('/premium')} />

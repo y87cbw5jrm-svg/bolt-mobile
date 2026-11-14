@@ -26,6 +26,7 @@ There is no "barred" profile in the code. `decideProfile` in `src/core/policy.ts
 **The free plan pays for itself** (`src/free-plan.ts`, `src/core/economics.ts`)
 - Sponsors and eSIM fees have to cover everything the free plan costs, without counting premium.
 - **Every MB is paid for when it's given.** Of every sponsor payment, `FREE_MARGIN_PERCENT` (30%) is BOLT's margin and the rest buys the member's data, never more than `MB_PER_MESSAGE`. At €1.50 per GB, €5 per 1,000 views (about what ad networks pay for rewarded video in Western Europe) pays for 2 MB, €15 for 7 MB and €30 for 14 MB. A campaign whose price can't pay for `MIN_MB_PER_MESSAGE` (2 MB: €4.29 per 1,000 at those costs) can't be added. AdMob rewards are sized the same way from `ADMOB_FLOOR_ECPM_CENTS` (€5 by default), the floor set on the ad units in AdMob.
+- **Surveys pay for their own data, and a rejected one is paid back.** Opt-in rewarded surveys come from BitLabs (Prodege): members 16 and over (`SURVEY_MIN_AGE`, never lower) turn them on after the app says who runs them and what BitLabs sees. BitLabs pays BOLT per finished survey through a signed callback carrying the dollar amount; BOLT counts each dollar as `SURVEY_EUR_CENTS_PER_USD` (80) euro cents, deliberately below the real rate because BitLabs pays a month or more later, and the data is what that pays for after the margin ($1.00 → 373 MB at the default costs). BitLabs can take a payment back at any time (95% within 30 days, its docs say). Data already on the line can't be taken off it, so the member owes it and their next data pays it back first, like data used past the 32 kbit/s reserve; until then it's a shared cost the margin covers. After `SURVEY_REVERSAL_LIMIT` (3) take-backs surveys stop for that member for good, and they also stop while BitLabs bans or reviews the member. **Cash:** BitLabs pays monthly, 30 days after the month ends, from $100, so BOLT pays for survey data up to two months before the money arrives.
 - **Sponsored weeks** must be priced to pay for their data after the margin: at least €2.15 per GB per member at those costs. 1 GB for €2.50 works; 5 GB for €3 doesn't.
 - **The eSIM fee pays for the eSIM, its welcome data and the 32 kbit/s reserve**, and for the first month of a line fee if the network charges one. The server won't start in production with an eSIM or replacement price that can't, or an AdMob floor below the minimum.
 - **Every line pays for itself, so BOLT is never left paying for a member who stopped using it.** Best is an MVNE that charges per eSIM once and per GB, with no monthly fee per line: then a line nobody uses costs nothing. If it does charge one (`LINE_COST_CENTS_PER_MONTH`; Telnyx, for example, publishes $2 per active SIM per month), every free line has its own fund (`Bolt.chargeLineFunds`): what the eSIM fee leaves after the eSIM and its data (€3.05 of a €5 fee: 49 days of a €1.85 fee), then BOLT's share of what that member's own messages, polls and sponsored weeks bring in after their data. The fee is taken from it daily. With `LINE_WARN_DAYS` (14) left the member gets a notification and a notice in the app; when it can't pay for the next day the line is closed at the network, so the fee stops. The account stays: a new eSIM order brings them back with a new line. Premium lines aren't charged from a fund: the premium price has to pay for the line fee as well as its data, or the server won't start in production.
@@ -165,6 +166,8 @@ Member app (header `Authorization: Bearer <token from signup>`):
 | `POST` | `/v1/me/offers/:campaignId/claim` | Join a sponsored week: starts a view of the brand's message, completed like any other |
 | `POST` | `/v1/me/premium` | Start premium. Returns a checkout URL and who pays |
 | `DELETE` | `/v1/me/premium` | Cancel premium. It runs to the end of the paid month |
+| `POST` | `/v1/me/surveys` | Turn surveys on (the app shows who runs them first) and get the BitLabs survey wall link, with the member's random survey id |
+| `DELETE` | `/v1/me/surveys` | Turn surveys off. BitLabs is asked to delete its profile of the member; turning them on again uses a new id |
 
 Sponsor portal (header `Authorization: Bearer <sponsor token>`), for advertisers:
 
@@ -179,6 +182,13 @@ Ad network:
 | Method | Path | What it does |
 | --- | --- | --- |
 | `GET` | `/v1/rewards/admob` | AdMob server-side verification callback. Its `user_id` is an ad ticket |
+
+Survey network (BitLabs; both signed with HMAC-SHA1 over the whole URL, so the URLs set in BitLabs' dashboard must start with `PUBLIC_BASE_URL`):
+
+| Method | Path | What it does |
+| --- | --- | --- |
+| `GET` | `/v1/rewards/bitlabs` | Survey callback. Set it in BitLabs as `…/v1/rewards/bitlabs?uid=[%USER:UID%]&tx=[%TX%]&usd=[%VALUE:USD%]&type=[%ACTIVITY:TYPE%]&ref=[%REF%]`, for completes and reconciliations |
+| `GET` | `/v1/rewards/bitlabs/ban` | Ban callback: `…/v1/rewards/bitlabs/ban?uid=[%USER:UID%]&type=[%BAN:TYPE%]&status=[%BAN:STATUS%]` |
 
 Payment provider:
 
@@ -226,6 +236,8 @@ npm run seed           # example campaigns, including a sponsored week
 npm run dev            # http://127.0.0.1:3000
 npm test
 ```
+
+Surveys are off until `BITLABS_APP_TOKEN`, `BITLABS_APP_SECRET` and `BITLABS_S2S_TOKEN` are all set (from BitLabs' dashboard; keep them in the secrets manager). Before turning them on, get in writing from BitLabs that members of 16 and 17 in the Netherlands may take part without a parent's consent, and what its revenue share is. In BitLabs' dashboard, show surveys only, set the two callbacks above, and test them with its callback tester.
 
 To try real payments, set `MOLLIE_API_KEY` to a Mollie **test** key and `PUBLIC_BASE_URL` to an address Mollie can reach (a tunnel works for local testing).
 

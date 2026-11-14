@@ -7,6 +7,7 @@ import { loadConfig } from './config.js';
 import { openDatabase } from './db.js';
 import { MolliePayments } from './gateways/mollie.js';
 import { FakeNetwork } from './gateways/network.js';
+import { BitLabsApi, FakeSurveyNetwork } from './gateways/surveys.js';
 import { FakePayments } from './gateways/payments.js';
 import { ExpoPush, FakePush } from './gateways/push.js';
 import { fundingProblems } from './free-plan.js';
@@ -65,6 +66,7 @@ const bolt = new Bolt({
   payments,
   push: process.env.PUSH === 'expo' ? new ExpoPush({ accessToken: process.env.EXPO_ACCESS_TOKEN }) : new LoggingPush(),
   admobKeys: new HttpAdmobKeyStore(config.admobKeysUrl),
+  surveys: config.bitlabs ? new BitLabsApi(config.bitlabs.s2sToken) : new FakeSurveyNetwork(),
   vault,
 });
 const admin = new Admin({ db, config, bolt, payments, vault });

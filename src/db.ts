@@ -36,6 +36,14 @@ CREATE TABLE IF NOT EXISTS members (
   line_warned_at       TEXT,
   line_closed_at       TEXT,
   polls_blocked_until  TEXT,
+  -- Rewarded surveys from the survey network (BitLabs): on since surveys_on_at, after the member read who runs them.
+  -- surveys_off is set when they stopped for good: 'reversals' after surveyReversalLimit surveys were taken back,
+  -- 'network' while the survey network bans the member. survey_owed_mb is data from taken-back surveys, paid back
+  -- from what the member earns next (like data used past the 32 kbit/s reserve).
+  surveys_on_at        TEXT,
+  surveys_off          TEXT CHECK (surveys_off IN ('reversals', 'network')),
+  survey_reversals     INTEGER NOT NULL DEFAULT 0 CHECK (survey_reversals >= 0),
+  survey_owed_mb       INTEGER NOT NULL DEFAULT 0 CHECK (survey_owed_mb >= 0),
   bucket_updated_at    TEXT NOT NULL,
   applied_profile      TEXT CHECK (applied_profile IN ('FLOOR_32K', 'FREE_1M', 'PREMIUM_MAX')),
   created_at           TEXT NOT NULL,
@@ -75,6 +83,33 @@ CREATE TABLE IF NOT EXISTS ad_tickets (
   transaction_id TEXT
 );
 CREATE INDEX IF NOT EXISTS ad_tickets_member ON ad_tickets (member_id, created_at);
+
+-- The random id the survey network knows a member by: never the member id, and a new one each time the member
+-- turns surveys on again. Kept after they're turned off so a late payment or take-back still finds the member.
+-- forget_at: the member turned surveys off or deleted their account, so the network has to delete its profile
+-- (retried on every tick until it has: forgotten_at). A deleted account's ids go then; others after a year.
+CREATE TABLE IF NOT EXISTS survey_ids (
+  uid          TEXT PRIMARY KEY,
+  member_id    TEXT NOT NULL REFERENCES members(id),
+  created_at   TEXT NOT NULL,
+  forget_at    TEXT,
+  forgotten_at TEXT
+);
+CREATE INDEX IF NOT EXISTS survey_ids_member ON survey_ids (member_id);
+CREATE INDEX IF NOT EXISTS survey_ids_forget ON survey_ids (forget_at) WHERE forget_at IS NOT NULL AND forgotten_at IS NULL;
+
+-- What the survey network paid for each finished survey, and took back (negative, with ref: the payment it
+-- reverses). Keyed by the network's transaction id, so a repeated callback never counts twice.
+CREATE TABLE IF NOT EXISTS survey_payments (
+  transaction_id TEXT PRIMARY KEY,
+  member_id      TEXT NOT NULL REFERENCES members(id),
+  revenue_mc     INTEGER NOT NULL,
+  mb             INTEGER NOT NULL,
+  ref            TEXT,
+  created_at     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS survey_payments_ref ON survey_payments (ref) WHERE ref IS NOT NULL;
+CREATE INDEX IF NOT EXISTS survey_payments_member ON survey_payments (member_id, created_at);
 
 CREATE TABLE IF NOT EXISTS passkey_challenges (
   id         TEXT PRIMARY KEY,
@@ -130,7 +165,7 @@ CREATE TABLE IF NOT EXISTS payment_events (
 CREATE TABLE IF NOT EXISTS credits (
   transaction_id TEXT PRIMARY KEY,
   member_id      TEXT NOT NULL REFERENCES members(id),
-  source         TEXT NOT NULL CHECK (source IN ('welcome', 'courtesy', 'premium', 'admob', 'direct', 'sponsor_week', 'poll')),
+  source         TEXT NOT NULL CHECK (source IN ('welcome', 'courtesy', 'premium', 'admob', 'direct', 'sponsor_week', 'poll', 'survey')),
   outcome        TEXT NOT NULL CHECK (outcome IN ('credited', 'daily_cap', 'not_eligible')),
   mb             INTEGER NOT NULL CHECK (mb >= 0),
   local_day      TEXT NOT NULL,
@@ -276,7 +311,7 @@ CREATE TABLE IF NOT EXISTS events (
 `;
 
 /** Bump when SCHEMA changes in a way CREATE TABLE IF NOT EXISTS can't apply to an existing file. */
-const SCHEMA_VERSION = 23;
+const SCHEMA_VERSION = 24;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);

@@ -27,6 +27,11 @@ export const RETENTION = {
   viewDays: 90,
   /** The per-member history used for support. */
   eventDays: 400,
+  /**
+   * What the survey network paid per survey, and the ids it knew a member by after it deleted its profile: kept
+   * so a late take-back (BitLabs can reverse a survey at any time, 95% within 30 days) still finds its payment.
+   */
+  surveyDays: 400,
   /** The record of what staff did. */
   staffAuditDays: 730,
 };
@@ -86,6 +91,11 @@ export class Privacy {
         `SELECT c.sponsor, v.started_at, v.completed_at FROM views v JOIN campaigns c ON c.id = v.campaign_id
          WHERE v.member_id = ? ORDER BY v.started_at`,
       ),
+      surveys: {
+        // The ids the survey network knows the member by: what to give it for a request of its own.
+        ids: all('SELECT uid, created_at, forget_at, forgotten_at FROM survey_ids WHERE member_id = ? ORDER BY created_at'),
+        payments: all('SELECT mb, created_at FROM survey_payments WHERE member_id = ? ORDER BY created_at'),
+      },
       history: all('SELECT type, detail, at FROM events WHERE member_id = ? ORDER BY id'),
     };
   }
@@ -123,7 +133,7 @@ export class Privacy {
         .prepare(
           `UPDATE members SET birth_date_enc = NULL, consent_ref_enc = NULL, gender_enc = NULL, country_enc = NULL, token_hash = ?,
              sim_id = NULL, msisdn_enc = NULL, msisdn_idx = NULL, activation_code_enc = NULL, recovery_code_hash = NULL, push_token_enc = NULL,
-             bucket_mb = 0, applied_profile = NULL, deleted_at = ? WHERE id = ?`,
+             bucket_mb = 0, applied_profile = NULL, surveys_on_at = NULL, survey_owed_mb = 0, deleted_at = ? WHERE id = ?`,
         )
         // An unguessable token nobody holds: every session of this account ends.
         .run(`deleted:${newToken()}`, now, memberId);
@@ -134,9 +144,15 @@ export class Privacy {
       this.db.prepare('DELETE FROM passkeys WHERE member_id = ?').run(memberId);
       this.db.prepare('DELETE FROM views WHERE member_id = ?').run(memberId);
       this.db.prepare('DELETE FROM sponsored_weeks WHERE member_id = ?').run(memberId);
+      this.db.prepare('DELETE FROM survey_payments WHERE member_id = ?').run(memberId);
+      // The survey network deletes its profile of each id (Bolt.forgetSurveyIds, retried on every tick); then the id goes.
+      this.db.prepare('DELETE FROM survey_ids WHERE member_id = ? AND forgotten_at IS NOT NULL').run(memberId);
+      this.db.prepare('UPDATE survey_ids SET forget_at = ? WHERE member_id = ? AND forget_at IS NULL').run(now, memberId);
       this.db.prepare('DELETE FROM events WHERE member_id = ?').run(memberId);
       this.db.prepare('INSERT INTO events (member_id, type, detail, at) VALUES (?, ?, NULL, ?)').run(memberId, 'member.deleted', now);
     });
+    // Best effort now; whatever fails is retried on the next tick.
+    await this.deps.bolt.forgetSurveyIds();
     return { deleted: true };
   }
 
@@ -152,6 +168,8 @@ export class Privacy {
       const weeks = this.db.prepare('DELETE FROM sponsored_weeks WHERE ends_at < ?').run(before(RETENTION.viewDays)).changes;
       const events = this.db.prepare('DELETE FROM events WHERE at < ?').run(before(RETENTION.eventDays)).changes;
       this.db.prepare('DELETE FROM staff_audit WHERE at < ?').run(before(RETENTION.staffAuditDays));
+      this.db.prepare('DELETE FROM survey_payments WHERE created_at < ?').run(before(RETENTION.surveyDays));
+      this.db.prepare('DELETE FROM survey_ids WHERE forgotten_at < ?').run(before(RETENTION.surveyDays));
 
       // Sign-ups that never paid hold only a birth date: remove them completely.
       const abandoned = (
@@ -163,7 +181,7 @@ export class Privacy {
           .all(before(RETENTION.abandonedSignupDays)) as { id: string }[]
       ).map((r) => r.id);
       for (const id of abandoned) {
-        for (const table of ['passkey_challenges', 'ad_tickets', 'passkeys', 'payment_events', 'esim_replacements', 'esim_orders', 'payment_accounts', 'sponsored_weeks', 'events']) {
+        for (const table of ['passkey_challenges', 'ad_tickets', 'passkeys', 'payment_events', 'esim_replacements', 'esim_orders', 'payment_accounts', 'sponsored_weeks', 'survey_payments', 'survey_ids', 'events']) {
           this.db.prepare(`DELETE FROM ${table} WHERE member_id = ?`).run(id);
         }
         this.db.prepare('DELETE FROM views WHERE member_id = ?').run(id);

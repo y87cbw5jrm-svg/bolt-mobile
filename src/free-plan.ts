@@ -21,10 +21,13 @@ export const ACCOUNTS = {
   revMessages: 'rev_messages',
   revWeeks: 'rev_weeks',
   revPolls: 'rev_polls',
+  revSurveys: 'rev_surveys',
   revEsim: 'rev_esim',
   costMessageData: 'cost_message_data',
   costWeekData: 'cost_week_data',
   costPollData: 'cost_poll_data',
+  costSurveyData: 'cost_survey_data',
+  costSurveyReversed: 'cost_survey_reversed',
   costWelcome: 'cost_welcome',
   costEsim: 'cost_esim',
   costFloor: 'cost_floor',
@@ -78,6 +81,24 @@ export class FreePlan {
   pollAnswered(priceCents: number, mb: number) {
     this.record('revPolls', priceCents * MC_PER_CENT, 1);
     this.record('costPollData', dataCostMc(mb, this.costs), mb);
+  }
+  surveyEarned(revenueMc: number, mb: number) {
+    this.record('revSurveys', revenueMc, 1);
+    this.record('costSurveyData', dataCostMc(mb, this.costs), mb);
+  }
+  /** The network took a survey's payment back: its data becomes a shared cost until the member pays it back. */
+  surveyReversed(revenueMc: number, mb: number) {
+    this.record('revSurveys', -revenueMc, -1);
+    this.record('costSurveyData', -dataCostMc(mb, this.costs), -mb);
+    this.record('costSurveyReversed', dataCostMc(mb, this.costs), mb);
+  }
+  /** Data for taken-back surveys that the member paid back from data they earned later. */
+  surveyRepaid(mb: number) {
+    this.record('costSurveyReversed', -dataCostMc(mb, this.costs), -mb);
+  }
+  /** Data for one survey that paid `revenueMc`, after the margin in force. */
+  rewardForSurvey(revenueMc: number): number {
+    return fundedMb(revenueMc, this.margin().marginPercent, this.costs);
   }
   esimPaid(amountCents: number) {
     this.record('revEsim', netOfVatCents(amountCents, this.costs.vatPercent) * MC_PER_CENT, 1);
@@ -180,13 +201,14 @@ export class FreePlan {
     const { money, units } = this.ledger();
     const { marginPercent, covered } = coveringMargin(money, this.costs);
     const cents = (mc: number) => Math.round(mc / MC_PER_CENT);
-    const revenue = cents(money.revMessages + money.revWeeks + money.revPolls + money.revEsim);
+    const revenue = cents(money.revMessages + money.revWeeks + money.revPolls + money.revSurveys + money.revEsim);
     return {
       windowDays: WINDOW_DAYS,
       revenueCents: {
         messages: cents(money.revMessages),
         sponsoredWeeks: cents(money.revWeeks),
         polls: cents(money.revPolls),
+        surveys: cents(money.revSurveys),
         esimFees: cents(money.revEsim),
         total: revenue,
       },
@@ -194,6 +216,8 @@ export class FreePlan {
         messageData: cents(money.costMessageData),
         sponsoredWeekData: cents(money.costWeekData),
         pollData: cents(money.costPollData),
+        surveyData: cents(money.costSurveyData),
+        surveysTakenBack: cents(money.costSurveyReversed),
         welcomeData: cents(money.costWelcome),
         esims: cents(money.costEsim),
         floorData: cents(money.costFloor),
@@ -204,6 +228,9 @@ export class FreePlan {
         weeksJoined: units.revWeeks,
         pollAnswers: units.revPolls,
         mbFromPolls: units.costPollData,
+        surveysPaid: units.revSurveys,
+        mbFromSurveys: units.costSurveyData,
+        mbTakenBack: units.costSurveyReversed,
         mbFromMessages: units.costMessageData,
         mbFromWeeks: units.costWeekData,
         mbFloor: Math.round(units.costFloor / 1000),

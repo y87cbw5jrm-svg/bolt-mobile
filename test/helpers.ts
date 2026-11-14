@@ -11,6 +11,7 @@ import { MolliePayments } from '../src/gateways/mollie.js';
 import { FakeNetwork } from '../src/gateways/network.js';
 import { FakePayments } from '../src/gateways/payments.js';
 import { FakePush } from '../src/gateways/push.js';
+import { FakeSurveyNetwork } from '../src/gateways/surveys.js';
 import { buildApp } from '../src/http.js';
 import { Vault } from '../src/vault.js';
 import { StaticAdmobKeyStore } from '../src/verify/admob.js';
@@ -66,6 +67,7 @@ export function harness(overrides: Partial<Config> = {}, opts: { mollie?: boolea
   const network = new FakeNetwork();
   const payments = new FakePayments();
   const push = new FakePush();
+  const surveys = new FakeSurveyNetwork();
   const mollieMock = new MollieMock(clock.now);
   const mollie = opts.mollie
     ? new MolliePayments({
@@ -88,6 +90,7 @@ export function harness(overrides: Partial<Config> = {}, opts: { mollie?: boolea
     payments: mollie ?? payments,
     push,
     admobKeys: new StaticAdmobKeyStore({ '42': publicKey }),
+    surveys,
     now: clock.now,
   });
   const admin = new Admin({ db, config, bolt, payments: mollie ?? payments, vault, now: clock.now });
@@ -179,5 +182,5 @@ export function harness(overrides: Partial<Config> = {}, opts: { mollie?: boolea
     });
   }
 
-  return { clock, config, db, vault, network, payments, push, mollieMock, bolt, privacy, campaigns, staffAccounts, app, privateKey, signup, payOrder, join, payment, balance, mollieWebhook, adTicket };
+  return { clock, config, db, vault, network, payments, push, surveys, mollieMock, bolt, privacy, campaigns, staffAccounts, app, privateKey, signup, payOrder, join, payment, balance, mollieWebhook, adTicket };
 }

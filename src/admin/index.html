@@ -222,9 +222,12 @@
       '</div><div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(260px,1fr))">' +
       '<table><thead><tr><th>Brought in</th><th class="num"></th></tr></thead><tbody>' +
       row('Sponsored messages (' + num(f.units.messagesPaid) + ')', r.messages) + row('Sponsored weeks (' + num(f.units.weeksJoined) + ')', r.sponsoredWeeks) + row('Poll answers (' + num(f.units.pollAnswers) + ')', r.polls) +
+      row('Surveys, less those taken back (' + num(f.units.surveysPaid) + ')', r.surveys) +
       row('eSIM fees, without VAT', r.esimFees) + '<tr><th>Total</th><th class="num">' + euros(r.total) + '</th></tr></tbody></table>' +
       '<table><thead><tr><th>Cost</th><th class="num"></th></tr></thead><tbody>' +
       row('Data from messages (' + num(f.units.mbFromMessages) + ' MB)', c.messageData) + row('Data from sponsored weeks (' + num(f.units.mbFromWeeks) + ' MB)', c.sponsoredWeekData) + row('Data from polls (' + num(f.units.mbFromPolls) + ' MB)', c.pollData) +
+      row('Data from surveys (' + num(f.units.mbFromSurveys) + ' MB)', c.surveyData) +
+      row('Data from surveys taken back, not paid back yet (' + num(f.units.mbTakenBack) + ' MB)', c.surveysTakenBack) +
       row('Welcome data and 32 kbit/s reserves', c.welcomeData) + row('eSIMs (' + num(f.units.esims) + ')', c.esims) +
       row('Data used at 32 kbit/s past the reserve, not paid back yet (' + num(f.units.mbFloor) + ' MB)', c.floorData) +
       row('Line fees', c.lineFees) + '</tbody></table></div>' +

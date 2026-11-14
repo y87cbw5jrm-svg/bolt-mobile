@@ -1,4 +1,4 @@
-import { randomInt } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Config } from './config.js';
 import { ADULT_AGE, adAgeOf, ageOn, checkAge, isValidDate, localDate, type AdAge } from './core/age.js';
@@ -24,11 +24,13 @@ import { applyPaymentEvent, premiumEndsAt, type PaymentEvent, type Subscription,
 import { hashToken, newId, newToken, safeEqual } from './core/tokens.js';
 import { transaction } from './db.js';
 import type { NetworkGateway } from './gateways/network.js';
+import type { SurveyNetwork } from './gateways/surveys.js';
 import type { Payer, PaymentProvider } from './gateways/payments.js';
 import { DeviceGoneError, type PushSender } from './gateways/push.js';
 import { Access } from './access.js';
 import type { Vault } from './vault.js';
 import { AdmobVerificationError, verifyAdmobCallback, type AdmobKeyStore } from './verify/admob.js';
+import { verifyBitlabsUrl } from './verify/bitlabs.js';
 
 import { BoltError } from './errors.js';
 
@@ -41,6 +43,8 @@ export interface BoltDeps {
   payments: PaymentProvider;
   push: PushSender;
   admobKeys: AdmobKeyStore;
+  /** Where rewarded surveys come from (BitLabs). Only used when config.bitlabs is set. */
+  surveys: SurveyNetwork;
   vault: Vault;
   now?: () => Date;
 }
@@ -90,6 +94,12 @@ export interface MemberStatus {
   replacement: { state: 'waiting'; effectiveAt: string } | null;
   /** A brand paying for this member's data for a week (at 1 Mbit/s, like all free data), until endsAt. */
   sponsoredWeek: { sponsor: string; endsAt: string } | null;
+  /**
+   * Rewarded surveys, or null when the member can't have them (too young, or BOLT has no survey network).
+   * off: 'reversals' after too many surveys were taken back, 'network' while the survey network bans them.
+   * owedMb: data from taken-back surveys, paid back from what the member earns next.
+   */
+  surveys: { on: boolean; off: 'reversals' | 'network' | null; owedMb: number } | null;
   isMinor: boolean;
   /** How ad networks treat this member: Google's age treatment in the app. */
   adAge: AdAge;
@@ -100,8 +110,11 @@ export interface MemberStatus {
   adRewardMb: number;
 }
 
-type CreditSource = 'welcome' | 'courtesy' | 'premium' | 'admob' | 'direct' | 'sponsor_week' | 'poll';
+type CreditSource = 'welcome' | 'courtesy' | 'premium' | 'admob' | 'direct' | 'sponsor_week' | 'poll' | 'survey';
 type CreditOutcome = 'credited' | 'daily_cap' | 'not_eligible';
+type SurveysOff = 'reversals' | 'network';
+/** The most one survey can plausibly pay, in dollars. */
+const MAX_SURVEY_USD = 20;
 
 /** A member as stored: personal fields sealed. */
 interface StoredMember {
@@ -120,6 +133,10 @@ interface StoredMember {
   floor_owed_kb: number;
   poll_strikes: number;
   polls_blocked_until: string | null;
+  surveys_on_at: string | null;
+  surveys_off: SurveysOff | null;
+  survey_reversals: number;
+  survey_owed_mb: number;
   premium_mb_left: number;
   line_fund_mc: number;
   line_fund_day: string | null;
@@ -147,6 +164,10 @@ interface MemberRow {
   floor_owed_kb: number;
   poll_strikes: number;
   polls_blocked_until: string | null;
+  surveys_on_at: string | null;
+  surveys_off: SurveysOff | null;
+  survey_reversals: number;
+  survey_owed_mb: number;
   premium_mb_left: number;
   line_fund_mc: number;
   line_fund_day: string | null;
@@ -579,6 +600,7 @@ export class Bolt {
       subscription: sub?.status ?? null,
       replacement: this.waitingReplacement(memberId),
       sponsoredWeek: week ? { sponsor: week.sponsor, endsAt: week.endsAt } : null,
+      surveys: this.surveysOffered(m) ? { on: m.surveys_on_at !== null, off: m.surveys_off, owedMb: m.survey_owed_mb } : null,
       isMinor: ageOn(m.birth_date, this.today()) < ADULT_AGE,
       adAge: adAgeOf(ageOn(m.birth_date, this.today())),
       messagesLeftToday: premium || !hasSim ? 0 : Math.max(0, this.config.dailyMessageCap - this.adCreditsToday(memberId)),
@@ -983,6 +1005,212 @@ export class Bolt {
     return { outcome: result.outcome, mb: result.mb };
   }
 
+  // ---------------------------------------------------------------- surveys
+
+  /** Old enough, and BOLT has a survey network. */
+  private surveysOffered(m: MemberRow): boolean {
+    return this.config.bitlabs !== null && ageOn(m.birth_date, this.today()) >= this.config.surveyMinAge;
+  }
+
+  /**
+   * Turn surveys on (the app showed who runs them first) and get the link to the survey wall. Safe to repeat:
+   * the member keeps the same random id until they turn surveys off.
+   */
+  openSurveys(memberId: string): { url: string } {
+    const bitlabs = this.config.bitlabs;
+    const m = this.member(memberId);
+    if (!bitlabs || !this.surveysOffered(m)) throw new BoltError('surveys_unavailable', 403, `Surveys are for members aged ${this.config.surveyMinAge} and over.`);
+    if (!m.sim_id) throw new BoltError('no_esim', 409, 'Get your eSIM first: surveys pay in data.');
+    if (m.surveys_off === 'reversals') throw new BoltError('surveys_off', 403, 'Surveys are off for you: too many of your answers were rejected.');
+    if (m.surveys_off === 'network') throw new BoltError('surveys_off', 403, "The survey company has paused surveys for you. Ask BOLT's support if you think that's wrong.");
+    const now = this.now().toISOString();
+    const uid = transaction(this.db, () => {
+      const current = this.db.prepare('SELECT uid FROM survey_ids WHERE member_id = ? AND forget_at IS NULL').get(memberId) as { uid: string } | undefined;
+      if (m.surveys_on_at === null) {
+        this.db.prepare('UPDATE members SET surveys_on_at = ? WHERE id = ?').run(now, memberId);
+        this.logEvent(memberId, 'surveys.on', {});
+      }
+      if (current) return current.uid;
+      // Random, so it can't be linked to the member id or to an earlier id of theirs.
+      const fresh = randomUUID();
+      this.db.prepare('INSERT INTO survey_ids (uid, member_id, created_at) VALUES (?, ?, ?)').run(fresh, memberId, now);
+      return fresh;
+    });
+    const q = new URLSearchParams({ uid, token: bitlabs.appToken, display_mode: 'surveys', in_app: 'true' });
+    return { url: `https://web.bitlabs.ai/?${q}` };
+  }
+
+  /** Turn surveys off. The survey network is asked to delete what it holds about the member. */
+  async closeSurveys(memberId: string) {
+    const m = this.member(memberId);
+    const now = this.now().toISOString();
+    transaction(this.db, () => {
+      this.db.prepare('UPDATE members SET surveys_on_at = NULL WHERE id = ?').run(memberId);
+      this.db.prepare('UPDATE survey_ids SET forget_at = ? WHERE member_id = ? AND forget_at IS NULL').run(now, memberId);
+      if (m.surveys_on_at) this.logEvent(memberId, 'surveys.off', {});
+    });
+    await this.forgetSurveyIds();
+    return this.status(memberId);
+  }
+
+  /** Ask the survey network to delete the profiles of ids that were turned off or whose account was deleted. */
+  async forgetSurveyIds(): Promise<number> {
+    if (!this.config.bitlabs) return 0;
+    const due = this.db
+      .prepare(
+        `SELECT s.uid, m.deleted_at FROM survey_ids s JOIN members m ON m.id = s.member_id
+         WHERE s.forget_at IS NOT NULL AND s.forgotten_at IS NULL`,
+      )
+      .all() as { uid: string; deleted_at: string | null }[];
+    let done = 0;
+    for (const row of due) {
+      try {
+        await this.deps.surveys.deleteUser(row.uid);
+      } catch {
+        continue; // Next tick.
+      }
+      // A deleted account has nothing left to pay back, so its ids go now. Otherwise the id stays a while,
+      // so a late take-back still finds the member.
+      if (row.deleted_at) this.db.prepare('DELETE FROM survey_ids WHERE uid = ?').run(row.uid);
+      else this.db.prepare('UPDATE survey_ids SET forgotten_at = ? WHERE uid = ?').run(this.now().toISOString(), row.uid);
+      done++;
+    }
+    return done;
+  }
+
+  /**
+   * A survey callback from BitLabs: a finished survey it pays for (usd > 0), or one it takes back (usd < 0).
+   * `url` is the whole URL BitLabs called, which its signature covers. Data is sized from what BitLabs pays,
+   * after the margin; a taken-back survey's data is owed, and paid back from what the member earns next.
+   */
+  async handleBitlabsCallback(url: string) {
+    const q = this.verifiedBitlabs(url);
+    const uid = q.get('uid') ?? '';
+    const tx = q.get('tx') ?? '';
+    const usd = Number(q.get('usd'));
+    if (!uid || !tx || !Number.isFinite(usd)) throw new BoltError('invalid_callback', 400, 'uid, tx and usd are required.');
+    // No survey pays this much. More likely the callback sends app currency instead of dollars: refuse it
+    // rather than give away hundreds of GB. BitLabs shows refused callbacks in its dashboard.
+    if (Math.abs(usd) > MAX_SURVEY_USD) {
+      throw new BoltError('implausible_amount', 422, `More than ${MAX_SURVEY_USD} dollars for one survey: check the callback sends [%VALUE:USD%].`);
+    }
+    const memberId = this.memberForSurveyId(uid);
+    // Not BOLT's (any more): the account was deleted. Answered with 200 so BitLabs doesn't keep retrying.
+    if (!memberId) return { outcome: 'unknown_user' as const, mb: 0 };
+    // BitLabs pays in dollars; counted in euros at a rate deliberately below the real one.
+    const revenueMc = Math.floor(Math.abs(usd) * this.config.surveyEurCentsPerUsd * MC_PER_CENT);
+    if (revenueMc === 0) return { outcome: 'nothing_paid' as const, mb: 0 };
+    if (usd > 0) return this.creditSurvey(memberId, `bitlabs:${tx}`, revenueMc);
+    const ref = q.get('ref');
+    return this.reverseSurvey(memberId, `bitlabs:${tx}`, ref ? `bitlabs:${ref}` : null, revenueMc);
+  }
+
+  /** A ban callback from BitLabs: the member's standing for surveys changed. */
+  handleBitlabsBan(url: string) {
+    const q = this.verifiedBitlabs(url);
+    const memberId = this.memberForSurveyId(q.get('uid') ?? '');
+    if (!memberId || q.get('type') !== 'surveys') return { outcome: 'ignored' as const };
+    const status = q.get('status');
+    const m = this.member(memberId);
+    if (status === 'active') {
+      if (m.surveys_off === 'network') this.db.prepare('UPDATE members SET surveys_off = NULL WHERE id = ?').run(memberId);
+    } else if (status === 'banned' || status === 'shadow_ban' || status === 'review' || status === 'on_hold') {
+      // Under review or on hold too: no new surveys until BitLabs clears the member. A stop for reversals stays.
+      if (m.surveys_off === null) this.db.prepare("UPDATE members SET surveys_off = 'network' WHERE id = ?").run(memberId);
+    } else {
+      throw new BoltError('invalid_callback', 400, 'Unknown ban status.');
+    }
+    this.logEvent(memberId, 'surveys.network_status', { status });
+    return { outcome: 'updated' as const };
+  }
+
+  private verifiedBitlabs(url: string): URLSearchParams {
+    const bitlabs = this.config.bitlabs;
+    if (!bitlabs) throw new BoltError('not_found', 404, 'Not found.');
+    const q = verifyBitlabsUrl(url, bitlabs.appSecret);
+    if (!q) throw new BoltError('invalid_signature', 403, 'The callback signature is missing or wrong.');
+    return q;
+  }
+
+  private memberForSurveyId(uid: string): string | null {
+    const row = this.db
+      .prepare('SELECT s.member_id FROM survey_ids s JOIN members m ON m.id = s.member_id WHERE s.uid = ? AND m.deleted_at IS NULL')
+      .get(uid) as { member_id: string } | undefined;
+    return row?.member_id ?? null;
+  }
+
+  private async creditSurvey(memberId: string, transactionId: string, revenueMc: number) {
+    const now = this.now();
+    const result = transaction(this.db, () => {
+      if (this.db.prepare('SELECT 1 FROM survey_payments WHERE transaction_id = ?').get(transactionId)) {
+        return { outcome: 'duplicate' as const, mb: 0, keptMb: 0 };
+      }
+      const member = this.member(memberId);
+      // A closed line has nowhere to put data; the payment still counts for the free plan.
+      const mb = member.sim_id ? this.freePlan.rewardForSurvey(revenueMc) : 0;
+      const outcome: CreditOutcome = member.sim_id ? 'credited' : 'not_eligible';
+      this.db
+        .prepare('INSERT INTO survey_payments (transaction_id, member_id, revenue_mc, mb, ref, created_at) VALUES (?, ?, ?, ?, NULL, ?)')
+        .run(transactionId, memberId, revenueMc, mb, now.toISOString());
+      // The 32 kbit/s reserve and data owed are settled first; the member sees the rest.
+      const { added, shownMb, keptMb } = this.settle(memberId, mb);
+      this.insertCredit(memberId, transactionId, 'survey', outcome, added, now);
+      if (added > 0) {
+        this.db.prepare('UPDATE members SET bucket_mb = bucket_mb + ?, bucket_updated_at = ? WHERE id = ?').run(added, now.toISOString(), memberId);
+      }
+      this.freePlan.surveyEarned(revenueMc, mb);
+      this.fundLine(memberId, revenueMc, mb);
+      return { outcome, mb: shownMb, keptMb };
+    });
+    if (result.mb + result.keptMb > 0) await this.reconcile(memberId);
+    return { outcome: result.outcome, mb: result.mb };
+  }
+
+  /**
+   * The network took a payment back. Data already on the line can't be taken off it, so the member owes it:
+   * it's paid back from the next data they earn. After surveyReversalLimit take-backs surveys stop for good.
+   */
+  private reverseSurvey(memberId: string, transactionId: string, ref: string | null, revenueBackMc: number) {
+    const now = this.now().toISOString();
+    return transaction(this.db, () => {
+      if (this.db.prepare('SELECT 1 FROM survey_payments WHERE transaction_id = ?').get(transactionId)) {
+        return { outcome: 'duplicate' as const, mb: 0 };
+      }
+      const record = (revenueMc: number, mb: number) =>
+        this.db
+          .prepare('INSERT INTO survey_payments (transaction_id, member_id, revenue_mc, mb, ref, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+          .run(transactionId, memberId, -revenueMc, -mb, ref, now);
+      const original = ref
+        ? (this.db.prepare('SELECT revenue_mc, mb FROM survey_payments WHERE transaction_id = ? AND member_id = ? AND revenue_mc > 0').get(ref, memberId) as
+            | { revenue_mc: number; mb: number }
+            | undefined)
+        : undefined;
+      if (ref && this.db.prepare('SELECT 1 FROM survey_payments WHERE ref = ? AND revenue_mc < 0').get(ref)) {
+        // That payment was already taken back once.
+        record(0, 0);
+        return { outcome: 'already_reversed' as const, mb: 0 };
+      }
+      // Normally the payment it reverses; otherwise (not in BOLT's records any more) what that money paid for now.
+      const revenueMc = original?.revenue_mc ?? revenueBackMc;
+      const mb = original?.mb ?? this.freePlan.rewardForSurvey(revenueMc);
+      record(revenueMc, mb);
+      this.freePlan.surveyReversed(revenueMc, mb);
+      const kept = Math.max(0, Math.round(revenueMc - dataCostMc(mb, this.config.costs)));
+      this.db
+        .prepare(
+          `UPDATE members SET survey_owed_mb = survey_owed_mb + ?, survey_reversals = survey_reversals + 1,
+             line_fund_mc = MAX(0, line_fund_mc - ?) WHERE id = ?`,
+        )
+        .run(mb, kept, memberId);
+      const m = this.member(memberId);
+      if (m.survey_reversals >= this.config.surveyReversalLimit && m.surveys_off !== 'reversals') {
+        this.db.prepare("UPDATE members SET surveys_off = 'reversals' WHERE id = ?").run(memberId);
+      }
+      this.logEvent(memberId, 'surveys.taken_back', { mb, reversals: m.survey_reversals });
+      return { outcome: 'taken_back' as const, mb };
+    });
+  }
+
   // ---------------------------------------------------------------- network
 
   /**
@@ -1187,7 +1415,14 @@ export class Bolt {
     const sync = await this.reconcileAll();
     this.freePlan.accrueLineFees(this.freeLineCount());
     const linesClosed = await this.chargeLineFunds();
-    return { retries, replacements, ...sync, ...(linesClosed > 0 ? { linesClosed } : {}) };
+    const surveyIdsForgotten = await this.forgetSurveyIds();
+    return {
+      retries,
+      replacements,
+      ...sync,
+      ...(linesClosed > 0 ? { linesClosed } : {}),
+      ...(surveyIdsForgotten > 0 ? { surveyIdsForgotten } : {}),
+    };
   }
 
   // ------------------------------------------------------------ line fees
@@ -1448,7 +1683,8 @@ export class Bolt {
    */
   private settle(memberId: string, mb: number): { added: number; shownMb: number; keptMb: number } {
     if (mb <= 0) return { added: 0, shownMb: 0, keptMb: 0 };
-    const added = mb - this.payBackFloor(memberId, mb);
+    const floorBack = this.payBackFloor(memberId, mb);
+    const added = mb - floorBack - this.payBackSurveys(memberId, mb - floorBack);
     const { bucket_mb: bucket } = this.db.prepare('SELECT bucket_mb FROM members WHERE id = ?').get(memberId) as { bucket_mb: number };
     const shown = (b: number) => Math.max(0, b - this.config.floorReserveMb);
     const shownMb = shown(bucket + added) - shown(bucket);
@@ -1464,6 +1700,16 @@ export class Bolt {
     this.db.prepare('UPDATE members SET floor_owed_kb = floor_owed_kb - ? WHERE id = ?').run(settledKb, memberId);
     this.freePlan.floorUsed(-settledKb);
     return paidBackMb;
+  }
+
+  /** Pay back data from surveys the network took back out of `mb` earned. Returns the MB that took. */
+  private payBackSurveys(memberId: string, mb: number): number {
+    const { survey_owed_mb: owed } = this.db.prepare('SELECT survey_owed_mb FROM members WHERE id = ?').get(memberId) as { survey_owed_mb: number };
+    const back = Math.min(mb, owed);
+    if (back <= 0) return 0;
+    this.db.prepare('UPDATE members SET survey_owed_mb = survey_owed_mb - ? WHERE id = ?').run(back, memberId);
+    this.freePlan.surveyRepaid(back);
+    return back;
   }
 
   /** Everything the speed profile depends on. */
@@ -1524,6 +1770,10 @@ export class Bolt {
       line_warned_at: row.line_warned_at,
       line_closed_at: row.line_closed_at,
       polls_blocked_until: row.polls_blocked_until,
+      surveys_on_at: row.surveys_on_at,
+      surveys_off: row.surveys_off,
+      survey_reversals: row.survey_reversals,
+      survey_owed_mb: row.survey_owed_mb,
       bucket_updated_at: row.bucket_updated_at,
       applied_profile: row.applied_profile,
       created_at: row.created_at,
