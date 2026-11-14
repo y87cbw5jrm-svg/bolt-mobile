@@ -201,7 +201,7 @@ npm run staff -- list
 npm run staff -- disable stf_...        # her token stops working at once
 ```
 
-- **Pilot**: whether the free plan paid for itself over the last 30 days (what it brought in and cost, the margin in force, the data a message gives at common prices, and the lowest prices campaigns can have); then the three numbers that decide the pilot (sponsor revenue and data given per free member per month, premium share), plus members, sponsored months, eSIM fees and premium payments for the last 7, 30 or 90 days.
+- **Pilot**: whether the free plan paid for itself over the last 30 days (what it brought in and cost, the margin in force, the data a message gives at common prices, and the lowest prices campaigns can have); then the three numbers that decide the pilot (sponsor revenue and data given per free member per month, premium share), plus members, sponsored weeks, eSIM fees and premium payments for the last 7, 30 or 90 days.
 - **Campaigns**: add a campaign of messages (price per 1,000 finished views, budget in views), a sponsored week (data and price per member, budget in members) or a poll (questions and price per answer, budget in answers), with dates, targeting (age range, countries, genders) and the sponsor login that may see it; pause and resume. A campaign stops by itself when it ends or its budget is used.
 - **Report**: exactly what the sponsor sees: totals per day, and per age group, gender and country with small groups folded together, plus a CSV for the invoice. For a closed poll, the answers per choice, overall and per group.
 - **Sponsors**: create a login for an advertiser (the token is shown once) or disable one.
