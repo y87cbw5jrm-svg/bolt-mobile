@@ -68,6 +68,7 @@
     <button data-tab="sponsors">Sponsors</button>
     <button data-tab="members">Members</button>
     <button data-tab="refunds">Refunds</button>
+    <button data-tab="surveys">Surveys</button>
     <button data-tab="audit">Audit</button>
   </nav>
   <span class="muted" id="who"></span>
@@ -509,6 +510,35 @@
     }).catch(fail);
   }
 
+  // ---------------------------------------------------------------- surveys
+  // Survey companies without an API for deleting a member's profile: staff forward each request and mark it sent.
+  var surveyContacts = { tapresearch: 'developers@tapresearch.com', theoremreach: 'privacy@theoremreach.com', inbrain: 'your inBrain account manager' };
+  function surveys() {
+    api('/admin/api/survey-deletions').then(function (list) {
+      main.innerHTML =
+        '<h2>Survey deletion requests</h2><p class="muted">Members who turned surveys off or deleted their account. BitLabs is asked automatically. ' +
+        'These companies delete on request: ask the company to delete everything it holds under the id, then mark the request as sent. ' +
+        'The id is random: it does not say who the member is, and the company knows no other id of theirs.</p>' +
+        (list.length ? '<table><thead><tr><th>Company</th><th>Id to delete</th><th>Since</th><th>Ask</th><th></th></tr></thead><tbody>' +
+          list.map(function (r) {
+            return '<tr><td>' + esc(r.company) + '</td><td class="mono">' + esc(r.uid) + '</td><td>' + day(r.since) + '</td><td>' + esc(surveyContacts[r.provider] || '') +
+              '</td><td><button class="btn ghost" data-sent="' + esc(r.uid) + '">Mark as sent</button></td></tr>';
+          }).join('') + '</tbody></table>'
+          : '<p>Nothing to send.</p>');
+      main.querySelectorAll('[data-sent]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          if (b.dataset.confirm !== 'yes') {
+            b.dataset.confirm = 'yes';
+            b.textContent = 'Confirm: request sent';
+            b.className = 'btn volt';
+            return;
+          }
+          api('/admin/api/survey-deletions/' + encodeURIComponent(b.dataset.sent) + '/sent', { method: 'POST' }).then(surveys).catch(fail);
+        });
+      });
+    }).catch(fail);
+  }
+
   // ------------------------------------------------------------------ audit
   function audit() {
     api('/admin/api/audit').then(function (list) {
@@ -522,7 +552,7 @@
   }
 
   // ------------------------------------------------------------------- tabs
-  var views = { dashboard: dashboard, campaigns: campaigns, sponsors: function () { sponsors(); }, members: members, refunds: refunds, audit: audit };
+  var views = { dashboard: dashboard, campaigns: campaigns, sponsors: function () { sponsors(); }, members: members, refunds: refunds, surveys: surveys, audit: audit };
   function show(tab) {
     nav.hidden = false;
     api('/admin/api/me').then(function (me) { document.getElementById('who').textContent = 'Signed in as ' + me.name; }).catch(function () {});

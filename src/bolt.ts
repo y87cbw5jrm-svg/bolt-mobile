@@ -32,6 +32,8 @@ import { Access } from './access.js';
 import type { Vault } from './vault.js';
 import { AdmobVerificationError, verifyAdmobCallback, type AdmobKeyStore } from './verify/admob.js';
 import { verifyBitlabsUrl } from './verify/bitlabs.js';
+import { inBrainPanelistSig, verifyInBrainCallback, verifyTapResearchQuery, verifyTheoremReachUrl } from './verify/surveys.js';
+import { SURVEY_COMPANIES, SURVEY_PROVIDERS, type SurveyProvider } from './core/surveys.js';
 
 import { BoltError } from './errors.js';
 
@@ -44,7 +46,7 @@ export interface BoltDeps {
   payments: PaymentProvider;
   push: PushSender;
   admobKeys: AdmobKeyStore;
-  /** Where rewarded surveys come from (BitLabs). Only used when config.bitlabs is set. */
+  /** BitLabs' API, for deleting a member's profile there. Only used when config.bitlabs is set. */
   surveys: SurveyNetwork;
   vault: Vault;
   now?: () => Date;
@@ -96,11 +98,12 @@ export interface MemberStatus {
   /** A brand paying for this member's data for a week (at 1 Mbit/s, like all free data), until endsAt. */
   sponsoredWeek: { sponsor: string; endsAt: string } | null;
   /**
-   * Rewarded surveys, or null when the member can't have them (too young, or BOLT has no survey network).
-   * off: 'reversals' after too many surveys were taken back, 'network' while the survey network bans them.
-   * owedMb: data from taken-back surveys, paid back from what the member earns next.
+   * Rewarded surveys, or null when the member can't have them (too young for every company, or none set up).
+   * companies: the survey companies this member may use, by their age. off: 'reversals' after too many surveys
+   * were taken back, 'network' while a survey company bans them. owedMb: data from taken-back surveys, paid
+   * back from what the member earns next.
    */
-  surveys: { on: boolean; off: 'reversals' | 'network' | null; owedMb: number } | null;
+  surveys: { on: boolean; off: 'reversals' | 'network' | null; owedMb: number; companies: { id: SurveyProvider; name: string }[] } | null;
   isMinor: boolean;
   /** Under 16: whether a parent has agreed yet ('needed' until they have). null from 16. */
   parentConsent: 'needed' | 'given' | null;
@@ -671,6 +674,7 @@ export class Bolt {
     const premium = profile === 'PREMIUM_MAX';
     const hasSim = m.sim_id !== null;
     const week = this.activeSponsoredWeek(memberId);
+    const surveyCompanies = this.surveyCompaniesFor(m).map((id) => ({ id, name: SURVEY_COMPANIES[id].name }));
     return {
       memberId,
       esim: {
@@ -698,7 +702,7 @@ export class Bolt {
       subscription: sub?.status ?? null,
       replacement: this.waitingReplacement(memberId),
       sponsoredWeek: week ? { sponsor: week.sponsor, endsAt: week.endsAt } : null,
-      surveys: this.surveysOffered(m) ? { on: m.surveys_on_at !== null, off: m.surveys_off, owedMb: m.survey_owed_mb } : null,
+      surveys: surveyCompanies.length > 0 ? { on: m.surveys_on_at !== null, off: m.surveys_off, owedMb: m.survey_owed_mb, companies: surveyCompanies } : null,
       isMinor: ageOn(m.birth_date, this.today()) < ADULT_AGE,
       parentConsent: this.needsParent(m) ? (m.parent_consent_at ? 'given' : 'needed') : null,
       adAge: adAgeOf(ageOn(m.birth_date, this.today())),
@@ -1143,40 +1147,70 @@ export class Bolt {
 
   // ---------------------------------------------------------------- surveys
 
-  /** Old enough, and BOLT has a survey network. */
-  private surveysOffered(m: MemberRow): boolean {
-    return this.config.bitlabs !== null && ageOn(m.birth_date, this.today()) >= this.config.surveyMinAge;
+  /** The survey companies BOLT has keys for. */
+  private surveyCompaniesOn(): SurveyProvider[] {
+    return SURVEY_PROVIDERS.filter((p) => this.config[p] !== null);
+  }
+
+  /** The survey companies this member may use: set up, and the member is old enough for that company's own rule. */
+  private surveyCompaniesFor(m: MemberRow): SurveyProvider[] {
+    const age = ageOn(m.birth_date, this.today());
+    return this.surveyCompaniesOn().filter((p) => age >= this.config.surveyCompanyMinAge[p]);
+  }
+
+  /** The link to a company's survey wall for one of BOLT's random ids. Nothing else about the member goes in it. */
+  private surveyWallUrl(provider: SurveyProvider, uid: string): string {
+    const c = this.config;
+    if (provider === 'bitlabs' && c.bitlabs) {
+      return `https://web.bitlabs.ai/?${new URLSearchParams({ uid, token: c.bitlabs.appToken, display_mode: 'surveys', in_app: 'true' })}`;
+    }
+    if (provider === 'tapresearch' && c.tapresearch) return `${c.tapresearch.entryUrl}?${new URLSearchParams({ uid })}`;
+    if (provider === 'theoremreach' && c.theoremreach) {
+      // TheoremReach wants an id per visit too; it comes back in callbacks as external_transaction_id, unused by BOLT.
+      const q = new URLSearchParams({ api_key: c.theoremreach.apiKey, user_id: uid, transaction_id: randomUUID() });
+      return `https://theoremreach.com/respondent_entry/direct?${q}`;
+    }
+    if (provider === 'inbrain' && c.inbrain) {
+      const sig = c.inbrain.panelistSecret ? `&sig=${inBrainPanelistSig(uid, c.inbrain.panelistSecret)}` : '';
+      return `${c.inbrain.wallUrl}${c.inbrain.wallUrl.includes('?') ? '&' : '?'}app_uid=${encodeURIComponent(uid)}${sig}`;
+    }
+    throw new BoltError('surveys_unavailable', 403, 'These surveys are not available.');
   }
 
   /**
-   * Turn surveys on (the app showed who runs them first) and get the link to the survey wall. Safe to repeat:
-   * the member keeps the same random id until they turn surveys off.
+   * Open one company's surveys (the app showed who runs them first): turns surveys on and returns the link to
+   * that company's survey wall. Safe to repeat: the member keeps the same random id for a company until they
+   * turn surveys off. Each company gets a different id, so they can't link the member between them.
    */
-  openSurveys(memberId: string): { url: string } {
-    const bitlabs = this.config.bitlabs;
+  openSurveys(memberId: string, provider: SurveyProvider): { url: string } {
     const m = this.member(memberId);
-    if (!bitlabs || !this.surveysOffered(m)) throw new BoltError('surveys_unavailable', 403, `Surveys are for members aged ${this.config.surveyMinAge} and over.`);
+    if (!this.surveyCompaniesFor(m).includes(provider)) {
+      const minAge = this.config.surveyCompanyMinAge[provider];
+      throw new BoltError('surveys_unavailable', 403, `${SURVEY_COMPANIES[provider].name} surveys are for members aged ${minAge} and over.`);
+    }
     if (!m.sim_id) throw new BoltError('no_esim', 409, 'Get your eSIM first: surveys pay in data.');
     if (m.surveys_off === 'reversals') throw new BoltError('surveys_off', 403, 'Surveys are off for you: too many of your answers were rejected.');
     if (m.surveys_off === 'network') throw new BoltError('surveys_off', 403, "The survey company has paused surveys for you. Ask BOLT's support if you think that's wrong.");
     const now = this.now().toISOString();
     const uid = transaction(this.db, () => {
-      const current = this.db.prepare('SELECT uid FROM survey_ids WHERE member_id = ? AND forget_at IS NULL').get(memberId) as { uid: string } | undefined;
+      const current = this.db
+        .prepare('SELECT uid FROM survey_ids WHERE member_id = ? AND provider = ? AND forget_at IS NULL')
+        .get(memberId, provider) as { uid: string } | undefined;
       if (m.surveys_on_at === null) {
         this.db.prepare('UPDATE members SET surveys_on_at = ? WHERE id = ?').run(now, memberId);
         this.logEvent(memberId, 'surveys.on', {});
       }
       if (current) return current.uid;
-      // Random, so it can't be linked to the member id or to an earlier id of theirs.
+      // Random, so it can't be linked to the member id, to an earlier id of theirs, or to their id at another company.
       const fresh = randomUUID();
-      this.db.prepare('INSERT INTO survey_ids (uid, member_id, created_at) VALUES (?, ?, ?)').run(fresh, memberId, now);
+      this.db.prepare('INSERT INTO survey_ids (uid, member_id, provider, created_at) VALUES (?, ?, ?, ?)').run(fresh, memberId, provider, now);
+      this.logEvent(memberId, 'surveys.company_opened', { company: provider });
       return fresh;
     });
-    const q = new URLSearchParams({ uid, token: bitlabs.appToken, display_mode: 'surveys', in_app: 'true' });
-    return { url: `https://web.bitlabs.ai/?${q}` };
+    return { url: this.surveyWallUrl(provider, uid) };
   }
 
-  /** Turn surveys off. The survey network is asked to delete what it holds about the member. */
+  /** Turn surveys off. Every survey company the member used is asked to delete what it holds about them. */
   async closeSurveys(memberId: string) {
     const m = this.member(memberId);
     const now = this.now().toISOString();
@@ -1189,13 +1223,22 @@ export class Bolt {
     return this.status(memberId);
   }
 
-  /** Ask the survey network to delete the profiles of ids that were turned off or whose account was deleted. */
+  /** A deleted account has nothing left to pay back, so its id goes; otherwise it stays a while for late take-backs. */
+  private surveyIdForgotten(uid: string, accountDeleted: boolean) {
+    if (accountDeleted) this.db.prepare('DELETE FROM survey_ids WHERE uid = ?').run(uid);
+    else this.db.prepare('UPDATE survey_ids SET forgotten_at = ? WHERE uid = ?').run(this.now().toISOString(), uid);
+  }
+
+  /**
+   * Ask the survey companies that delete through an API (BitLabs) to delete the profiles of ids that were turned
+   * off or whose account was deleted. The other companies delete on request: see surveyDeletionRequests.
+   */
   async forgetSurveyIds(): Promise<number> {
     if (!this.config.bitlabs) return 0;
     const due = this.db
       .prepare(
         `SELECT s.uid, m.deleted_at FROM survey_ids s JOIN members m ON m.id = s.member_id
-         WHERE s.forget_at IS NOT NULL AND s.forgotten_at IS NULL`,
+         WHERE s.provider = 'bitlabs' AND s.forget_at IS NOT NULL AND s.forgotten_at IS NULL`,
       )
       .all() as { uid: string; deleted_at: string | null }[];
     let done = 0;
@@ -1205,13 +1248,47 @@ export class Bolt {
       } catch {
         continue; // Next tick.
       }
-      // A deleted account has nothing left to pay back, so its ids go now. Otherwise the id stays a while,
-      // so a late take-back still finds the member.
-      if (row.deleted_at) this.db.prepare('DELETE FROM survey_ids WHERE uid = ?').run(row.uid);
-      else this.db.prepare('UPDATE survey_ids SET forgotten_at = ? WHERE uid = ?').run(this.now().toISOString(), row.uid);
+      this.surveyIdForgotten(row.uid, row.deleted_at !== null);
       done++;
     }
     return done;
+  }
+
+  /**
+   * Deletion requests staff still have to send: ids at survey companies that have no API for it. Staff ask the
+   * company to delete everything under the id, then mark it sent.
+   */
+  surveyDeletionRequests(): { uid: string; provider: SurveyProvider; company: string; since: string }[] {
+    const rows = this.db
+      .prepare("SELECT uid, provider, forget_at FROM survey_ids WHERE provider != 'bitlabs' AND forget_at IS NOT NULL AND forgotten_at IS NULL ORDER BY forget_at")
+      .all() as { uid: string; provider: SurveyProvider; forget_at: string }[];
+    return rows.map((r) => ({ uid: r.uid, provider: r.provider, company: SURVEY_COMPANIES[r.provider].name, since: r.forget_at }));
+  }
+
+  /** Staff sent a survey company the request to delete an id. */
+  markSurveyDeletionSent(uid: string) {
+    const row = this.db
+      .prepare(
+        `SELECT s.provider, m.deleted_at FROM survey_ids s JOIN members m ON m.id = s.member_id
+         WHERE s.uid = ? AND s.forget_at IS NOT NULL AND s.forgotten_at IS NULL`,
+      )
+      .get(uid) as { provider: SurveyProvider; deleted_at: string | null } | undefined;
+    if (!row || SURVEY_COMPANIES[row.provider].deletion !== 'request') throw new BoltError('unknown_request', 404, 'No such deletion request.');
+    this.surveyIdForgotten(uid, row.deleted_at !== null);
+    return { provider: row.provider };
+  }
+
+  /**
+   * What a callback's dollar amount is worth to BOLT, in millicents. Dollars are counted in euros at a rate
+   * deliberately below the real one. No survey pays more than MAX_SURVEY_USD: an amount above it is more likely
+   * app currency sent instead of dollars, and is refused rather than turned into hundreds of GB.
+   */
+  private surveyRevenueMc(usd: number): number {
+    if (!Number.isFinite(usd)) throw new BoltError('invalid_callback', 400, 'The amount is missing.');
+    if (Math.abs(usd) > MAX_SURVEY_USD) {
+      throw new BoltError('implausible_amount', 422, `More than ${MAX_SURVEY_USD} dollars for one survey: check the callback sends the amount in US dollars.`);
+    }
+    return Math.floor(Math.abs(usd) * this.config.surveyEurCentsPerUsd * MC_PER_CENT);
   }
 
   /**
@@ -1225,16 +1302,10 @@ export class Bolt {
     const tx = q.get('tx') ?? '';
     const usd = Number(q.get('usd'));
     if (!uid || !tx || !Number.isFinite(usd)) throw new BoltError('invalid_callback', 400, 'uid, tx and usd are required.');
-    // No survey pays this much. More likely the callback sends app currency instead of dollars: refuse it
-    // rather than give away hundreds of GB. BitLabs shows refused callbacks in its dashboard.
-    if (Math.abs(usd) > MAX_SURVEY_USD) {
-      throw new BoltError('implausible_amount', 422, `More than ${MAX_SURVEY_USD} dollars for one survey: check the callback sends [%VALUE:USD%].`);
-    }
-    const memberId = this.memberForSurveyId(uid);
+    const revenueMc = this.surveyRevenueMc(usd);
+    const memberId = this.memberForSurveyId(uid, 'bitlabs');
     // Not BOLT's (any more): the account was deleted. Answered with 200 so BitLabs doesn't keep retrying.
     if (!memberId) return { outcome: 'unknown_user' as const, mb: 0 };
-    // BitLabs pays in dollars; counted in euros at a rate deliberately below the real one.
-    const revenueMc = Math.floor(Math.abs(usd) * this.config.surveyEurCentsPerUsd * MC_PER_CENT);
     if (revenueMc === 0) return { outcome: 'nothing_paid' as const, mb: 0 };
     if (usd > 0) return this.creditSurvey(memberId, `bitlabs:${tx}`, revenueMc);
     const ref = q.get('ref');
@@ -1244,7 +1315,7 @@ export class Bolt {
   /** A ban callback from BitLabs: the member's standing for surveys changed. */
   handleBitlabsBan(url: string) {
     const q = this.verifiedBitlabs(url);
-    const memberId = this.memberForSurveyId(q.get('uid') ?? '');
+    const memberId = this.memberForSurveyId(q.get('uid') ?? '', 'bitlabs');
     if (!memberId || q.get('type') !== 'surveys') return { outcome: 'ignored' as const };
     const status = q.get('status');
     const m = this.member(memberId);
@@ -1260,6 +1331,76 @@ export class Bolt {
     return { outcome: 'updated' as const };
   }
 
+  /**
+   * A reward postback from TapResearch. `rawQuery` is the query string exactly as received, which its signature
+   * covers. `revenue` is what TapResearch pays BOLT in dollars; a later postback with the same `cpid` and status
+   * Rejected takes that reward back.
+   */
+  async handleTapResearchPostback(rawQuery: string) {
+    const tap = this.config.tapresearch;
+    if (!tap) throw new BoltError('not_found', 404, 'Not found.');
+    const q = verifyTapResearchQuery(rawQuery, tap.apiSecret);
+    if (!q) throw new BoltError('invalid_signature', 403, 'The callback signature is missing or wrong.');
+    const uid = q.get('uid') ?? '';
+    const cpid = q.get('cpid') ?? '';
+    if (!uid || !cpid) throw new BoltError('invalid_callback', 400, 'uid and cpid are required.');
+    const usd = Number(q.get('revenue') ?? '0');
+    const revenueMc = this.surveyRevenueMc(usd);
+    const memberId = this.memberForSurveyId(uid, 'tapresearch');
+    // Not BOLT's (any more), or TapResearch's dashboard test: answered with 200 so it doesn't keep retrying.
+    if (!memberId) return { outcome: 'unknown_user' as const, mb: 0 };
+    if (q.get('status') === 'Rejected') return this.reverseSurvey(memberId, `tapresearch:${cpid}:rejected`, `tapresearch:${cpid}`, revenueMc, 'ignore');
+    // A negative amount is never a payment.
+    if (revenueMc === 0 || usd < 0) return { outcome: 'nothing_paid' as const, mb: 0 };
+    return this.creditSurvey(memberId, `tapresearch:${cpid}`, revenueMc);
+  }
+
+  /**
+   * A reward callback from TheoremReach. `url` is the whole URL it called, which its signature covers. Set the
+   * callback up as …/v1/rewards/theoremreach?uid={user_id}&tx={tx_id}&usd={reward_amount_in_dollars}. With
+   * "Include Reversals In Reward Callback" on, a reversal comes as the same call with reversal=true, negative
+   * amounts and the original tx.
+   */
+  async handleTheoremReachCallback(url: string) {
+    const tr = this.config.theoremreach;
+    if (!tr) throw new BoltError('not_found', 404, 'Not found.');
+    const q = verifyTheoremReachUrl(url, tr.secretKey);
+    if (!q) throw new BoltError('invalid_signature', 403, 'The callback signature is missing or wrong.');
+    // A test from TheoremReach's dashboard: never credited.
+    if (q.get('debug') === 'true') return { outcome: 'test' as const, mb: 0 };
+    const uid = q.get('uid') ?? '';
+    const tx = q.get('tx') ?? '';
+    if (!uid || !tx) throw new BoltError('invalid_callback', 400, 'uid and tx are required.');
+    const usd = Number(q.get('usd'));
+    const revenueMc = this.surveyRevenueMc(usd);
+    const memberId = this.memberForSurveyId(uid, 'theoremreach');
+    if (!memberId) return { outcome: 'unknown_user' as const, mb: 0 };
+    if (q.get('reversal') === 'true') return this.reverseSurvey(memberId, `theoremreach:${tx}:reversal`, `theoremreach:${tx}`, revenueMc, 'ignore');
+    // A negative amount is never a payment.
+    if (revenueMc === 0 || usd < 0) return { outcome: 'nothing_paid' as const, mb: 0 };
+    return this.creditSurvey(memberId, `theoremreach:${tx}`, revenueMc);
+  }
+
+  /**
+   * A callback from inBrain (a JSON POST, for completed and for disqualified surveys alike). RevenueAmount is
+   * what inBrain pays BOLT in dollars. inBrain's signature covers the member's id and the reward id, not the
+   * amount, so the cap on one survey's payout matters most here.
+   */
+  async handleInBrainCallback(body: Record<string, unknown>) {
+    const inbrain = this.config.inbrain;
+    if (!inbrain) throw new BoltError('not_found', 404, 'Not found.');
+    if (!verifyInBrainCallback(body, inbrain.callbackSecret)) throw new BoltError('invalid_signature', 403, 'The callback signature is missing or wrong.');
+    // A test survey from inBrain's dashboard: never credited.
+    if (body.IsTest === true) return { outcome: 'test' as const, mb: 0 };
+    const usd = Number(body.RevenueAmount ?? 0);
+    const revenueMc = this.surveyRevenueMc(usd);
+    const memberId = this.memberForSurveyId(body.PanelistId as string, 'inbrain');
+    if (!memberId) return { outcome: 'unknown_user' as const, mb: 0 };
+    // A negative amount is never a payment.
+    if (revenueMc === 0 || usd < 0) return { outcome: 'nothing_paid' as const, mb: 0 };
+    return this.creditSurvey(memberId, `inbrain:${body.RewardId as string}`, revenueMc);
+  }
+
   private verifiedBitlabs(url: string): URLSearchParams {
     const bitlabs = this.config.bitlabs;
     if (!bitlabs) throw new BoltError('not_found', 404, 'Not found.');
@@ -1268,10 +1409,11 @@ export class Bolt {
     return q;
   }
 
-  private memberForSurveyId(uid: string): string | null {
+  /** The member behind one of BOLT's random ids, for the company it was given to: an id never works at another company. */
+  private memberForSurveyId(uid: string, provider: SurveyProvider): string | null {
     const row = this.db
-      .prepare('SELECT s.member_id FROM survey_ids s JOIN members m ON m.id = s.member_id WHERE s.uid = ? AND m.deleted_at IS NULL')
-      .get(uid) as { member_id: string } | undefined;
+      .prepare('SELECT s.member_id FROM survey_ids s JOIN members m ON m.id = s.member_id WHERE s.uid = ? AND s.provider = ? AND m.deleted_at IS NULL')
+      .get(uid, provider) as { member_id: string } | undefined;
     return row?.member_id ?? null;
   }
 
@@ -1280,6 +1422,10 @@ export class Bolt {
     const result = transaction(this.db, () => {
       if (this.db.prepare('SELECT 1 FROM survey_payments WHERE transaction_id = ?').get(transactionId)) {
         return { outcome: 'duplicate' as const, mb: 0, keptMb: 0 };
+      }
+      // Its take-back got here first (callbacks can arrive out of order): the company doesn't pay, so no data.
+      if (this.db.prepare('SELECT 1 FROM survey_payments WHERE ref = ? AND revenue_mc = 0 AND mb = 0').get(transactionId)) {
+        return { outcome: 'already_reversed' as const, mb: 0, keptMb: 0 };
       }
       const member = this.member(memberId);
       // A closed line has nowhere to put data; the payment still counts for the free plan.
@@ -1306,7 +1452,7 @@ export class Bolt {
    * The network took a payment back. Data already on the line can't be taken off it, so the member owes it:
    * it's paid back from the next data they earn. After surveyReversalLimit take-backs surveys stop for good.
    */
-  private reverseSurvey(memberId: string, transactionId: string, ref: string | null, revenueBackMc: number) {
+  private reverseSurvey(memberId: string, transactionId: string, ref: string | null, revenueBackMc: number, unknownPayment: 'estimate' | 'ignore' = 'estimate') {
     const now = this.now().toISOString();
     return transaction(this.db, () => {
       if (this.db.prepare('SELECT 1 FROM survey_payments WHERE transaction_id = ?').get(transactionId)) {
@@ -1326,6 +1472,14 @@ export class Bolt {
         record(0, 0);
         return { outcome: 'already_reversed' as const, mb: 0 };
       }
+      if (!original && unknownPayment === 'ignore') {
+        // BOLT never counted that payment or gave data for it, so there is nothing to take back. Recorded, so the
+        // payment isn't credited if it still arrives; and it counts as a rejected answer.
+        record(0, 0);
+        this.db.prepare('UPDATE members SET survey_reversals = survey_reversals + 1 WHERE id = ?').run(memberId);
+        this.surveyRejected(memberId, 0);
+        return { outcome: 'nothing_to_take_back' as const, mb: 0 };
+      }
       // Normally the payment it reverses; otherwise (not in BOLT's records any more) what that money paid for now.
       const revenueMc = original?.revenue_mc ?? revenueBackMc;
       const mb = original?.mb ?? this.freePlan.rewardForSurvey(revenueMc);
@@ -1338,13 +1492,18 @@ export class Bolt {
              line_fund_mc = MAX(0, line_fund_mc - ?) WHERE id = ?`,
         )
         .run(mb, kept, memberId);
-      const m = this.member(memberId);
-      if (m.survey_reversals >= this.config.surveyReversalLimit && m.surveys_off !== 'reversals') {
-        this.db.prepare("UPDATE members SET surveys_off = 'reversals' WHERE id = ?").run(memberId);
-      }
-      this.logEvent(memberId, 'surveys.taken_back', { mb, reversals: m.survey_reversals });
+      this.surveyRejected(memberId, mb);
       return { outcome: 'taken_back' as const, mb };
     });
+  }
+
+  /** One more of the member's surveys was rejected: after too many, surveys are switched off for them, at every company. */
+  private surveyRejected(memberId: string, mb: number) {
+    const m = this.member(memberId);
+    if (m.survey_reversals >= this.config.surveyReversalLimit && m.surveys_off !== 'reversals') {
+      this.db.prepare("UPDATE members SET surveys_off = 'reversals' WHERE id = ?").run(memberId);
+    }
+    this.logEvent(memberId, 'surveys.taken_back', { mb, reversals: m.survey_reversals });
   }
 
   // ---------------------------------------------------------------- network

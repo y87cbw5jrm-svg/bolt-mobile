@@ -3,6 +3,7 @@ import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest }
 import type { Admin } from './admin.js';
 import type { CampaignPatch, Campaigns } from './campaigns.js';
 import { GENDERS, TARGETABLE_GENDERS, type Gender } from './core/campaigns.js';
+import { isSurveyProvider } from './core/surveys.js';
 import { Bolt, BoltError } from './bolt.js';
 import type { Config } from './config.js';
 import type { PaymentEvent } from './core/subscription.js';
@@ -333,8 +334,13 @@ export function buildApp(
 
   app.delete('/v1/me/premium', async (req) => bolt.cancelPremium(member(req)));
 
-  // Rewarded surveys: turn on and get the survey wall's link (the app shows who runs them first), or turn off.
-  app.post('/v1/me/surveys', async (req) => bolt.openSurveys(member(req)));
+  // Rewarded surveys: open one company's survey wall (the app shows who runs them first), or turn them all off.
+  // Which companies a member may open is in their status: it depends on their age.
+  app.post('/v1/me/surveys/:provider', async (req) => {
+    const { provider } = req.params as { provider: string };
+    if (!isSurveyProvider(provider)) throw new BoltError('not_found', 404, 'No such survey company.');
+    return bolt.openSurveys(member(req), provider);
+  });
 
   app.delete('/v1/me/surveys', async (req) => bolt.closeSurveys(member(req)));
 
@@ -355,6 +361,23 @@ export function buildApp(
   app.get('/v1/rewards/bitlabs', async (req) => bolt.handleBitlabsCallback(`${config.publicBaseUrl}${req.raw.url ?? ''}`));
 
   app.get('/v1/rewards/bitlabs/ban', async (req) => bolt.handleBitlabsBan(`${config.publicBaseUrl}${req.raw.url ?? ''}`));
+
+  // TapResearch reward postbacks. The signature covers the raw query string, so read it unparsed.
+  app.get('/v1/rewards/tapresearch', async (req) => {
+    const url = req.raw.url ?? '';
+    const q = url.indexOf('?');
+    return bolt.handleTapResearchPostback(q < 0 ? '' : url.slice(q + 1));
+  });
+
+  // TheoremReach reward callbacks. Signed over the whole URL, like BitLabs': it must start with PUBLIC_BASE_URL.
+  app.get('/v1/rewards/theoremreach', async (req) => bolt.handleTheoremReachCallback(`${config.publicBaseUrl}${req.raw.url ?? ''}`));
+
+  // inBrain callbacks: a JSON POST, signed inside the body.
+  app.post('/v1/rewards/inbrain', async (req) => {
+    const body = req.body;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new BoltError('invalid_callback', 400, 'A JSON object is required.');
+    return bolt.handleInBrainCallback(body as Record<string, unknown>);
+  });
 
   // ------------------------------------------------------- payment provider
 
@@ -649,6 +672,21 @@ export function buildApp(
     app.get('/admin/api/refunds', async (req) => {
       staff(req);
       return admin.refundsDue();
+    });
+
+    // Deletion requests to forward to the survey companies that have no API for it. Only random ids: nothing
+    // here says who the member is.
+    app.get('/admin/api/survey-deletions', async (req) => {
+      staff(req);
+      return bolt.surveyDeletionRequests();
+    });
+
+    app.post('/admin/api/survey-deletions/:uid/sent', async (req) => {
+      const who = staff(req);
+      const { uid } = req.params as { uid: string };
+      const { provider } = bolt.markSurveyDeletionSent(uid);
+      staffAccounts.record(who, 'survey.deletion_sent', provider);
+      return bolt.surveyDeletionRequests();
     });
 
     app.post('/admin/api/orders/:id/refund', async (req) => {

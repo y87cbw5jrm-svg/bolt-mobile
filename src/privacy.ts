@@ -93,8 +93,8 @@ export class Privacy {
          WHERE v.member_id = ? ORDER BY v.started_at`,
       ),
       surveys: {
-        // The ids the survey network knows the member by: what to give it for a request of its own.
-        ids: all('SELECT uid, created_at, forget_at, forgotten_at FROM survey_ids WHERE member_id = ? ORDER BY created_at'),
+        // The id each survey company knows the member by: what to give that company for a request of their own.
+        ids: all('SELECT provider AS company, uid, created_at, forget_at, forgotten_at FROM survey_ids WHERE member_id = ? ORDER BY created_at'),
         payments: all('SELECT mb, created_at FROM survey_payments WHERE member_id = ? ORDER BY created_at'),
       },
       history: all('SELECT type, detail, at FROM events WHERE member_id = ? ORDER BY id'),
@@ -147,7 +147,8 @@ export class Privacy {
       this.db.prepare('DELETE FROM views WHERE member_id = ?').run(memberId);
       this.db.prepare('DELETE FROM sponsored_weeks WHERE member_id = ?').run(memberId);
       this.db.prepare('DELETE FROM survey_payments WHERE member_id = ?').run(memberId);
-      // The survey network deletes its profile of each id (Bolt.forgetSurveyIds, retried on every tick); then the id goes.
+      // Each survey company deletes its profile of the member's id: BitLabs through its API (Bolt.forgetSurveyIds, retried
+      // on every tick), the others on a request staff forward from the console. Then the id goes.
       this.db.prepare('DELETE FROM survey_ids WHERE member_id = ? AND forgotten_at IS NOT NULL').run(memberId);
       this.db.prepare('UPDATE survey_ids SET forget_at = ? WHERE member_id = ? AND forget_at IS NULL').run(now, memberId);
       this.db.prepare('DELETE FROM events WHERE member_id = ?').run(memberId);

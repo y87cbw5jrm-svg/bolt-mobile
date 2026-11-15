@@ -169,14 +169,15 @@ const en = {
       "These ads come from Google. On Android, Google can see your phone's advertising ID and uses it to count ads and stop fraud. You can delete it: Settings → Google → Ads → Delete advertising ID.",
     adSettings: 'Open ad settings',
     surveysTitle: 'Surveys',
-    surveysWho:
-      "Surveys are run by BitLabs, a survey company. You answer BitLabs directly: it sees your phone's internet address and may ask its own questions, like your postcode or what you do. BOLT only gives it a random number: never your name, phone number or age.",
+    surveysWho: (companies: string, count: number) =>
+      count === 1
+        ? `Surveys are run by ${companies}, a survey company. You answer ${companies} directly: it sees your phone's internet address and may ask its own questions, like your postcode or what you do. BOLT only gives it a random number: never your name, phone number or age.`
+        : `Surveys are run by survey companies: ${companies}. You answer the company you open directly: it sees your phone's internet address and may ask its own questions, like your postcode or what you do. BOLT only gives each company you open a different random number: never your name, phone number or age.`,
     surveysPay:
       'You get data for what each survey pays BOLT, after BOLT\'s share. Answer honestly: data from rejected surveys is paid back from your next data, and after 3 rejected surveys they stop for you.',
-    surveysOn: 'Turn on surveys',
-    surveysOpen: 'Open surveys',
+    surveysFrom: (company: string) => `Surveys from ${company}`,
     surveysOff: 'Turn surveys off',
-    surveysOffNote: 'BitLabs is then asked to delete what it holds about you.',
+    surveysOffNote: 'BOLT then asks every survey company you opened to delete what it holds about you.',
     surveysDone: 'Data from a finished survey arrives a moment after you finish.',
     surveysOwed: (data: string) => `${data} from rejected surveys. Your next data pays it back first.`,
     surveysStopped: 'Surveys are off for you: too many of your answers were rejected.',
@@ -431,14 +432,15 @@ const nl: Copy = {
       'Deze advertenties komen van Google. Op Android kan Google de advertentie-ID van je telefoon zien en gebruikt die om advertenties te tellen en fraude te stoppen. Je kunt hem verwijderen: Instellingen → Google → Advertenties → Advertentie-ID verwijderen.',
     adSettings: 'Advertentie-instellingen openen',
     surveysTitle: 'Enquêtes',
-    surveysWho:
-      'Enquêtes worden gedaan door BitLabs, een enquêtebedrijf. Je antwoordt BitLabs rechtstreeks: het ziet het internetadres van je telefoon en kan eigen vragen stellen, zoals je postcode of wat je doet. BOLT geeft het alleen een willekeurig nummer: nooit je naam, telefoonnummer of leeftijd.',
+    surveysWho: (companies: string, count: number) =>
+      count === 1
+        ? `Enquêtes worden gedaan door ${companies}, een enquêtebedrijf. Je antwoordt ${companies} rechtstreeks: het ziet het internetadres van je telefoon en kan eigen vragen stellen, zoals je postcode of wat je doet. BOLT geeft het alleen een willekeurig nummer: nooit je naam, telefoonnummer of leeftijd.`
+        : `Enquêtes worden gedaan door enquêtebedrijven: ${companies}. Je antwoordt het bedrijf dat je opent rechtstreeks: het ziet het internetadres van je telefoon en kan eigen vragen stellen, zoals je postcode of wat je doet. BOLT geeft elk bedrijf dat je opent alleen een ander willekeurig nummer: nooit je naam, telefoonnummer of leeftijd.`,
     surveysPay:
       'Je krijgt data voor wat elke enquête BOLT betaalt, na het deel van BOLT. Antwoord eerlijk: data van afgekeurde enquêtes betaal je terug van je volgende data, en na 3 afgekeurde enquêtes stoppen ze voor jou.',
-    surveysOn: 'Enquêtes aanzetten',
-    surveysOpen: 'Enquêtes openen',
+    surveysFrom: (company: string) => `Enquêtes van ${company}`,
     surveysOff: 'Enquêtes uitzetten',
-    surveysOffNote: 'We vragen BitLabs dan te wissen wat het over je heeft.',
+    surveysOffNote: 'BOLT vraagt dan elk enquêtebedrijf dat je hebt geopend te wissen wat het over je heeft.',
     surveysDone: 'Data van een afgeronde enquête komt even nadat je klaar bent.',
     surveysOwed: (data: string) => `${data} van afgekeurde enquêtes. Je volgende data betaalt dat eerst terug.`,
     surveysStopped: 'Enquêtes staan voor jou uit: te veel van je antwoorden zijn afgekeurd.',

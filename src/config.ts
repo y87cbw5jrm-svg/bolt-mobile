@@ -1,4 +1,5 @@
 import { MAX_MARGIN_PERCENT, type CostModel } from './core/economics.js';
+import { SURVEY_COMPANIES, SURVEY_LEGAL_MIN_AGE, SURVEY_PROVIDERS, type SurveyProvider } from './core/surveys.js';
 
 export interface Config {
   port: number;
@@ -40,14 +41,32 @@ export interface Config {
    * the app secret checks BitLabs' signature on its callbacks; the S2S token deletes a member's profile at BitLabs.
    */
   bitlabs: { appToken: string; appSecret: string; s2sToken: string } | null;
+  /**
+   * TapResearch, or null when not set up. The entry URL is the Hosted Link the dashboard gives for one
+   * placement; the API secret checks the signature on its postbacks.
+   */
+  tapresearch: { entryUrl: string; apiSecret: string } | null;
+  /** TheoremReach, or null when not set up. The API key opens the survey wall; the secret key checks its callbacks. */
+  theoremreach: { apiKey: string; secretKey: string } | null;
+  /**
+   * inBrain, or null when not set up. The wall URL is the Survey Wall Link from its dashboard; the callback
+   * secret checks its callbacks; the panelist secret (optional, '' when unused) signs the member's id on the link.
+   */
+  inbrain: { wallUrl: string; callbackSecret: string; panelistSecret: string } | null;
+  /**
+   * The youngest age each survey company's surveys are shown to: its own minimum, never below 16. Raise one
+   * with <COMPANY>_MIN_AGE; lower TheoremReach's or inBrain's 18 only once that company has confirmed a lower
+   * age in writing.
+   */
+  surveyCompanyMinAge: Record<SurveyProvider, number>;
   /** Youngest age that can turn surveys on. Never below 16. */
   surveyMinAge: number;
   /**
-   * Euro cents BOLT counts per US dollar BitLabs pays. Deliberately below the real rate: BitLabs pays in dollars
-   * a month or more later, so exchange-rate moves and transfer costs must not leave data unpaid.
+   * Euro cents BOLT counts per US dollar a survey company pays. Deliberately below the real rate: they pay in
+   * dollars one to three months later, so exchange-rate moves and transfer costs must not leave data unpaid.
    */
   surveyEurCentsPerUsd: number;
-  /** Surveys BitLabs takes back (reconciliations) after which surveys switch off for the member for good. */
+  /** Surveys taken back (rejected or reversed by a survey company) after which surveys switch off for the member for good. */
   surveyReversalLimit: number;
   /**
    * The most one campaign's sponsor may owe BOLT at once, in cents. Sponsors are invoiced after their campaign
@@ -191,6 +210,60 @@ function bitlabs(env: NodeJS.ProcessEnv): Config['bitlabs'] {
   return { appToken, appSecret, s2sToken };
 }
 
+/** A value that has to be an https:// link. */
+function httpsUrl(name: string, value: string): string {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new Error(`${name} must be a link starting with https://`);
+  }
+  if (url.protocol !== 'https:') throw new Error(`${name} must be a link starting with https://`);
+  return value;
+}
+
+/** A survey company is on only when all its required keys are set: half a setup would take surveys it can't check. */
+function allOrNone(env: NodeJS.ProcessEnv, names: string[]): string[] | null {
+  const values = names.map((n) => env[n] ?? '');
+  const set = values.filter(Boolean).length;
+  if (set === 0) return null;
+  if (set < names.length) throw new Error(`Set ${names.join(' and ')} together, or none of them`);
+  return values;
+}
+
+function tapresearch(env: NodeJS.ProcessEnv): Config['tapresearch'] {
+  const v = allOrNone(env, ['TAPRESEARCH_ENTRY_URL', 'TAPRESEARCH_API_SECRET']);
+  if (!v) return null;
+  const entryUrl = httpsUrl('TAPRESEARCH_ENTRY_URL', v[0]!);
+  // The Hosted Link from the dashboard; BOLT adds only the member's random id.
+  if (new URL(entryUrl).hostname !== 'www.tapresearch.com' || entryUrl.includes('?')) {
+    throw new Error('TAPRESEARCH_ENTRY_URL must be the Hosted Link from the TapResearch dashboard, without the ?uid= part');
+  }
+  return { entryUrl, apiSecret: v[1]! };
+}
+
+function theoremreach(env: NodeJS.ProcessEnv): Config['theoremreach'] {
+  const v = allOrNone(env, ['THEOREMREACH_API_KEY', 'THEOREMREACH_SECRET_KEY']);
+  return v ? { apiKey: v[0]!, secretKey: v[1]! } : null;
+}
+
+function inbrain(env: NodeJS.ProcessEnv): Config['inbrain'] {
+  const v = allOrNone(env, ['INBRAIN_WALL_URL', 'INBRAIN_CALLBACK_SECRET']);
+  if (!v) return null;
+  return { wallUrl: httpsUrl('INBRAIN_WALL_URL', v[0]!), callbackSecret: v[1]!, panelistSecret: env.INBRAIN_PANELIST_SECRET ?? '' };
+}
+
+function surveyCompanyMinAge(env: NodeJS.ProcessEnv, floor: number): Record<SurveyProvider, number> {
+  const ages = {} as Record<SurveyProvider, number>;
+  for (const provider of SURVEY_PROVIDERS) {
+    const name = `${provider.toUpperCase()}_MIN_AGE`;
+    const age = int(env, name, SURVEY_COMPANIES[provider].minAge);
+    if (age < SURVEY_LEGAL_MIN_AGE) throw new Error(`${name} cannot be below ${SURVEY_LEGAL_MIN_AGE}`);
+    ages[provider] = Math.max(age, floor);
+  }
+  return ages;
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const minAge = int(env, 'MIN_AGE', 13);
   if (minAge < 13) throw new Error('MIN_AGE cannot be below 13');
@@ -224,6 +297,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     // About what rewarded video earns in Western Europe (roughly $3–9 per 1,000). Set your real floor.
     admobFloorEcpmCents: int(env, 'ADMOB_FLOOR_ECPM_CENTS', 500),
     bitlabs: bitlabs(env),
+    tapresearch: tapresearch(env),
+    theoremreach: theoremreach(env),
+    inbrain: inbrain(env),
+    surveyCompanyMinAge: surveyCompanyMinAge(env, surveyMinAge),
     surveyMinAge,
     surveyEurCentsPerUsd: int(env, 'SURVEY_EUR_CENTS_PER_USD', 80),
     surveyReversalLimit: int(env, 'SURVEY_REVERSAL_LIMIT', 3),

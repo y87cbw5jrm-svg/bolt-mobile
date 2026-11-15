@@ -91,13 +91,16 @@ CREATE TABLE IF NOT EXISTS ad_tickets (
 );
 CREATE INDEX IF NOT EXISTS ad_tickets_member ON ad_tickets (member_id, created_at);
 
--- The random id the survey network knows a member by: never the member id, and a new one each time the member
--- turns surveys on again. Kept after they're turned off so a late payment or take-back still finds the member.
--- forget_at: the member turned surveys off or deleted their account, so the network has to delete its profile
--- (retried on every tick until it has: forgotten_at). A deleted account's ids go then; others after a year.
+-- The random id a survey company knows a member by: a different one for each company, never the member id, and
+-- a new one each time the member turns surveys on again. Kept after they're turned off so a late payment or
+-- take-back still finds the member.
+-- forget_at: the member turned surveys off or deleted their account, so the company has to delete its profile.
+-- BitLabs is asked through its API (retried on every tick); the others delete on request, which staff forward
+-- and mark as sent in the console. forgotten_at: asked. A deleted account's ids go then; others after a year.
 CREATE TABLE IF NOT EXISTS survey_ids (
   uid          TEXT PRIMARY KEY,
   member_id    TEXT NOT NULL REFERENCES members(id),
+  provider     TEXT NOT NULL CHECK (provider IN ('bitlabs', 'tapresearch', 'theoremreach', 'inbrain')),
   created_at   TEXT NOT NULL,
   forget_at    TEXT,
   forgotten_at TEXT
@@ -331,7 +334,7 @@ CREATE TABLE IF NOT EXISTS events (
 `;
 
 /** Bump when SCHEMA changes in a way CREATE TABLE IF NOT EXISTS can't apply to an existing file. */
-const SCHEMA_VERSION = 28;
+const SCHEMA_VERSION = 29;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);

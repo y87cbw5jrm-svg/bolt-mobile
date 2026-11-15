@@ -5,7 +5,7 @@ import type { Offer, PollList } from '../lib/api';
 import { Linking, Platform, Pressable, View } from 'react-native';
 import { Button, Card, Logo, Meter, Notice, Row, Screen, Txt } from '../components/ui';
 import { adsAvailable, showRewardedAd } from '../lib/ads';
-import { formatDay, formatDayTime, formatEuros, formatMb } from '../lib/format';
+import { formatDay, formatDayTime, formatEuros, formatList, formatMb } from '../lib/format';
 import { useConnection, useLowData } from '../lib/lowdata';
 import { useSession } from '../lib/session';
 import { usePalette } from '../lib/theme';
@@ -18,7 +18,8 @@ export default function Home() {
   const [polls, setPolls] = useState<PollList>({ leftToday: 0, blocked: false, blockedUntil: null, polls: [] });
   const [adBusy, setAdBusy] = useState(false);
   const [adNote, setAdNote] = useState<string | null>(null);
-  const [surveyBusy, setSurveyBusy] = useState(false);
+  /** The survey company being opened, 'off' while surveys are being turned off, or null. */
+  const [surveyBusy, setSurveyBusy] = useState<string | null>(null);
   const [surveyNote, setSurveyNote] = useState<string | null>(null);
 
   const signedIn = Boolean(session?.activationCode);
@@ -91,31 +92,31 @@ export default function Home() {
     setAdBusy(false);
   }
 
-  /** Open BitLabs' survey wall in the in-app browser (the first time turns surveys on). Data follows each finished survey. */
-  async function openSurveys() {
-    setSurveyBusy(true);
+  /** Open a company's survey wall in the in-app browser (the first time turns surveys on). Data follows each finished survey. */
+  async function openSurveys(company: string) {
+    setSurveyBusy(company);
     setSurveyNote(null);
     try {
-      const { url } = await api.openSurveys();
+      const { url } = await api.openSurveys(company);
       await WebBrowser.openBrowserAsync(url);
       setSurveyNote(t.home.surveysDone);
       await refresh();
     } catch {
       setSurveyNote(t.common.genericError);
     } finally {
-      setSurveyBusy(false);
+      setSurveyBusy(null);
     }
   }
 
   async function closeSurveys() {
-    setSurveyBusy(true);
+    setSurveyBusy('off');
     setSurveyNote(null);
     try {
       setStatus(await api.closeSurveys());
     } catch {
       setSurveyNote(t.common.genericError);
     } finally {
-      setSurveyBusy(false);
+      setSurveyBusy(null);
     }
   }
 
@@ -322,7 +323,7 @@ export default function Home() {
             <Txt variant="small">{status.surveys.off === 'reversals' ? t.home.surveysStopped : t.home.surveysPaused}</Txt>
           ) : (
             <>
-              <Txt variant="small">{t.home.surveysWho}</Txt>
+              <Txt variant="small">{t.home.surveysWho(formatList(status.surveys.companies.map((c) => c.name), lang), status.surveys.companies.length)}</Txt>
               <Txt variant="small" tone="muted">
                 {t.home.surveysPay}
               </Txt>
@@ -331,13 +332,17 @@ export default function Home() {
                   {t.home.surveysLowData}
                 </Txt>
               ) : (
-                <Button
-                  label={status.surveys.on ? t.home.surveysOpen : t.home.surveysOn}
-                  kind={status.surveys.on ? 'volt' : 'ghost'}
-                  loading={surveyBusy}
-                  disabled={!status.esim.activationCode}
-                  onPress={() => void openSurveys()}
-                />
+                // One button per company this member may use: a company only gets a random id once its button is pressed.
+                status.surveys.companies.map((company) => (
+                  <Button
+                    key={company.id}
+                    label={t.home.surveysFrom(company.name)}
+                    kind={status.surveys?.on ? 'volt' : 'ghost'}
+                    loading={surveyBusy === company.id}
+                    disabled={!status.esim.activationCode || surveyBusy !== null}
+                    onPress={() => void openSurveys(company.id)}
+                  />
+                ))
               )}
             </>
           )}
@@ -348,7 +353,7 @@ export default function Home() {
           ) : null}
           {surveyNote ? <Notice>{surveyNote}</Notice> : null}
           {status.surveys.on ? (
-            <Pressable accessibilityRole="button" hitSlop={8} disabled={surveyBusy} onPress={() => void closeSurveys()}>
+            <Pressable accessibilityRole="button" hitSlop={8} disabled={surveyBusy !== null} onPress={() => void closeSurveys()}>
               <Txt variant="small" style={{ textDecorationLine: 'underline' }}>
                 {t.home.surveysOff}
               </Txt>

@@ -3,7 +3,7 @@ import { describe, it } from 'node:test';
 import { ApiError, createApi } from '../src/lib/api';
 import { connectionOf } from '../src/lib/connection';
 import { COPY, langFor, type Copy } from '../src/lib/copy';
-import { formatEuros, formatMb, formatPhone, toIsoDate } from '../src/lib/format';
+import { formatEuros, formatList, formatMb, formatPhone, toIsoDate } from '../src/lib/format';
 import { appleEsimInstallUrl, parseLpa } from '../src/lib/lpa';
 
 describe('eSIM activation codes', () => {
@@ -48,6 +48,12 @@ describe('prices', () => {
     assert.equal(formatEuros(750, 'en'), '€7.50');
     assert.equal(formatEuros(750, 'nl'), '€7,50');
     assert.equal(formatEuros(2000, 'nl'), '€20');
+  });
+
+  it('writes lists the way people do', () => {
+    assert.equal(formatList(['BitLabs'], 'en'), 'BitLabs');
+    assert.equal(formatList(['BitLabs', 'TapResearch'], 'nl'), 'BitLabs en TapResearch');
+    assert.equal(formatList(['BitLabs', 'TapResearch', 'inBrain'], 'en'), 'BitLabs, TapResearch and inBrain');
   });
 });
 

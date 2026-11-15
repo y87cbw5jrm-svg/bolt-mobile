@@ -18,7 +18,7 @@ const paid = (h: H, uid: string, tx: string, usd: string, more: Record<string, s
 const takenBack = (h: H, uid: string, tx: string, usd: string, ref: string) => bitlabs(h, '/v1/rewards/bitlabs', { uid, tx, usd, type: 'RECONCILIATION', ref });
 
 async function openSurveys(h: H, auth: Record<string, string>) {
-  const res = await h.app.inject({ method: 'POST', url: '/v1/me/surveys', headers: auth });
+  const res = await h.app.inject({ method: 'POST', url: '/v1/me/surveys/bitlabs', headers: auth });
   assert.equal(res.statusCode, 200, res.body);
   const url = new URL(res.json().url as string);
   return { url, uid: url.searchParams.get('uid')! };
@@ -30,14 +30,14 @@ describe('rewarded surveys (BitLabs)', () => {
     const off = harness();
     const a = await off.join(17);
     assert.equal((await me(off, a.auth)).surveys, null);
-    assert.equal((await off.app.inject({ method: 'POST', url: '/v1/me/surveys', headers: a.auth })).statusCode, 403);
+    assert.equal((await off.app.inject({ method: 'POST', url: '/v1/me/surveys/bitlabs', headers: a.auth })).statusCode, 403);
 
     const h = withSurveys({ minAge: 13 });
     const young = await h.join(15);
     assert.equal((await me(h, young.auth)).surveys, null);
-    assert.equal((await h.app.inject({ method: 'POST', url: '/v1/me/surveys', headers: young.auth })).json().error, 'surveys_unavailable');
+    assert.equal((await h.app.inject({ method: 'POST', url: '/v1/me/surveys/bitlabs', headers: young.auth })).json().error, 'surveys_unavailable');
     const sixteen = await h.join(16);
-    assert.deepEqual((await me(h, sixteen.auth)).surveys, { on: false, off: null, owedMb: 0 });
+    assert.deepEqual((await me(h, sixteen.auth)).surveys, { on: false, off: null, owedMb: 0, companies: [{ id: 'bitlabs', name: 'BitLabs' }] });
 
     assert.throws(() => loadConfig({ SURVEY_MIN_AGE: '15' }), /below 16/);
     assert.throws(() => loadConfig({ BITLABS_APP_TOKEN: 'x' }), /together/);
@@ -142,7 +142,7 @@ describe('rewarded surveys (BitLabs)', () => {
       await takenBack(h, uid, `rtx-${i}`, '-0.50', `tx-${i}`);
     }
     assert.equal((await me(h, m.auth)).surveys.off, 'reversals');
-    const res = await h.app.inject({ method: 'POST', url: '/v1/me/surveys', headers: m.auth });
+    const res = await h.app.inject({ method: 'POST', url: '/v1/me/surveys/bitlabs', headers: m.auth });
     assert.deepEqual([res.statusCode, res.json().error], [403, 'surveys_off']);
     // A payment that was still on its way is still credited: BitLabs paid for it.
     assert.equal((await paid(h, uid, 'tx-late', '0.50')).json().outcome, 'credited');
@@ -158,7 +158,7 @@ describe('rewarded surveys (BitLabs)', () => {
     assert.equal((await me(h, m.auth)).surveys.off, null);
     assert.equal((await ban('review')).statusCode, 200);
     assert.equal((await me(h, m.auth)).surveys.off, 'network');
-    assert.equal((await h.app.inject({ method: 'POST', url: '/v1/me/surveys', headers: m.auth })).statusCode, 403);
+    assert.equal((await h.app.inject({ method: 'POST', url: '/v1/me/surveys/bitlabs', headers: m.auth })).statusCode, 403);
     await ban('active');
     assert.equal((await me(h, m.auth)).surveys.off, null);
     assert.equal((await bitlabs(h, '/v1/rewards/bitlabs/ban', { uid, type: 'surveys', status: 'banned' }, 'wrong')).statusCode, 403);

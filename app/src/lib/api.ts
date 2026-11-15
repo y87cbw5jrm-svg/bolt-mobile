@@ -46,10 +46,11 @@ export interface MemberStatus {
   /** Under 16: whether a parent has agreed yet. Until they have, BOLT doesn't start. null from 16. */
   parentConsent: 'needed' | 'given' | null;
   /**
-   * Rewarded surveys (BitLabs), or null when the member can't have them. off: 'reversals' after too many were
-   * rejected, 'network' while the survey company pauses them. owedMb: data from rejected surveys, paid back first.
+   * Rewarded surveys, or null when the member can't have them. companies: the survey companies this member may
+   * use (it depends on their age). off: 'reversals' after too many were rejected, 'network' while a survey
+   * company pauses them. owedMb: data from rejected surveys, paid back first.
    */
-  surveys: { on: boolean; off: 'reversals' | 'network' | null; owedMb: number } | null;
+  surveys: { on: boolean; off: 'reversals' | 'network' | null; owedMb: number; companies: { id: string; name: string }[] } | null;
   /** How ad networks treat this member: under 16 as a child, 16–17 as a teen. */
   adAge: 'child' | 'teen' | 'adult';
   messagesLeftToday: number;
@@ -242,9 +243,9 @@ export function createApi(baseUrl: string, getToken: () => string | null, fetchI
     parentLink: () => call<{ url: string; expiresAt: string }>('POST', '/v1/me/parent-link'),
     /** A one-time ticket for the next ad-network ad, given to Google instead of the member id. */
     adTicket: () => call<{ ticket: string; expiresAt: string }>('POST', '/v1/me/ad-ticket'),
-    /** Turn surveys on (after showing who runs them) and get the survey wall's link. */
-    openSurveys: () => call<{ url: string }>('POST', '/v1/me/surveys'),
-    /** Turn surveys off: BitLabs is asked to delete its profile of the member. */
+    /** Open one company's surveys (after showing who runs them): turns surveys on and returns its survey wall's link. */
+    openSurveys: (company: string) => call<{ url: string }>('POST', `/v1/me/surveys/${encodeURIComponent(company)}`),
+    /** Turn surveys off: every survey company the member used is asked to delete its profile of them. */
     closeSurveys: () => call<MemberStatus>('DELETE', '/v1/me/surveys'),
     offers: () => call<Offer[]>('GET', '/v1/me/offers'),
     /** Starts a view of the brand's message; completing it (completeView) starts the week. */

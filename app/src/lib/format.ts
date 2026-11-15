@@ -9,6 +9,12 @@ export function formatMb(mb: number, lang: Lang): string {
   return `${gb} GB`;
 }
 
+/** "A", "A and B", "A, B and C" (Dutch: "en"). */
+export function formatList(items: string[], lang: Lang): string {
+  if (items.length < 2) return items[0] ?? '';
+  return `${items.slice(0, -1).join(', ')} ${lang === 'nl' ? 'en' : 'and'} ${items[items.length - 1]}`;
+}
+
 /** "€5", "€7.50" (Dutch: "€7,50"). */
 export function formatEuros(cents: number, lang: Lang): string {
   if (cents % 100 === 0) return `€${cents / 100}`;
