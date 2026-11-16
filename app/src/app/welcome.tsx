@@ -8,7 +8,7 @@ import { useSession } from '../lib/session';
 import { fonts, usePalette } from '../lib/theme';
 
 export default function Welcome() {
-  const { t, lang, api, pricing, signup } = useSession();
+  const { t, lang, api, pricing, signup, signedOut } = useSession();
   const [gender, setGender] = useState<Gender>('undisclosed');
   const [countries, setCountries] = useState<string[]>(['NL']);
   const [country, setCountry] = useState('NL');
@@ -73,6 +73,12 @@ export default function Welcome() {
       <View style={{ paddingTop: 12 }}>
         <Logo width={120} />
       </View>
+      {signedOut ? (
+        <Notice>
+          <Txt variant="small">{t.welcome.signedOut}</Txt>
+          <Button label={t.welcome.login} kind="ghost" onPress={() => router.push('/login')} />
+        </Notice>
+      ) : null}
       <Txt variant="display">{t.welcome.title}</Txt>
       <View style={{ gap: 10 }}>
         {t.welcome.points(formatEuros(pricing.esimPriceCents, lang), formatEuros(pricing.premiumPriceCents, lang), formatMb(pricing.premiumDataMb, lang)).map((point) => (

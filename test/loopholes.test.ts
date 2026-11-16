@@ -156,3 +156,17 @@ describe('sponsor videos', () => {
     assert.equal(patch.statusCode, 400);
   });
 });
+
+describe('what a member earned today', () => {
+  it('adds up messages, polls and surveys, not welcome data, and starts again the next day', async () => {
+    const h = harness();
+    const m = await h.join(20);
+    assert.equal((await me(h, m.auth)).earnedTodayMb, 0, 'welcome data is not earned');
+    const v = (await h.app.inject({ method: 'POST', url: '/v1/me/views', headers: m.auth })).json();
+    h.clock.advance(15_000);
+    await h.app.inject({ method: 'POST', url: `/v1/me/views/${v.viewId}/complete`, headers: m.auth, payload: { viewToken: v.viewToken } });
+    assert.equal((await me(h, m.auth)).earnedTodayMb, 50);
+    h.clock.advance(24 * HOUR);
+    assert.equal((await me(h, m.auth)).earnedTodayMb, 0);
+  });
+});

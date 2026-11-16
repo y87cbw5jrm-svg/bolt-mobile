@@ -37,6 +37,7 @@ export default function RootLayout() {
           <Stack.Screen name="message" options={{ presentation: 'fullScreenModal', gestureEnabled: false }} />
           <Stack.Screen name="premium" options={{ presentation: 'modal' }} />
           <Stack.Screen name="poll" options={{ presentation: 'modal' }} />
+          <Stack.Screen name="surveys" options={{ presentation: 'modal' }} />
           <Stack.Screen name="account" options={{ presentation: 'modal' }} />
         </Stack>
       </SessionProvider>

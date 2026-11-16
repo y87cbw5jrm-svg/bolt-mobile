@@ -36,7 +36,7 @@ There is no "barred" profile in the code. `decideProfile` in `src/core/policy.ts
   | No gambling or lottery ads | under 24 | Wet op de kansspelen art. 4a; Besluit werving, reclame en verslavingspreventie kansspelen |
   | No credit ads | under 18 | Buy now, pay later is banned for under-18s from 2026; other consumer credit needs a parent's consent |
   | No ads chosen by gender | under 18 | GDPR recitals 38 and 71 (children's data in marketing and profiling); DSA art. 28(2) |
-  | No surveys | under 16 | The survey companies' own minimum (Toluna, Pollfish and TapResearch take part from 16) and the age of digital consent |
+  | No surveys | under 16 | The age of digital consent, and each survey company's own minimum age (see "Survey companies": some start at 18) |
   | Google's child (under 16) or teen (16, 17) treatment | under 18 | Under the age of consent Google may not ask for consent; the treatment also keeps Google's alcohol and gambling ads from minors |
 
   Tobacco and e-cigarettes can't be advertised to anyone (Tabaks- en rookwarenwet). Each campaign has a category from a fixed list (`CATEGORY_MIN_AGE`); only those above carry an age, a campaign can raise its own minimum age but never go below its category's, and any other category is refused by the console and never shown. The same rules cover messages, polls and sponsored weeks. The Dutch food advertising code only restricts ads aimed at children of 12 and under, younger than BOLT's members.
@@ -163,7 +163,7 @@ Member app (header `Authorization: Bearer <token from signup>`):
 | `POST` | `/v1/members` | Sign up with `{ birthDate, gender?, country?, parentalConsentRef? }`. Returns the member token and status (and the eSIM, only if it's free) |
 | `PATCH` | `/v1/me` | `{ gender }`. Change what the member told us about their gender |
 | `POST` | `/v1/me/esim-order` | Start the one-time eSIM payment. Returns a checkout URL |
-| `GET` | `/v1/me` | Plan, speed profile, data left, messages left today, BOLT number (if any), passkeys, notifications on or off |
+| `GET` | `/v1/me` | Plan, speed profile, data left, data earned today, messages left today, BOLT number (if any), passkeys, notifications on or off, the survey companies the member may use |
 | `GET` | `/v1/me/export` | Everything BOLT holds about the member, as JSON |
 | `DELETE` | `/v1/me` | `{ confirm: "DELETE" }`. Deletes the account |
 | `POST` | `/v1/me/esim-replacement` | Ask for a new eSIM for the same number. Returns a checkout URL unless it's free |

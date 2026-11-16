@@ -8,7 +8,7 @@ import { useSession } from '../lib/session';
 
 /** Log back in on a new phone or after reinstalling: with a passkey, or the recovery code saved at sign-up. No texts. */
 export default function Login() {
-  const { t, api, login } = useSession();
+  const { t, api, login, signedOut } = useSession();
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState<'passkey' | 'code' | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -60,6 +60,7 @@ export default function Login() {
   return (
     <Screen>
       <Txt variant="display">{t.login.title}</Txt>
+      {signedOut ? <Notice>{t.welcome.signedOut}</Notice> : null}
       <Txt>{t.login.intro}</Txt>
 
       {canPasskey ? (

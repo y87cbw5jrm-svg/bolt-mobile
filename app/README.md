@@ -7,9 +7,11 @@ The iPhone and Android app for BOLT members, built with Expo (SDK 58) and Expo R
 | Screen | What the member does |
 | --- | --- |
 | Welcome | Reads the promise and the prices, enters their date of birth. Under the pilot's minimum age they're told so. |
-| Order your eSIM | Pays the one-time eSIM price on Mollie's payment page, or (under 18) shares the payment link with a parent. Moves on by itself once the payment is in. |
+| Order your eSIM | Pays the one-time eSIM price on Mollie's payment page. Under 16, shares a link with a parent instead, who agrees and pays on their own phone. Moves on by itself once the payment is in. |
 | Install your eSIM | Installs the eSIM: one tap on iPhone (iOS 17.4+), the SM-DP+ address and activation code to copy on this phone, or a QR code to scan from another screen. |
-| Home | Sees their speed (full speed with premium, 1 Mbit/s, or the 32 kbit/s floor), data left, messages left today, and any payment notice. Sees sponsored weeks they can join, or which brand is paying for their current week and until when. |
+| Home | Sees their speed (full speed with premium, 1 Mbit/s, or the 32 kbit/s floor), data left, what they earned today, messages left today, and any payment notice. Sees polls they can answer, sponsored weeks they can join (or which brand is paying for their current week and until when), and a way in to surveys. |
+| Poll | Answers a brand's few questions and BOLT's check question. The screen says what's still needed before the answers can be sent. |
+| Surveys | Reads who runs surveys and what those companies see, then opens the survey company they choose (only the ones their age allows). Back from a survey, the screen says how much data was added once the company has reported it. Turns surveys off here too. |
 | Sponsored message | Watches a message full screen (BOLT's own sponsors), or an AdMob rewarded ad when there's none. When it ends, the server checks it and adds the data. Joining a sponsored week plays the brand's message the same way; when it ends the week starts. |
 | Log in | Logs back in on a new or reset phone with their passkey (Face ID, fingerprint or PIN) or the recovery code they saved at sign-up. No texts. |
 | Account | Adds a passkey, gets a new recovery code, turns on notifications, gets a new eSIM after losing their phone (or stops one they didn't ask for), gets a copy of their data, deletes their account. |
@@ -55,11 +57,12 @@ The web preview logs in with the browser's passkeys, gets no notifications, and 
 
 **Videos only on Wi-Fi.** A sponsored video can take more data to watch than it earns (an ad-network ad earns about 2 MB and is often bigger than that), so videos play only on Wi-Fi: ad-network ads, BOLT's own messages and the message that starts a sponsored week. On mobile data the home screen says so and offers polls, which take a few kilobytes; sponsored-week offers aren't even fetched. A message screen opened off Wi-Fi waits for Wi-Fi, and a video stops if the phone leaves Wi-Fi (it starts again from the beginning once it's back). The connection type comes from `expo-network` (`src/lib/connection.ts`); a VPN or an unknown connection counts as mobile data.
 
+**When things go wrong.** The app keeps the last numbers the server sent on the phone (in the keychain, with the login), so the home screen fills in the moment the app opens, also on a slow line or with no connection; a notice then says the numbers are the last ones received. A request that gets no answer in 25 seconds ends as "offline" instead of a spinner that never stops. If the server no longer accepts this phone's login (the member logged in on another phone, or the account was deleted, also by a parent withdrawing consent), the app signs out here too and says why on the welcome and login screens.
+
 **Low-data mode.** When a member's data is used up the line runs at 32 kbit/s. Off Wi-Fi the app then fetches as little as it can: quick polls only, and poll answers come back in brief.
 
 ## Not done yet
 
-- **Terms and privacy pages** that the welcome screen refers to.
-- **Parental consent** for 13 to 15-year-olds, if the minimum age is lowered.
+- **Terms and privacy pages** that the welcome screen refers to. They have to be written with a privacy lawyer; the app has no link to them yet.
 - **Physical SIM** ordering for phones without eSIM.
 - The one-tap iPhone eSIM link needs testing on a real iPhone with a real eSIM profile.

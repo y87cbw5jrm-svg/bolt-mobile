@@ -228,8 +228,9 @@ export function Row({ children, style }: { children: ReactNode; style?: StylePro
 
 const styles = StyleSheet.create({
   screen: { paddingHorizontal: 20, paddingTop: 12, paddingBottom: 40, gap: 18, maxWidth: 560, width: '100%', alignSelf: 'center' },
-  button: { minHeight: 52, borderRadius: 14, borderWidth: 2, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center' },
-  buttonText: { fontFamily: fonts.bodyBold, fontSize: 16 },
+  button: { minHeight: 52, borderRadius: 14, borderWidth: 2, paddingHorizontal: 16, paddingVertical: 10, alignItems: 'center', justifyContent: 'center' },
+  // Centred also when a long label (Dutch, a small phone, large text) wraps onto two lines.
+  buttonText: { fontFamily: fonts.bodyBold, fontSize: 16, textAlign: 'center' },
   card: { borderRadius: 18, padding: 18, gap: 8 },
   notice: { borderLeftWidth: 5, borderRadius: 8, paddingVertical: 12, paddingHorizontal: 14, gap: 8 },
   track: { height: 12, borderRadius: 999, borderWidth: 1, overflow: 'hidden' },
@@ -237,6 +238,7 @@ const styles = StyleSheet.create({
   choice: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, borderWidth: 2, borderRadius: 14, padding: 14 },
   radio: { width: 22, height: 22, borderRadius: 11, borderWidth: 2, alignItems: 'center', justifyContent: 'center', marginTop: 1 },
   radioDot: { width: 10, height: 10, borderRadius: 5 },
-  chip: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8 },
+  // 44 high: comfortable to tap.
+  chip: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, minHeight: 44, justifyContent: 'center' },
   chipText: { fontFamily: fonts.bodyMedium, fontSize: 14 },
 });

@@ -1,13 +1,23 @@
 import { useLocales } from 'expo-localization';
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { AppState, Platform } from 'react-native';
-import { createApi, type Api, type Gender, type LoginResult, type MemberStatus, type Pricing } from './api';
+import { ApiError, createApi, type Api, type Gender, type LoginResult, type MemberStatus, type Pricing } from './api';
 import { COPY, langFor, type Copy } from './copy';
 import type { Lang } from './format';
 import { pushToken } from './notifications';
+import { readSavedStatus } from './saved-status';
 import { load, remove, save } from './storage';
 
 const STORAGE_KEY = 'bolt.session.v1';
+/**
+ * The last status the server sent, kept on the phone so the home screen has numbers the moment the app opens:
+ * on a slow line (32 kbit/s) or with no connection, asking the server takes a while or fails. Bump the version
+ * when the status gets a field the screens can't do without.
+ */
+const STATUS_KEY = 'bolt.status.v2';
+/** The phone's keychain is for small values: a status that's somehow bigger than this just isn't kept. */
+const STATUS_MAX_CHARS = 1800;
+
 export const API_URL = process.env.EXPO_PUBLIC_API_URL ?? 'http://127.0.0.1:3000';
 
 // Release builds on phones talk to BOLT over HTTPS only. Plain HTTP is for development builds, and for the web
@@ -20,7 +30,9 @@ if (!__DEV__ && !API_URL.startsWith('https://') && !webPreview) {
 
 // One member per install, so the token, the saved session and the client live at module level.
 const auth = { token: null as string | null, session: null as StoredSession | null };
-const api = createApi(API_URL, () => auth.token);
+// Set by the provider: what to do when the server no longer accepts this phone's login.
+const hooks = { onUnauthorized: null as (() => void) | null };
+const api = createApi(API_URL, () => auth.token, undefined, { onUnauthorized: () => hooks.onUnauthorized?.() });
 
 /** Shown until the server's prices arrive; the backend's defaults. */
 const DEFAULT_PRICING: Pricing = { currency: 'EUR', esimPriceCents: 500, premiumPriceCents: 2000, premiumDataMb: 10_000, physicalSimPriceCents: 750, replacementPriceCents: 500, replacementDelayHours: 24 };
@@ -47,6 +59,13 @@ interface SessionValue {
   /** Forget the account on this phone (after deleting it). */
   forget(): Promise<void>;
   refresh(): Promise<void>;
+  /** The last refresh couldn't reach BOLT: the numbers on screen are the last ones received. */
+  offline: boolean;
+  /**
+   * This phone was signed out by the server: the member logged in on another phone, or the account was deleted
+   * (by the member elsewhere, or by a parent withdrawing consent). Shown once on the welcome and login screens.
+   */
+  signedOut: boolean;
   setStatus(status: MemberStatus): void;
   markEsimInstalled(): Promise<void>;
   /** A recovery code to show the member once (after sign-up, a recovery login or asking for a new one). Never saved. */
@@ -65,8 +84,20 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<MemberStatus | null>(null);
   const [pricing, setPricing] = useState<Pricing>(DEFAULT_PRICING);
   const [recoveryCode, setRecoveryCode] = useState<string | null>(null);
+  const [offline, setOffline] = useState(false);
+  const [signedOut, setSignedOut] = useState(false);
   const [locale] = useLocales();
   const lang = langFor(locale?.languageCode);
+
+  // Keep the latest status on the phone (see STATUS_KEY). Only written when it changed.
+  const lastSaved = useRef<string | null>(null);
+  useEffect(() => {
+    if (!status || !auth.token) return;
+    const text = JSON.stringify(status);
+    if (text === lastSaved.current || text.length > STATUS_MAX_CHARS) return;
+    lastSaved.current = text;
+    void save(STATUS_KEY, text).catch(() => undefined);
+  }, [status]);
 
   const persist = useCallback(async (next: StoredSession) => {
     auth.token = next.token;
@@ -80,6 +111,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     try {
       const fresh = await api.me();
       setStatus(fresh);
+      setOffline(false);
       // The activation code appears once the paid eSIM exists, and changes after a replacement:
       // keep it on the phone, and a new code still has to be installed.
       const code = fresh.esim.activationCode;
@@ -87,8 +119,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         const replaced = auth.session.activationCode !== null;
         await persist({ ...auth.session, activationCode: code, esimInstalled: replaced ? false : auth.session.esimInstalled });
       }
-    } catch {
+    } catch (err) {
       // Keep the last known status; screens show their own errors on actions.
+      if (err instanceof ApiError && err.code === 'offline') setOffline(true);
     }
   }, [persist]);
 
@@ -101,6 +134,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           auth.token = stored.token;
           auth.session = stored;
           setSession(stored);
+          // The last numbers, until fresh ones arrive.
+          const saved = readSavedStatus(await load(STATUS_KEY).catch(() => null), stored.memberId);
+          if (saved) setStatus((current) => current ?? saved);
         } catch {
           // Unreadable session: start over as a new member.
         }
@@ -128,6 +164,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     async (birthDate: string, gender: Gender, country: string) => {
       const result = await api.signup(birthDate, gender, country);
       await persist({ token: result.token, memberId: result.memberId, activationCode: result.esim?.activationCode ?? null, esimInstalled: false });
+      setSignedOut(false);
       setStatus(result.status);
       setRecoveryCode(result.recoveryCode);
     },
@@ -139,6 +176,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const { esim } = result.status;
       // Logging back in: an eSIM that exists is already on a phone.
       await persist({ token: result.token, memberId: result.memberId, activationCode: esim.activationCode, esimInstalled: esim.state === 'ready' });
+      setSignedOut(false);
       setStatus(result.status);
       if (result.recoveryCode) setRecoveryCode(result.recoveryCode);
     },
@@ -150,8 +188,23 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     auth.session = null;
     setSession(null);
     setStatus(null);
+    lastSaved.current = null;
     await remove(STORAGE_KEY);
+    await remove(STATUS_KEY).catch(() => undefined);
   }, []);
+
+  // The server refused this phone's login: forget it here too, and say why on the next screen. Without this the
+  // app would keep showing old numbers while every action failed.
+  useEffect(() => {
+    hooks.onUnauthorized = () => {
+      if (!auth.token) return;
+      setSignedOut(true);
+      void forget();
+    };
+    return () => {
+      hooks.onUnauthorized = null;
+    };
+  }, [forget]);
 
   const markEsimInstalled = useCallback(async () => {
     if (session) await persist({ ...session, esimInstalled: true });
@@ -180,6 +233,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     login,
     forget,
     refresh,
+    offline,
+    signedOut,
     setStatus,
     markEsimInstalled,
     recoveryCode,

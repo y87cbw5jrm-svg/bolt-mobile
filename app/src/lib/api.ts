@@ -53,6 +53,8 @@ export interface MemberStatus {
   surveys: { on: boolean; off: 'reversals' | 'network' | null; owedMb: number; companies: { id: string; name: string }[] } | null;
   /** How ad networks treat this member: under 16 as a child, 16–17 as a teen. */
   adAge: 'child' | 'teen' | 'adult';
+  /** Data added to the line today for what the member did: messages, polls, sponsored weeks and surveys. */
+  earnedTodayMb: number;
   messagesLeftToday: number;
   rewardMbPerMessage: number;
   /** Data one ad-network (AdMob) ad adds. 0 when there are none. */
@@ -198,22 +200,42 @@ export class ApiError extends Error {
 
 export type Api = ReturnType<typeof createApi>;
 
-export function createApi(baseUrl: string, getToken: () => string | null, fetchImpl: typeof fetch = (...args) => fetch(...args)) {
+/** How long a request may take before the app gives up and says it's offline. Long enough for 32 kbit/s. */
+const TIMEOUT_MS = 25_000;
+
+export function createApi(
+  baseUrl: string,
+  getToken: () => string | null,
+  fetchImpl: typeof fetch = (...args) => fetch(...args),
+  opts: {
+    /** The server no longer accepts this phone's login (logged in on another phone, or the account is gone). */
+    onUnauthorized?: () => void;
+    timeoutMs?: number;
+  } = {},
+) {
   const base = baseUrl.replace(/\/+$/, '');
 
-  async function call<T>(method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, body?: unknown): Promise<T> {
+  async function call<T>(method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, body?: unknown, timeoutMs = opts.timeoutMs ?? TIMEOUT_MS): Promise<T> {
     const headers: Record<string, string> = {};
     const token = getToken();
     if (token) headers.authorization = `Bearer ${token}`;
     if (body !== undefined) headers['content-type'] = 'application/json';
 
+    // A request that hangs (a dead spot, a train tunnel) ends as "offline" instead of a spinner that never stops.
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     let res: Response;
+    let data: { error?: string; message?: string } | null;
     try {
-      res = await fetchImpl(`${base}${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+      res = await fetchImpl(`${base}${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: controller.signal });
+      data = (await res.json().catch(() => null)) as { error?: string; message?: string } | null;
+      if (controller.signal.aborted) throw new Error('timed out');
     } catch {
       throw new ApiError(0, 'offline', 'Could not reach BOLT.');
+    } finally {
+      clearTimeout(timer);
     }
-    const data = (await res.json().catch(() => null)) as { error?: string; message?: string } | null;
+    if (res.status === 401 && token) opts.onUnauthorized?.();
     if (!res.ok) throw new ApiError(res.status, data?.error ?? 'unknown', data?.message ?? `HTTP ${res.status}`);
     return data as T;
   }
@@ -236,7 +258,8 @@ export function createApi(baseUrl: string, getToken: () => string | null, fetchI
     newRecoveryCode: () => call<{ recoveryCode: string }>('POST', '/v1/me/recovery-code'),
     setPushToken: (token: string | null, lang: 'en' | 'nl') => call<MemberStatus>('PUT', '/v1/me/push-token', { token, lang }),
     me: () => call<MemberStatus>('GET', '/v1/me'),
-    exportData: () => call<Record<string, unknown>>('GET', '/v1/me/export'),
+    // A copy of everything can be large: give it time on a slow line.
+    exportData: () => call<Record<string, unknown>>('GET', '/v1/me/export', undefined, 120_000),
     deleteAccount: () => call<{ deleted: true }>('DELETE', '/v1/me', { confirm: 'DELETE' }),
     startView: () => call<ViewStart>('POST', '/v1/me/views'),
     /** Under 16: a link for a parent, who agrees and pays the eSIM on their own phone. */

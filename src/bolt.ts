@@ -116,6 +116,8 @@ export interface MemberStatus {
   parentConsent: 'needed' | 'given' | null;
   /** How ad networks treat this member: Google's age treatment in the app. */
   adAge: AdAge;
+  /** Data added to the line today for what the member did: messages, polls, sponsored weeks and surveys. */
+  earnedTodayMb: number;
   messagesLeftToday: number;
   /** Data one finished sponsored message adds, for the app's button. */
   rewardMbPerMessage: number;
@@ -718,6 +720,14 @@ export class Bolt {
       isMinor: ageOn(m.birth_date, this.today()) < ADULT_AGE,
       parentConsent: this.needsParent(m) ? (m.parent_consent_at ? 'given' : 'needed') : null,
       adAge: adAgeOf(ageOn(m.birth_date, this.today())),
+      earnedTodayMb: (
+        this.db
+          .prepare(
+            `SELECT COALESCE(SUM(mb), 0) AS mb FROM credits WHERE member_id = ? AND local_day = ? AND outcome = 'credited'
+               AND source IN ('admob', 'direct', 'sponsor_week', 'poll', 'survey')`,
+          )
+          .get(memberId, this.today()) as { mb: number }
+      ).mb,
       messagesLeftToday: premium || !hasSim ? 0 : Math.max(0, this.config.dailyMessageCap - this.adCreditsToday(memberId)),
       // What the next message would give: it depends on what its sponsor pays.
       rewardMbPerMessage: premium || !hasSim ? 0 : (this.nextMessage(m)?.rewardMb ?? 0),

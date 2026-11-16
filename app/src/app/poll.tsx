@@ -148,6 +148,11 @@ export default function Poll() {
             loading={sending}
             onPress={() => void send()}
           />
+          {!complete ? (
+            <Txt variant="small" tone="muted" style={{ textAlign: 'center' }}>
+              {t.poll.answerAll(phase.poll.questions.length)}
+            </Txt>
+          ) : null}
           {complete && waitSec > 0 ? (
             <Txt variant="small" tone="muted" style={{ textAlign: 'center' }}>
               {t.poll.readFirst(waitSec)}

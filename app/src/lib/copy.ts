@@ -13,7 +13,7 @@ const en = {
     title: 'Free mobile data.\nNever cut off.',
     points: (esimPrice: string, premiumPrice: string, premiumData: string) => [
       `Your eSIM costs ${esimPrice}, once. No monthly bill.`,
-      'Watch a short sponsored message, get data.',
+      'Answer a quick poll or watch a short sponsored message: get data.',
       'Data run out? You stay online at 32 kbit/s for chats and notifications.',
       `Want ${premiumData} a month at full speed, without messages? Premium is ${premiumPrice} a month.`,
     ],
@@ -22,6 +22,8 @@ const en = {
     month: 'MM',
     year: 'YYYY',
     cta: 'Get started',
+    signedOut:
+      'You were signed out on this phone. That happens when you log in on another phone, or when the account was deleted. Still a member? Log in again.',
     terms: "By continuing you agree to BOLT's terms and privacy notice.",
     invalidDate: 'Check your date of birth.',
     belowMinAge: "BOLT isn't open to your age group yet during the pilot.",
@@ -155,6 +157,9 @@ const en = {
     pollCta: (data: string) => `Answer · +${data}`,
     pollsDone: "That's today's polls. More tomorrow.",
     dataLeft: 'Sponsored data left',
+    earnedToday: (data: string) => `Earned today: ${data}`,
+    offline: "Can't reach BOLT right now. These are the last numbers we got. Pull down to try again.",
+    offlineEmpty: "Can't reach BOLT right now. Pull down to try again.",
     premiumDataLeft: 'Premium data left this month',
     premiumDataNote: 'Full speed while it lasts. After that, BOLT free until your next payment: polls and messages get you more.',
     floorOwed: (data: string) => `${data} used at 32 kbit/s. Your next data pays it back first.`,
@@ -169,6 +174,9 @@ const en = {
       "These ads come from Google. On Android, Google can see your phone's advertising ID and uses it to count ads and stop fraud. You can delete it: Settings → Google → Ads → Delete advertising ID.",
     adSettings: 'Open ad settings',
     surveysTitle: 'Surveys',
+    surveysIntro: 'Longer questionnaires from survey companies. Each finished survey gives data.',
+    surveysCta: (companies: number) => (companies === 1 ? 'See surveys' : `See surveys · ${companies} companies`),
+    surveysCredited: (data: string) => `${data} added for your survey.`,
     surveysWho: (companies: string, count: number) =>
       count === 1
         ? `Surveys are run by ${companies}, a survey company. You answer ${companies} directly: it sees your phone's internet address and may ask its own questions, like your postcode or what you do. BOLT only gives it a random number: never your name, phone number or age.`
@@ -222,6 +230,7 @@ const en = {
       `Your answers are anonymous. ${sponsor} only sees totals per age group, gender and country, after the poll closes. Never who answered what.`,
     send: (data: string) => `Send answers · +${data}`,
     readFirst: (seconds: number) => `You can send in ${seconds} s`,
+    answerAll: (questions: number) => `Answer all ${questions} questions to send.`,
     credited: (data: string) => `+${data} added`,
     thanks: 'Thanks for answering.',
     dailyCap: "That's today's polls. More tomorrow.",
@@ -276,7 +285,7 @@ const nl: Copy = {
     title: 'Gratis mobiele data.\nNooit afgesloten.',
     points: (esimPrice: string, premiumPrice: string, premiumData: string) => [
       `Je eSIM kost eenmalig ${esimPrice}. Geen maandrekening.`,
-      'Kijk een kort gesponsord bericht en krijg data.',
+      'Beantwoord een korte poll of kijk een kort gesponsord bericht en krijg data.',
       'Data op? Je blijft online met 32 kbit/s voor chats en meldingen.',
       `Liever ${premiumData} per maand op volle snelheid, zonder berichten? Premium kost ${premiumPrice} per maand.`,
     ],
@@ -285,6 +294,8 @@ const nl: Copy = {
     month: 'MM',
     year: 'JJJJ',
     cta: 'Aan de slag',
+    signedOut:
+      'Je bent uitgelogd op deze telefoon. Dat gebeurt als je op een andere telefoon inlogt, of als het account is verwijderd. Nog lid? Log dan opnieuw in.',
     terms: 'Door verder te gaan ga je akkoord met de voorwaarden en de privacyverklaring van BOLT.',
     invalidDate: 'Controleer je geboortedatum.',
     belowMinAge: 'Tijdens de proef is BOLT nog niet beschikbaar voor jouw leeftijd.',
@@ -418,6 +429,9 @@ const nl: Copy = {
     pollCta: (data: string) => `Beantwoorden · +${data}`,
     pollsDone: 'Dat waren de polls van vandaag. Morgen meer.',
     dataLeft: 'Gesponsorde data over',
+    earnedToday: (data: string) => `Vandaag verdiend: ${data}`,
+    offline: 'BOLT is nu niet bereikbaar. Dit zijn de laatste cijfers die we kregen. Trek omlaag om het opnieuw te proberen.',
+    offlineEmpty: 'BOLT is nu niet bereikbaar. Trek omlaag om het opnieuw te proberen.',
     premiumDataLeft: 'Premium-data over deze maand',
     premiumDataNote: 'Volle snelheid zolang die er is. Daarna BOLT free tot je volgende betaling: met polls en berichten krijg je meer.',
     floorOwed: (data: string) => `${data} gebruikt op 32 kbit/s. Je volgende data betaalt dat eerst terug.`,
@@ -432,6 +446,9 @@ const nl: Copy = {
       'Deze advertenties komen van Google. Op Android kan Google de advertentie-ID van je telefoon zien en gebruikt die om advertenties te tellen en fraude te stoppen. Je kunt hem verwijderen: Instellingen → Google → Advertenties → Advertentie-ID verwijderen.',
     adSettings: 'Advertentie-instellingen openen',
     surveysTitle: 'Enquêtes',
+    surveysIntro: 'Langere vragenlijsten van enquêtebedrijven. Elke afgeronde enquête geeft data.',
+    surveysCta: (companies: number) => (companies === 1 ? 'Bekijk enquêtes' : `Bekijk enquêtes · ${companies} bedrijven`),
+    surveysCredited: (data: string) => `${data} erbij voor je enquête.`,
     surveysWho: (companies: string, count: number) =>
       count === 1
         ? `Enquêtes worden gedaan door ${companies}, een enquêtebedrijf. Je antwoordt ${companies} rechtstreeks: het ziet het internetadres van je telefoon en kan eigen vragen stellen, zoals je postcode of wat je doet. BOLT geeft het alleen een willekeurig nummer: nooit je naam, telefoonnummer of leeftijd.`
@@ -485,6 +502,7 @@ const nl: Copy = {
       `Je antwoorden zijn anoniem. ${sponsor} ziet alleen totalen per leeftijdsgroep, gender en land, en pas als de poll is afgelopen. Nooit wie wat antwoordde.`,
     send: (data: string) => `Antwoorden versturen · +${data}`,
     readFirst: (seconds: number) => `Versturen kan over ${seconds} s`,
+    answerAll: (questions: number) => `Beantwoord alle ${questions} vragen om te versturen.`,
     credited: (data: string) => `+${data} toegevoegd`,
     thanks: 'Bedankt voor je antwoorden.',
     dailyCap: 'Dat waren de polls van vandaag. Morgen meer.',

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { ApiError, createApi } from '../src/lib/api';
+import { readSavedStatus } from '../src/lib/saved-status';
 import { connectionOf } from '../src/lib/connection';
 import { COPY, langFor, type Copy } from '../src/lib/copy';
 import { formatEuros, formatList, formatMb, formatPhone, toIsoDate } from '../src/lib/format';
@@ -118,6 +119,36 @@ describe('API client', () => {
     await assert.rejects(api.me(), (err: unknown) => err instanceof ApiError && err.code === 'offline' && err.status === 0);
   });
 
+  it('gives up on a request that hangs, and calls it offline', async () => {
+    // A server that never answers: the request only ends when the app aborts it.
+    const hanging = ((_url: string | URL | Request, init?: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => init?.signal?.addEventListener('abort', () => reject(new Error('aborted'))))) as typeof fetch;
+    const api = createApi('http://bolt.test', () => 'tok', hanging, { timeoutMs: 30 });
+    const started = Date.now();
+    await assert.rejects(api.me(), (err: unknown) => err instanceof ApiError && err.code === 'offline');
+    assert.ok(Date.now() - started < 2000, 'well before the default 25 seconds');
+  });
+
+  it('tells the app when the server no longer accepts this phone, and only then', async () => {
+    let signedOut = 0;
+    const refused = respond(401, { error: 'unauthorized', message: 'Sign in again.' }) as typeof fetch;
+    const opts = { onUnauthorized: () => void signedOut++ };
+    await assert.rejects(createApi('http://bolt.test', () => 'old-token', refused, opts).me(), (err: unknown) => err instanceof ApiError && err.status === 401);
+    assert.equal(signedOut, 1);
+    // Not logged in (a wrong recovery code, say): nothing to sign out of.
+    await assert.rejects(createApi('http://bolt.test', () => null, refused, opts).loginRecoveryCode('x'));
+    assert.equal(signedOut, 1);
+    // Another error while logged in isn't a sign-out.
+    await assert.rejects(createApi('http://bolt.test', () => 'tok', respond(409, { error: 'view_superseded' }) as typeof fetch, opts).me());
+    assert.equal(signedOut, 1);
+  });
+
+  it('opens one survey company at a time', async () => {
+    const api = createApi('http://bolt.test', () => 'tok', respond(200, { url: 'https://surveys.example/x' }) as typeof fetch);
+    await api.openSurveys('ayet');
+    assert.equal(calls.at(-1)!.url, 'http://bolt.test/v1/me/surveys/ayet');
+  });
+
   it('joins a sponsored week by starting a view of the offer', async () => {
     const api = createApi('http://bolt.test', () => 'tok', respond(201, { viewId: 'v', viewToken: 'vt' }) as typeof fetch);
     await api.claimOffer('cmp_a/b');
@@ -151,5 +182,24 @@ describe('videos only on Wi-Fi', () => {
     assert.equal(connectionOf('ios', undefined), 'unknown');
     assert.equal(connectionOf('ios', 'UNKNOWN'), 'unknown');
     assert.equal(connectionOf('web', undefined), 'wifi', 'the web preview runs on a computer');
+  });
+});
+
+describe('the last numbers kept on the phone', () => {
+  const status = { memberId: 'mem_1', bucketMb: 283, earnedTodayMb: 233, profile: 'FREE_1M', esim: { state: 'ready' }, polls: { strikesLeft: 3 }, surveys: { on: false, off: null, owedMb: 0, companies: [] } };
+
+  it("are shown again when they are this member's and complete", () => {
+    assert.equal(readSavedStatus(JSON.stringify(status), 'mem_1')?.bucketMb, 283);
+    assert.equal(readSavedStatus(JSON.stringify({ ...status, surveys: null }), 'mem_1')?.earnedTodayMb, 233);
+  });
+
+  it('are ignored when they belong to someone else, are from an older app, or are damaged', () => {
+    assert.equal(readSavedStatus(JSON.stringify(status), 'mem_2'), null, 'another member logged in on this phone');
+    const { earnedTodayMb: _gone, ...older } = status;
+    assert.equal(readSavedStatus(JSON.stringify(older), 'mem_1'), null, 'saved by a version without this field');
+    assert.equal(readSavedStatus(JSON.stringify({ ...status, surveys: { on: true } }), 'mem_1'), null);
+    assert.equal(readSavedStatus('{not json', 'mem_1'), null);
+    assert.equal(readSavedStatus('null', 'mem_1'), null);
+    assert.equal(readSavedStatus(null, 'mem_1'), null);
   });
 });
