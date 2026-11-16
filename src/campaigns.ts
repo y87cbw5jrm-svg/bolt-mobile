@@ -205,6 +205,7 @@ export class Campaigns {
       return this.deps.bolt.addCampaign({ ...input, creativeUrl: '', durationSec: pollMinSeconds(questions.length), pollQuestions: questions });
     }
     if (!input.creativeUrl || !input.durationSec) throw new BoltError('creative_required', 400, 'A message needs a video URL and a length.');
+    checkVideoUrl(input.creativeUrl);
     return this.deps.bolt.addCampaign({ ...input, creativeUrl: input.creativeUrl, durationSec: input.durationSec });
   }
 
@@ -219,6 +220,7 @@ export class Campaigns {
     if (patch.pollQuestions !== undefined && current.kind === 'poll' && this.get(id).finished > 0) {
       throw new BoltError('poll_answered', 409, 'People have already answered this poll, so its questions can no longer change. Create a new poll.');
     }
+    if (patch.creativeUrl !== undefined && current.kind !== 'poll') checkVideoUrl(patch.creativeUrl);
     const pick = <T>(value: T | undefined, fallback: T): T => (value !== undefined ? value : fallback);
     const next = {
       sponsor: pick(patch.sponsor, current.sponsor),
@@ -534,4 +536,18 @@ export class Campaigns {
   private now(): Date {
     return this.deps.now ? this.deps.now() : new Date();
   }
+}
+
+/**
+ * A sponsor's video is fetched by members' phones: only over https, so nobody on the way can swap what a member
+ * (often a young one) is shown, and never a link of another kind.
+ */
+function checkVideoUrl(value: string) {
+  let url: URL | null = null;
+  try {
+    url = new URL(value);
+  } catch {
+    // Not a link at all.
+  }
+  if (!url || url.protocol !== 'https:') throw new BoltError('invalid_video_url', 400, 'The video URL must start with https://');
 }

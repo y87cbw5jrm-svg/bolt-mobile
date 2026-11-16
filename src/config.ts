@@ -76,6 +76,12 @@ export interface Config {
   /** Surveys taken back (rejected or reversed by a survey company) after which surveys switch off for the member for good. */
   surveyReversalLimit: number;
   /**
+   * The most survey money, in US dollars, one member can be credited for in any 24 hours, over all companies.
+   * Far above what a person can earn, so it only bites if a survey company's key is stolen: it limits what
+   * forged callbacks can take.
+   */
+  surveyDailyCapUsd: number;
+  /**
    * The most one campaign's sponsor may owe BOLT at once, in cents. Sponsors are invoiced after their campaign
    * runs; when one owes this much, that campaign waits until staff record a payment. So it's the most BOLT can
    * lose on a campaign whose sponsor never pays.
@@ -274,6 +280,12 @@ function primeearn(env: NodeJS.ProcessEnv): Config['primeearn'] {
   return { appId: v[0]!, salt: v[1]! };
 }
 
+function surveyDailyCap(env: NodeJS.ProcessEnv): number {
+  const usd = int(env, 'SURVEY_DAILY_CAP_USD', 30);
+  if (usd < 1) throw new Error('SURVEY_DAILY_CAP_USD must be at least 1');
+  return usd;
+}
+
 function surveyCompanyMinAge(env: NodeJS.ProcessEnv, floor: number): Record<SurveyProvider, number> {
   const ages = {} as Record<SurveyProvider, number>;
   for (const provider of SURVEY_PROVIDERS) {
@@ -327,6 +339,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     surveyMinAge,
     surveyEurCentsPerUsd: int(env, 'SURVEY_EUR_CENTS_PER_USD', 80),
     surveyReversalLimit: int(env, 'SURVEY_REVERSAL_LIMIT', 3),
+    surveyDailyCapUsd: surveyDailyCap(env),
     unpaidCampaignLimitCents: int(env, 'UNPAID_CAMPAIGN_LIMIT_CENTS', 50_000),
     costs: {
       dataCentsPerGb: int(env, 'DATA_COST_CENTS_PER_GB', 150),

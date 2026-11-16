@@ -130,10 +130,12 @@ describe('sponsored weeks', () => {
     const a = (await h.app.inject({ method: 'POST', url: `/v1/me/offers/${first}/claim`, headers: m.auth })).json();
     const b = (await h.app.inject({ method: 'POST', url: `/v1/me/offers/${first}/claim`, headers: m.auth })).json();
     h.clock.advance(20_000);
-    const ra = (await h.app.inject({ method: 'POST', url: `/v1/me/views/${a.viewId}/complete`, headers: m.auth, payload: { viewToken: a.viewToken } })).json();
+    // Only the claim started last can be finished: the earlier one was dropped when the second started.
+    const ra = await h.app.inject({ method: 'POST', url: `/v1/me/views/${a.viewId}/complete`, headers: m.auth, payload: { viewToken: a.viewToken } });
+    assert.deepEqual([ra.statusCode, ra.json().error], [409, 'view_superseded']);
     const rb = (await h.app.inject({ method: 'POST', url: `/v1/me/views/${b.viewId}/complete`, headers: m.auth, payload: { viewToken: b.viewToken } })).json();
-    assert.equal(ra.outcome, 'credited');
-    assert.deepEqual([rb.outcome, rb.mb], ['not_eligible', 0]);
+    assert.equal(rb.outcome, 'credited');
+    assert.equal((await h.app.inject({ method: 'POST', url: `/v1/me/views/${b.viewId}/complete`, headers: m.auth, payload: { viewToken: b.viewToken } })).statusCode, 409, 'once');
     assert.equal(h.campaigns.get(first).finished, 1);
     assert.equal(h.campaigns.get(first).revenueCents, 500);
 

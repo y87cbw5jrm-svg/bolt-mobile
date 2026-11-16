@@ -20,6 +20,8 @@ export const LIMITS = {
   loginStart: { max: 30, windowMs: HOUR },
   loginVerify: { max: 30, windowMs: HOUR },
   esimOrder: { max: 20, windowMs: HOUR },
+  // The parent page: opening a link, agreeing (which starts a payment) and withdrawing.
+  parentPage: { max: 120, windowMs: HOUR },
 } satisfies Record<string, Limit>;
 
 /**

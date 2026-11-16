@@ -159,12 +159,14 @@ export function buildApp(
       if (!token) throw new BoltError('invalid_parent_link', 404, 'This link is no longer valid. Ask your child to send a new one from the BOLT app.');
       return token;
     };
-    app.get('/v1/parent', async (req) => bolt.parentPage(parentToken(req)));
-    app.post('/v1/parent/consent', async (req) => bolt.parentConsent(parentToken(req)));
+    app.get('/v1/parent', { config: { rateLimit: LIMITS.parentPage } }, async (req) => bolt.parentPage(parentToken(req)));
+    // Agreeing starts a payment, so it has the same limit as ordering an eSIM.
+    app.post('/v1/parent/consent', { config: { rateLimit: LIMITS.esimOrder } }, async (req) => bolt.parentConsent(parentToken(req)));
     // Withdrawing consent deletes the account: the line ends and personal data is erased, as when the member deletes it.
     app.post(
       '/v1/parent/withdraw',
       {
+        config: { rateLimit: LIMITS.parentPage },
         schema: {
           body: { type: 'object', required: ['confirm'], additionalProperties: false, properties: { confirm: { type: 'string', const: 'DELETE' } } },
         },

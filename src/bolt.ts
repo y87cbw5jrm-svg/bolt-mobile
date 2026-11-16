@@ -436,21 +436,24 @@ export class Bolt {
     const m = this.member(this.memberForParentToken(token));
     if (m.parent_consent_at) throw new BoltError('consent_given', 409, 'You have already agreed.');
     if (this.config.esimPriceCents === 0) {
-      this.recordParentConsent(m.id, 'link', this.now().toISOString());
+      this.recordParentConsent(m.id, 'link', this.now().toISOString(), hashToken(token));
       if (!(await this.provisionEsim(m.id))) throw new BoltError('esim_unavailable', 503, 'We could not create the eSIM right now. Try again in a few minutes.');
       return { checkoutUrl: null };
     }
-    const { checkoutUrl } = await this.createEsimOrder(m, true);
+    const { checkoutUrl } = await this.createEsimOrder(m, hashToken(token));
     return { checkoutUrl };
   }
 
-  /** Record consent. The parent's link then keeps working until the member turns 16, so they can withdraw it. */
-  private recordParentConsent(memberId: string, ref: string, at: string) {
+  /**
+   * Record consent. The link the parent agreed with then keeps working until the member turns 16, so they can
+   * withdraw it: `tokenHash` is that link, which wins over any newer link the member made while the parent paid.
+   */
+  private recordParentConsent(memberId: string, ref: string, at: string, tokenHash: string | null) {
     const [y = 0, mo = 1, d = 1] = this.member(memberId).birth_date.split('-').map(Number);
     const sixteen = new Date(Date.UTC(y + DIGITAL_CONSENT_AGE, mo - 1, d)).toISOString();
     this.db
-      .prepare('UPDATE members SET parent_consent_at = ?, consent_ref_enc = ?, parent_token_expires = ? WHERE id = ?')
-      .run(at, this.vault.seal('consent_ref', ref), sixteen, memberId);
+      .prepare('UPDATE members SET parent_consent_at = ?, consent_ref_enc = ?, parent_token_hash = COALESCE(?, parent_token_hash), parent_token_expires = ? WHERE id = ?')
+      .run(at, this.vault.seal('consent_ref', ref), tokenHash, sixteen, memberId);
     this.logEvent(memberId, 'parent.consented', {});
   }
 
@@ -463,10 +466,12 @@ export class Bolt {
     if (this.needsParent(m) && !m.parent_consent_at) {
       throw new BoltError('parent_consent_required', 403, 'You are under 16, so a parent or guardian has to agree first. Send them your parent link.');
     }
-    return this.createEsimOrder(m, false);
+    return this.createEsimOrder(m, null);
   }
 
-  private async createEsimOrder(m: MemberRow, byParent: boolean) {
+  /** `parentTokenHash`: the parent link the order was made from, when a parent pays it (their consent). */
+  private async createEsimOrder(m: MemberRow, parentTokenHash: string | null) {
+    const byParent = parentTokenHash !== null;
     const memberId = m.id;
     if (m.sim_id || this.hasPaidOrder(memberId) || this.config.esimPriceCents === 0) {
       throw new BoltError('already_ordered', 409, 'Your eSIM is already paid for.');
@@ -474,8 +479,8 @@ export class Bolt {
     const orderId = newId('ord');
     const amountCents = this.config.esimPriceCents;
     this.db
-      .prepare("INSERT INTO esim_orders (id, member_id, amount_cents, status, created_at, parent_consent) VALUES (?, ?, ?, 'open', ?, ?)")
-      .run(orderId, memberId, amountCents, this.now().toISOString(), byParent ? 1 : 0);
+      .prepare("INSERT INTO esim_orders (id, member_id, amount_cents, status, created_at, parent_consent, parent_token_hash) VALUES (?, ?, ?, 'open', ?, ?, ?)")
+      .run(orderId, memberId, amountCents, this.now().toISOString(), byParent ? 1 : 0, parentTokenHash);
     try {
       const { checkoutUrl } = await this.deps.payments.createOneOffPayment({
         memberId,
@@ -499,7 +504,7 @@ export class Bolt {
    */
   async applyOrderEvent(input: { eventId: string; orderId: string; type: 'order.paid' | 'order.failed'; paymentRef?: string }) {
     const order = this.db.prepare('SELECT * FROM esim_orders WHERE id = ?').get(input.orderId) as
-      | { id: string; member_id: string; status: string; kind: 'esim' | 'replacement'; amount_cents: number; parent_consent: number }
+      | { id: string; member_id: string; status: string; kind: 'esim' | 'replacement'; amount_cents: number; parent_consent: number; parent_token_hash: string | null }
       | undefined;
     if (!order) throw new BoltError('unknown_order', 404, 'Order not found.');
     const now = this.now().toISOString();
@@ -540,7 +545,7 @@ export class Bolt {
       if (member.sim_id || this.hasPaidOrder(order.member_id)) return refundDue();
       markPaid();
       // A parent paid from the parent page: that is their consent for a member under 16, recorded with the order.
-      if (order.parent_consent) this.recordParentConsent(order.member_id, `order:${order.id}`, now);
+      if (order.parent_consent) this.recordParentConsent(order.member_id, `order:${order.id}`, now, order.parent_token_hash);
       return true;
     });
     if (newlyPaid === null) return { duplicate: true, status: this.status(order.member_id) };
@@ -844,6 +849,7 @@ export class Bolt {
     if (!view) throw new BoltError('unknown_view', 404, 'That poll was not found.');
     if (!safeEqual(view.token_hash, hashToken(viewToken))) throw new BoltError('bad_view_token', 403, 'The poll token does not match.');
     if (view.completed_at) throw new BoltError('already_completed', 409, 'You have already answered this poll.');
+    this.assertLatestView(memberId, viewId);
     const campaign = toCampaign(this.db.prepare('SELECT * FROM campaigns WHERE id = ?').get(view.campaign_id) as unknown as CampaignRow);
     const questions = campaign.pollQuestions;
     if (campaign.kind !== 'poll' || !questions) throw new BoltError('not_a_poll', 400, 'That is not a poll.');
@@ -868,6 +874,10 @@ export class Bolt {
       if (this.pollStanding(this.member(memberId)).blocked) throw new BoltError('polls_blocked', 403, "Polls are off for a day: answers showed the questions weren't read.");
       if (this.pollsToday(memberId) >= this.config.dailyPollCap) {
         throw new BoltError('daily_cap', 429, "You've answered today's polls. More tomorrow.");
+      }
+      // One answer per member per poll, whatever was started: the brand pays per person, and the totals count people.
+      if (this.db.prepare('SELECT 1 FROM views WHERE member_id = ? AND campaign_id = ? AND completed_at IS NOT NULL AND id != ?').get(memberId, campaign.id, viewId)) {
+        throw new BoltError('already_completed', 409, 'You have already answered this poll.');
       }
       const marked = this.db.prepare('UPDATE views SET completed_at = ? WHERE id = ? AND completed_at IS NULL').run(now.toISOString(), viewId);
       if (Number(marked.changes) !== 1) throw new BoltError('already_completed', 409, 'You have already answered this poll.');
@@ -1016,6 +1026,18 @@ export class Bolt {
       .run(newId('cpay'), campaignId, input.amountCents, input.receivedOn, this.now().toISOString());
   }
 
+  /**
+   * Only the view a member started last can be finished: starting something new drops what was open before. So
+   * videos and polls can't run side by side, and several of them take several times as long, as they would for
+   * someone really watching and reading.
+   */
+  private assertLatestView(memberId: string, viewId: string) {
+    const latest = this.db.prepare('SELECT id FROM views WHERE member_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1').get(memberId) as
+      | { id: string }
+      | undefined;
+    if (latest?.id !== viewId) throw new BoltError('view_superseded', 409, 'You started something else after this one. Start it again.');
+  }
+
   /** Start a server-issued view of a campaign's message. */
   private beginView(
     m: MemberRow,
@@ -1065,6 +1087,7 @@ export class Bolt {
     if (!view) throw new BoltError('unknown_view', 404, 'That sponsored message was not found.');
     if (!safeEqual(view.token_hash, hashToken(viewToken))) throw new BoltError('bad_view_token', 403, 'The view token does not match.');
     if (view.completed_at) throw new BoltError('already_completed', 409, 'This message has already been rewarded.');
+    this.assertLatestView(memberId, viewId);
 
     const elapsedMs = this.now().getTime() - Date.parse(view.started_at);
     if (elapsedMs < view.duration_sec * 1000) throw new BoltError('too_early', 409, "The message hasn't finished yet.");
@@ -1096,7 +1119,8 @@ export class Bolt {
    * in its callback, so Google only ever sees a random value that changes with every ad, never the member id.
    */
   newAdTicket(memberId: string): { ticket: string; expiresAt: string } {
-    this.member(memberId);
+    // No ads before the eSIM: there's no line to put data on, and under 16 it means a parent hasn't agreed yet.
+    if (!this.member(memberId).sim_id) throw new BoltError('no_esim', 409, 'Your eSIM is not ready yet.');
     const now = this.now();
     const recent = (
       this.db.prepare('SELECT COUNT(*) AS n FROM ad_tickets WHERE member_id = ? AND created_at > ?').get(memberId, new Date(now.getTime() - AD_TICKET_TTL_MS).toISOString()) as {
@@ -1327,7 +1351,7 @@ export class Bolt {
     if (revenueMc === 0) return { outcome: 'nothing_paid' as const, mb: 0 };
     if (usd > 0) return this.creditSurvey(memberId, `bitlabs:${tx}`, revenueMc);
     const ref = q.get('ref');
-    return this.reverseSurvey(memberId, `bitlabs:${tx}`, ref ? `bitlabs:${ref}` : null, revenueMc);
+    return this.reverseSurvey(memberId, `bitlabs:${tx}`, ref ? `bitlabs:${ref}` : null);
   }
 
   /** A ban callback from BitLabs: the member's standing for surveys changed. */
@@ -1367,7 +1391,7 @@ export class Bolt {
     const memberId = this.memberForSurveyId(uid, 'tapresearch');
     // Not BOLT's (any more), or TapResearch's dashboard test: answered with 200 so it doesn't keep retrying.
     if (!memberId) return { outcome: 'unknown_user' as const, mb: 0 };
-    if (q.get('status') === 'Rejected') return this.reverseSurvey(memberId, `tapresearch:${cpid}:rejected`, `tapresearch:${cpid}`, revenueMc, 'ignore');
+    if (q.get('status') === 'Rejected') return this.reverseSurvey(memberId, `tapresearch:${cpid}:rejected`, `tapresearch:${cpid}`);
     // A negative amount is never a payment.
     if (revenueMc === 0 || usd < 0) return { outcome: 'nothing_paid' as const, mb: 0 };
     return this.creditSurvey(memberId, `tapresearch:${cpid}`, revenueMc);
@@ -1393,7 +1417,7 @@ export class Bolt {
     const revenueMc = this.surveyRevenueMc(usd);
     const memberId = this.memberForSurveyId(uid, 'theoremreach');
     if (!memberId) return { outcome: 'unknown_user' as const, mb: 0 };
-    if (q.get('reversal') === 'true') return this.reverseSurvey(memberId, `theoremreach:${tx}:reversal`, `theoremreach:${tx}`, revenueMc, 'ignore');
+    if (q.get('reversal') === 'true') return this.reverseSurvey(memberId, `theoremreach:${tx}:reversal`, `theoremreach:${tx}`);
     // A negative amount is never a payment.
     if (revenueMc === 0 || usd < 0) return { outcome: 'nothing_paid' as const, mb: 0 };
     return this.creditSurvey(memberId, `theoremreach:${tx}`, revenueMc);
@@ -1440,7 +1464,7 @@ export class Bolt {
     if (!memberId) return { outcome: 'unknown_user' as const, mb: 0 };
     if (q.get('chargeback') === '1') {
       const original = tx.startsWith('r-') ? tx.slice(2) : tx;
-      return this.reverseSurvey(memberId, `ayet:r-${original}`, `ayet:${original}`, revenueMc, 'ignore');
+      return this.reverseSurvey(memberId, `ayet:r-${original}`, `ayet:${original}`);
     }
     // BOLT only shows ayeT's surveys, never its offers (games, app installs).
     if (q.get('survey') !== '1') return { outcome: 'ignored' as const, mb: 0 };
@@ -1469,7 +1493,7 @@ export class Bolt {
     if (!memberId) return { outcome: 'unknown_user' as const, mb: 0 };
     if (type === '4') {
       const ref = q.get('reconciled_tx_id');
-      return this.reverseSurvey(memberId, `primeearn:${tx}`, ref ? `primeearn:${ref}` : null, revenueMc, ref ? 'ignore' : 'estimate');
+      return this.reverseSurvey(memberId, `primeearn:${tx}`, ref ? `primeearn:${ref}` : null);
     }
     if (!['1', '2', '3'].includes(type)) return { outcome: 'ignored' as const, mb: 0 };
     if (revenueMc === 0 || usd < 0) return { outcome: 'nothing_paid' as const, mb: 0 };
@@ -1502,6 +1526,17 @@ export class Bolt {
       if (this.db.prepare('SELECT 1 FROM survey_payments WHERE ref = ? AND revenue_mc = 0 AND mb = 0').get(transactionId)) {
         return { outcome: 'already_reversed' as const, mb: 0, keptMb: 0 };
       }
+      // No member earns this much from surveys in a day. It limits what a stolen survey-company key could take:
+      // the callback is refused (the company's dashboard shows it, and most retry later) and nothing is recorded.
+      const dayAgo = new Date(now.getTime() - 86_400_000).toISOString();
+      const earnedMc = (
+        this.db.prepare('SELECT COALESCE(SUM(revenue_mc), 0) AS mc FROM survey_payments WHERE member_id = ? AND revenue_mc > 0 AND created_at > ?').get(memberId, dayAgo) as {
+          mc: number;
+        }
+      ).mc;
+      if (earnedMc + revenueMc > this.config.surveyDailyCapUsd * this.config.surveyEurCentsPerUsd * MC_PER_CENT) {
+        throw new BoltError('daily_cap', 429, `More than ${this.config.surveyDailyCapUsd} dollars of surveys for one member in 24 hours.`);
+      }
       const member = this.member(memberId);
       // A closed line has nowhere to put data; the payment still counts for the free plan.
       const mb = member.sim_id ? this.freePlan.rewardForSurvey(revenueMc) : 0;
@@ -1527,7 +1562,7 @@ export class Bolt {
    * The network took a payment back. Data already on the line can't be taken off it, so the member owes it:
    * it's paid back from the next data they earn. After surveyReversalLimit take-backs surveys stop for good.
    */
-  private reverseSurvey(memberId: string, transactionId: string, ref: string | null, revenueBackMc: number, unknownPayment: 'estimate' | 'ignore' = 'estimate') {
+  private reverseSurvey(memberId: string, transactionId: string, ref: string | null) {
     const now = this.now().toISOString();
     return transaction(this.db, () => {
       if (this.db.prepare('SELECT 1 FROM survey_payments WHERE transaction_id = ?').get(transactionId)) {
@@ -1542,22 +1577,21 @@ export class Bolt {
             | { revenue_mc: number; mb: number }
             | undefined)
         : undefined;
-      if (ref && this.db.prepare('SELECT 1 FROM survey_payments WHERE ref = ? AND revenue_mc < 0').get(ref)) {
-        // That payment was already taken back once.
+      if (ref && this.db.prepare('SELECT 1 FROM survey_payments WHERE ref = ? AND revenue_mc <= 0').get(ref)) {
+        // That payment was already taken back once (or its take-back was already noted): no second strike.
         record(0, 0);
         return { outcome: 'already_reversed' as const, mb: 0 };
       }
-      if (!original && unknownPayment === 'ignore') {
-        // BOLT never counted that payment or gave data for it, so there is nothing to take back. Recorded, so the
-        // payment isn't credited if it still arrives; and it counts as a rejected answer.
+      if (!original) {
+        // BOLT never counted that payment or gave data for it (its callback never arrived, or was refused), so
+        // there is nothing to take back. Recorded, so the payment isn't credited if it still arrives; and it
+        // counts as a rejected answer.
         record(0, 0);
         this.db.prepare('UPDATE members SET survey_reversals = survey_reversals + 1 WHERE id = ?').run(memberId);
         this.surveyRejected(memberId, 0);
         return { outcome: 'nothing_to_take_back' as const, mb: 0 };
       }
-      // Normally the payment it reverses; otherwise (not in BOLT's records any more) what that money paid for now.
-      const revenueMc = original?.revenue_mc ?? revenueBackMc;
-      const mb = original?.mb ?? this.freePlan.rewardForSurvey(revenueMc);
+      const { revenue_mc: revenueMc, mb } = original;
       record(revenueMc, mb);
       this.freePlan.surveyReversed(revenueMc, mb);
       const kept = Math.max(0, Math.round(this.freePlan.received('surveys', revenueMc) - dataCostMc(mb, this.config.costs)));
@@ -1661,8 +1695,28 @@ export class Bolt {
     }
   }
 
+  /**
+   * Bring the network in line for every member who can need it. Everything that changes a line (data earned or
+   * used, a payment) syncs it right then; this catches what only time or a retry can: premium that ran out,
+   * data the network hasn't confirmed, an eSIM that couldn't be made yet, and a speed that didn't get through.
+   * The database picks those members, so the work doesn't grow with the members who need nothing.
+   */
   async reconcileAll(): Promise<{ checked: number; failed: number }> {
-    const ids = (this.db.prepare('SELECT id FROM members WHERE deleted_at IS NULL').all() as { id: string }[]).map((r) => r.id);
+    const ids = (
+      this.db
+        .prepare(
+          `SELECT m.id FROM members m WHERE m.deleted_at IS NULL AND (
+             EXISTS (SELECT 1 FROM subscriptions s WHERE s.member_id = m.id)
+             OR EXISTS (SELECT 1 FROM credits c WHERE c.member_id = m.id AND c.pushed_at IS NULL AND c.mb > 0)
+             OR (m.sim_id IS NULL AND EXISTS (
+                   SELECT 1 FROM esim_orders o WHERE o.member_id = m.id AND o.kind = 'esim' AND o.status = 'paid'
+                     AND (m.line_closed_at IS NULL OR o.paid_at > m.line_closed_at)))
+             OR (m.sim_id IS NOT NULL AND (m.applied_profile IS NULL
+                   OR m.applied_profile != CASE WHEN m.bucket_mb > ? THEN 'FREE_1M' ELSE 'FLOOR_32K' END))
+           )`,
+        )
+        .all(this.config.floorReserveMb) as { id: string }[]
+    ).map((r) => r.id);
     let failed = 0;
     for (const id of ids) if (!(await this.reconcile(id))) failed++;
     return { checked: ids.length, failed };
@@ -1836,7 +1890,10 @@ export class Bolt {
     const today = this.today();
     const now = this.now();
     let closed = 0;
-    const lines = this.db.prepare('SELECT id FROM members WHERE sim_id IS NOT NULL AND deleted_at IS NULL').all() as { id: string }[];
+    // Only lines not charged yet today, and lines whose fund can't pay (closing one is retried until it works).
+    const lines = this.db
+      .prepare('SELECT id FROM members WHERE sim_id IS NOT NULL AND deleted_at IS NULL AND (line_fund_day IS NULL OR line_fund_day < ? OR line_fund_mc < ?)')
+      .all(today, daily) as { id: string }[];
     for (const { id } of lines) {
       if (isPremium(this.premiumEnds(this.subscription(id)), now)) continue;
       // One charge per day per line, however often this runs.
@@ -1882,9 +1939,13 @@ export class Bolt {
 
   /** Lines with an eSIM that aren't on premium: the ones the free plan pays the line fee for. */
   private freeLineCount(): number {
-    const lines = this.db.prepare('SELECT id FROM members WHERE sim_id IS NOT NULL AND deleted_at IS NULL').all() as { id: string }[];
+    const lines = (this.db.prepare('SELECT COUNT(*) AS n FROM members WHERE sim_id IS NOT NULL AND deleted_at IS NULL').get() as { n: number }).n;
+    // Only members who ever paid for premium can be on it: look at those, not at every line.
+    const paying = this.db
+      .prepare('SELECT s.member_id AS id FROM subscriptions s JOIN members m ON m.id = s.member_id WHERE m.sim_id IS NOT NULL AND m.deleted_at IS NULL')
+      .all() as { id: string }[];
     const now = this.now();
-    return lines.filter((l) => !isPremium(this.premiumEnds(this.subscription(l.id)), now)).length;
+    return lines - paying.filter((l) => isPremium(this.premiumEnds(this.subscription(l.id)), now)).length;
   }
 
   // -------------------------------------------------------------- campaigns

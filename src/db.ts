@@ -1,3 +1,4 @@
+import { chmodSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 
 const SCHEMA = `
@@ -138,6 +139,9 @@ CREATE TABLE IF NOT EXISTS esim_orders (
   kind         TEXT NOT NULL DEFAULT 'esim' CHECK (kind IN ('esim', 'replacement')),
   -- Paid by a parent from the parent page: paying it is their consent for a member under 16.
   parent_consent INTEGER NOT NULL DEFAULT 0,
+  -- The parent link (hashed) that order was made from. When it's paid, that link is the one that keeps working,
+  -- so the parent who paid can always withdraw, even if the member made a newer link meanwhile.
+  parent_token_hash TEXT,
   status       TEXT NOT NULL CHECK (status IN ('open', 'paid', 'failed', 'refund_due', 'refunded')),
   created_at   TEXT NOT NULL,
   paid_at      TEXT,
@@ -334,12 +338,22 @@ CREATE TABLE IF NOT EXISTS events (
 `;
 
 /** Bump when SCHEMA changes in a way CREATE TABLE IF NOT EXISTS can't apply to an existing file. */
-const SCHEMA_VERSION = 30;
+const SCHEMA_VERSION = 31;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);
   db.exec('PRAGMA foreign_keys = ON;');
-  if (path !== ':memory:') db.exec('PRAGMA journal_mode = WAL;');
+  if (path !== ':memory:') {
+    // Only the account that owns the file may read it (SQLite gives its -wal and -shm files the same mode).
+    try {
+      chmodSync(path, 0o600);
+    } catch {
+      // Opened by an account that doesn't own the file: its owner already set who may read it.
+    }
+    db.exec('PRAGMA journal_mode = WAL;');
+    // Another process using the file for a moment (the staff command, a backup) makes a write wait, not fail.
+    db.exec('PRAGMA busy_timeout = 5000;');
+  }
   const { user_version: version } = db.prepare('PRAGMA user_version').get() as { user_version: number };
   const existing = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'members'").get();
   if (existing && version !== SCHEMA_VERSION) {

@@ -76,8 +76,17 @@ const staffAccounts = new StaffAccounts({ db });
 const app = buildApp(bolt, config, { logger: true, mollie, admin, campaigns, staffAccounts, privacy });
 
 const TICK_MS = 30_000;
+let ticking = false;
 const timer = setInterval(() => {
-  bolt.tick().catch((err: unknown) => app.log.error({ err }, 'tick failed'));
+  // One at a time: if the network or the payment provider is slow, the next round waits for this one.
+  if (ticking) return;
+  ticking = true;
+  bolt
+    .tick()
+    .catch((err: unknown) => app.log.error({ err }, 'tick failed'))
+    .finally(() => {
+      ticking = false;
+    });
 }, TICK_MS);
 
 // Retention: at start and every six hours.
