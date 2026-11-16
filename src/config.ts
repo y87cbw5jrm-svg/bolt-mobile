@@ -54,6 +54,13 @@ export interface Config {
    */
   inbrain: { wallUrl: string; callbackSecret: string; panelistSecret: string } | null;
   /**
+   * ayeT-Studios' Surveywall, or null when not set up. The AdSlot id opens the survey wall; the publisher API key
+   * checks the signature ayeT puts in a header of each callback.
+   */
+  ayet: { adSlotId: string; apiKey: string } | null;
+  /** Prime Surveys (PrimeEarn), or null when not set up. The app id opens the survey wall; the salt checks its postbacks. */
+  primeearn: { appId: string; salt: string } | null;
+  /**
    * The youngest age each survey company's surveys are shown to: its own minimum, never below 16. Raise one
    * with <COMPANY>_MIN_AGE; lower TheoremReach's or inBrain's 18 only once that company has confirmed a lower
    * age in writing.
@@ -253,6 +260,20 @@ function inbrain(env: NodeJS.ProcessEnv): Config['inbrain'] {
   return { wallUrl: httpsUrl('INBRAIN_WALL_URL', v[0]!), callbackSecret: v[1]!, panelistSecret: env.INBRAIN_PANELIST_SECRET ?? '' };
 }
 
+function ayet(env: NodeJS.ProcessEnv): Config['ayet'] {
+  const v = allOrNone(env, ['AYET_ADSLOT_ID', 'AYET_API_KEY']);
+  if (!v) return null;
+  if (!/^\d+$/.test(v[0]!)) throw new Error('AYET_ADSLOT_ID must be the number of a Web Surveywall AdSlot in the ayeT-Studios dashboard');
+  return { adSlotId: v[0]!, apiKey: v[1]! };
+}
+
+function primeearn(env: NodeJS.ProcessEnv): Config['primeearn'] {
+  const v = allOrNone(env, ['PRIMEEARN_APP_ID', 'PRIMEEARN_SALT']);
+  if (!v) return null;
+  if (!/^[A-Za-z0-9_-]+$/.test(v[0]!)) throw new Error('PRIMEEARN_APP_ID must be the Publisher App ID from the Prime Earn dashboard');
+  return { appId: v[0]!, salt: v[1]! };
+}
+
 function surveyCompanyMinAge(env: NodeJS.ProcessEnv, floor: number): Record<SurveyProvider, number> {
   const ages = {} as Record<SurveyProvider, number>;
   for (const provider of SURVEY_PROVIDERS) {
@@ -300,6 +321,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     tapresearch: tapresearch(env),
     theoremreach: theoremreach(env),
     inbrain: inbrain(env),
+    ayet: ayet(env),
+    primeearn: primeearn(env),
     surveyCompanyMinAge: surveyCompanyMinAge(env, surveyMinAge),
     surveyMinAge,
     surveyEurCentsPerUsd: int(env, 'SURVEY_EUR_CENTS_PER_USD', 80),

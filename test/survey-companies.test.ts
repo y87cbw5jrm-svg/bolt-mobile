@@ -1,12 +1,17 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { describe, it } from 'node:test';
 import { loadConfig } from '../src/config.js';
 import { SURVEY_COMPANIES, SURVEY_LEGAL_MIN_AGE, SURVEY_PROVIDERS } from '../src/core/surveys.js';
 import {
+  ayetCallbackHash,
   inBrainCallbackSig,
   inBrainPanelistSig,
+  signPrimeEarnUrl,
   signTapResearchQuery,
   signTheoremReachUrl,
+  verifyAyetCallback,
+  verifyPrimeEarnUrl,
   verifyTapResearchQuery,
   verifyTheoremReachUrl,
 } from '../src/verify/surveys.js';
@@ -17,6 +22,8 @@ const KEYS = {
   tapresearch: { entryUrl: 'https://www.tapresearch.com/supply_api/v4/app_titles/bolt-test/placements/surveys/redirect', apiSecret: 'tap-secret-test' },
   theoremreach: { apiKey: 'tr-key-test', secretKey: 'tr-secret-test' },
   inbrain: { wallUrl: 'https://www.surveyb.in/configuration?params=test', callbackSecret: 'inbrain-callback-test', panelistSecret: 'inbrain-panelist-test' },
+  ayet: { adSlotId: '12345', apiKey: 'ayet-api-key-test' },
+  primeearn: { appId: 'boltTest1', salt: 'prime-salt-test' },
 };
 const all = (overrides: Parameters<typeof harness>[0] = {}) => harness({ ...KEYS, ...overrides });
 type H = ReturnType<typeof harness>;
@@ -60,9 +67,9 @@ describe('survey companies: who sees which', () => {
     const adult = await h.join(18);
 
     assert.equal((await me(h, fifteen.auth)).surveys, null, 'under 16: no surveys from anyone');
-    assert.deepEqual(await companies(h, sixteen.auth), ['bitlabs', 'tapresearch']);
-    assert.deepEqual(await companies(h, seventeen.auth), ['bitlabs', 'tapresearch'], 'TheoremReach and inBrain: adults only');
-    assert.deepEqual(await companies(h, adult.auth), ['bitlabs', 'tapresearch', 'theoremreach', 'inbrain']);
+    assert.deepEqual(await companies(h, sixteen.auth), ['bitlabs', 'tapresearch', 'ayet']);
+    assert.deepEqual(await companies(h, seventeen.auth), ['bitlabs', 'tapresearch', 'ayet'], 'TheoremReach, inBrain and Prime Surveys: adults only');
+    assert.deepEqual(await companies(h, adult.auth), ['bitlabs', 'tapresearch', 'theoremreach', 'inbrain', 'ayet', 'primeearn']);
     assert.deepEqual((await me(h, adult.auth)).surveys.companies[3], { id: 'inbrain', name: 'inBrain' });
 
     // The server enforces it, not only the app.
@@ -85,7 +92,7 @@ describe('survey companies: who sees which', () => {
   it('never lets a setting put a company below 16, or below its own minimum by accident', () => {
     assert.equal(SURVEY_LEGAL_MIN_AGE, 16);
     for (const company of SURVEY_PROVIDERS) assert.ok(SURVEY_COMPANIES[company].minAge >= SURVEY_LEGAL_MIN_AGE, company);
-    assert.deepEqual(loadConfig({}).surveyCompanyMinAge, { bitlabs: 16, tapresearch: 16, theoremreach: 18, inbrain: 18 });
+    assert.deepEqual(loadConfig({}).surveyCompanyMinAge, { bitlabs: 16, tapresearch: 16, theoremreach: 18, inbrain: 18, ayet: 16, primeearn: 18 });
     assert.throws(() => loadConfig({ TAPRESEARCH_MIN_AGE: '15' }), /16/);
     // Once a company has confirmed a lower age in writing, the operator can set it; and anyone can be stricter.
     assert.equal(loadConfig({ INBRAIN_MIN_AGE: '16' }).surveyCompanyMinAge.inbrain, 16);
@@ -93,6 +100,9 @@ describe('survey companies: who sees which', () => {
     assert.equal(loadConfig({ SURVEY_MIN_AGE: '18' }).surveyCompanyMinAge.bitlabs, 18, 'a higher age for all surveys applies to every company');
     assert.throws(() => loadConfig({ TAPRESEARCH_ENTRY_URL: 'https://www.tapresearch.com/x' }), /together/);
     assert.throws(() => loadConfig({ TAPRESEARCH_ENTRY_URL: 'https://evil.example/redirect', TAPRESEARCH_API_SECRET: 's' }), /Hosted Link/);
+    assert.throws(() => loadConfig({ AYET_ADSLOT_ID: 'https://surveys.ayet.io/x', AYET_API_KEY: 'k' }), /AdSlot/);
+    assert.throws(() => loadConfig({ PRIMEEARN_APP_ID: 'a&b', PRIMEEARN_SALT: 's' }), /App ID/);
+    assert.throws(() => loadConfig({ PRIMEEARN_APP_ID: 'abc' }), /together/);
   });
 
   it('gives each company a different random id and nothing else', async () => {
@@ -102,6 +112,8 @@ describe('survey companies: who sees which', () => {
     const trUrl = await wall(h, m.auth, 'theoremreach');
     const ibUrl = await wall(h, m.auth, 'inbrain');
     const blUrl = await wall(h, m.auth, 'bitlabs');
+    const ayUrl = await wall(h, m.auth, 'ayet');
+    const peUrl = await wall(h, m.auth, 'primeearn');
 
     assert.equal(`${tapUrl.origin}${tapUrl.pathname}`, KEYS.tapresearch.entryUrl);
     assert.deepEqual([...tapUrl.searchParams.keys()], ['uid']);
@@ -111,8 +123,21 @@ describe('survey companies: who sees which', () => {
     assert.equal(ibUrl.origin, 'https://www.surveyb.in');
     assert.deepEqual([...ibUrl.searchParams.keys()], ['params', 'app_uid', 'sig']);
 
-    const ids = [tapUrl.searchParams.get('uid')!, trUrl.searchParams.get('user_id')!, ibUrl.searchParams.get('app_uid')!, blUrl.searchParams.get('uid')!];
-    assert.equal(new Set(ids).size, 4, 'the companies cannot link the member between them');
+    assert.equal(`${ayUrl.origin}${ayUrl.pathname}`, 'https://surveys.ayet.io/surveys');
+    assert.deepEqual([...ayUrl.searchParams.keys()], ['adSlot', 'external_identifier']);
+    assert.equal(ayUrl.searchParams.get('adSlot'), KEYS.ayet.adSlotId);
+    assert.equal(`${peUrl.origin}${peUrl.pathname}`, 'https://monetize.primeearn.com/');
+    assert.deepEqual([...peUrl.searchParams.keys()], ['app', 'uuid'], 'no advertising id, age, gender or postcode');
+
+    const ids = [
+      tapUrl.searchParams.get('uid')!,
+      trUrl.searchParams.get('user_id')!,
+      ibUrl.searchParams.get('app_uid')!,
+      blUrl.searchParams.get('uid')!,
+      ayUrl.searchParams.get('external_identifier')!,
+      peUrl.searchParams.get('uuid')!,
+    ];
+    assert.equal(new Set(ids).size, 6, 'the companies cannot link the member between them');
     for (const id of ids) {
       assert.match(id, /^[0-9a-f-]{36}$/);
       assert.ok(!id.includes(m.memberId));
@@ -265,6 +290,114 @@ describe('inBrain', () => {
   });
 });
 
+describe('ayeT-Studios', () => {
+  /** ayeT calling BOLT: a GET whose parameters are signed in a header. */
+  const ayet = (h: H, params: Record<string, string>, key = KEYS.ayet.apiKey) => {
+    const query = new URLSearchParams(params).toString();
+    return h.app.inject({ method: 'GET', url: `/v1/rewards/ayet?${query}`, headers: { 'x-ayetstudios-security-hash': ayetCallbackHash(query, key) } });
+  };
+  const paid = (h: H, uid: string, tx: string, usd: string, more: Record<string, string> = {}) =>
+    ayet(h, { uid, tx, usd, chargeback: '0', survey: '1', ...more });
+
+  it("checks signatures the way ayeT's own example does", () => {
+    // The worked example in ayeT-Studios' documentation: parameters in any order, sorted before hashing.
+    const query = 'transaction_id=8ee08f32ae611231b0a49d1bd66e9bf193132561&amount=0.10&payout=1.50&user_id=testuser123456&click_id=1234abcd5678021&offer_name=TEST+OFFER';
+    const key = '9f2228fea0d8e7ce10b2ac36053db14c';
+    assert.equal(ayetCallbackHash(query, key), '62a32725866780ada1dec3d62232645f2801e05a91df7b0202e9b780f804f04b');
+    assert.equal(verifyAyetCallback(query, '62A32725866780ADA1DEC3D62232645F2801E05A91DF7B0202E9B780F804F04B', key)?.get('user_id'), 'testuser123456');
+    assert.equal(verifyAyetCallback(query.replace('payout=1.50', 'payout=9.50'), '62a32725866780ada1dec3d62232645f2801e05a91df7b0202e9b780f804f04b', key), null);
+    assert.equal(verifyAyetCallback(query, undefined, key), null, 'unsigned');
+  });
+
+  it('pays data for what ayeT pays for a survey, once; never for an offer', async () => {
+    const h = all();
+    const m = await h.join(16);
+    const uid = (await wall(h, m.auth, 'ayet')).searchParams.get('external_identifier')!;
+    const before = (await me(h, m.auth)).bucketMb;
+
+    const res = await paid(h, uid, 'a1b2', '1.00');
+    assert.equal(res.statusCode, 200, res.body);
+    assert.deepEqual(res.json(), { outcome: 'credited', mb: 373 });
+    assert.equal((await paid(h, uid, 'a1b2', '1.00')).json().outcome, 'duplicate');
+    assert.deepEqual((await paid(h, uid, 'a1b3', '1.00', { survey: '0' })).json(), { outcome: 'ignored', mb: 0 }, 'BOLT shows surveys only');
+    assert.equal((await me(h, m.auth)).bucketMb, before + 373);
+
+    assert.equal((await ayet(h, { uid, tx: 'a1b4', usd: '1.00', survey: '1' }, 'not-the-key')).statusCode, 403);
+    assert.equal((await h.app.inject({ method: 'GET', url: `/v1/rewards/ayet?uid=${uid}&tx=a1b5&usd=1&survey=1` })).statusCode, 403);
+    assert.equal((await paid(h, uid, 'a1b6', '50')).statusCode, 422);
+    assert.equal((await harness().app.inject({ method: 'GET', url: '/v1/rewards/ayet?uid=x' })).statusCode, 404);
+  });
+
+  it('takes a charged-back survey back; a chargeback for something never paid costs nothing', async () => {
+    const h = all();
+    const m = await h.join(20);
+    const uid = (await wall(h, m.auth, 'ayet')).searchParams.get('external_identifier')!;
+    await paid(h, uid, 'c0ffee', '1.00');
+    assert.deepEqual((await paid(h, uid, 'r-c0ffee', '-1.00', { chargeback: '1' })).json(), { outcome: 'taken_back', mb: 373 });
+    assert.equal((await paid(h, uid, 'r-c0ffee', '-1.00', { chargeback: '1' })).json().outcome, 'duplicate');
+    assert.equal((await me(h, m.auth)).surveys.owedMb, 373);
+    assert.deepEqual((await paid(h, uid, 'r-beef', '-1.00', { chargeback: '1' })).json(), { outcome: 'nothing_to_take_back', mb: 0 });
+    assert.deepEqual((await paid(h, uid, 'beef', '1.00')).json(), { outcome: 'already_reversed', mb: 0 });
+    assert.equal((await me(h, m.auth)).surveys.owedMb, 373);
+  });
+});
+
+describe('Prime Surveys (Prime Earn)', () => {
+  /** Prime Earn calling BOLT: the whole URL is hashed with the salt, `hash` last. */
+  function prime(h: H, params: Record<string, string>, salt = KEYS.primeearn.salt) {
+    const signed = signPrimeEarnUrl(`${h.config.publicBaseUrl}/v1/rewards/primeearn?${new URLSearchParams(params)}`, salt);
+    return h.app.inject({ method: 'GET', url: signed.slice(h.config.publicBaseUrl.length) });
+  }
+  const postback = (h: H, user: string, tx: string, usd: string, type: string, more: Record<string, string> = {}) => prime(h, { user, tx, usd, type, ...more });
+
+  it('checks the hash Prime Earn appends: SHA-1 of the URL with the salt after it', () => {
+    // Prime Earn's own example, in its documentation.
+    const url = 'https://your-server.com/reward?user=abc&reward=100&tx_id=xyz';
+    const hash = createHash('sha1').update(url + 'your_salt_value').digest('hex');
+    assert.equal(verifyPrimeEarnUrl(`${url}&hash=${hash}`, 'your_salt_value')?.get('tx_id'), 'xyz');
+    assert.equal(verifyPrimeEarnUrl(`${url.replace('reward=100', 'reward=900')}&hash=${hash}`, 'your_salt_value'), null);
+    assert.equal(verifyPrimeEarnUrl(`${url}&hash=${hash}`, 'other'), null);
+    assert.equal(verifyPrimeEarnUrl(url, 'your_salt_value'), null, 'unsigned');
+  });
+
+  it('is for adults only until Prime confirms an age for the Netherlands', async () => {
+    const h = all();
+    const teen = await h.join(17);
+    assert.equal((await open(h, teen.auth, 'primeearn')).statusCode, 403);
+  });
+
+  it('pays data for finished surveys, screen-outs and bonuses Prime pays for, once', async () => {
+    const h = all();
+    const m = await h.join(30);
+    const uid = (await wall(h, m.auth, 'primeearn')).searchParams.get('uuid')!;
+    const before = (await me(h, m.auth)).bucketMb;
+
+    const done = await postback(h, uid, 'pe-1', '1.00', '1');
+    assert.equal(done.statusCode, 200, done.body);
+    assert.deepEqual(done.json(), { outcome: 'credited', mb: 373 });
+    assert.equal((await postback(h, uid, 'pe-1', '1.00', '1')).json().outcome, 'duplicate');
+    assert.equal((await postback(h, uid, 'pe-2', '0.05', '2')).json().outcome, 'credited', 'a screen-out Prime pays for');
+    assert.deepEqual((await postback(h, uid, 'pe-3', '0', '2')).json(), { outcome: 'nothing_paid', mb: 0 });
+    assert.deepEqual((await postback(h, uid, 'pe-4', '1.00', '9')).json(), { outcome: 'ignored', mb: 0 }, 'an unknown type');
+    assert.ok((await me(h, m.auth)).bucketMb > before + 373);
+
+    assert.equal((await prime(h, { user: uid, tx: 'pe-5', usd: '1', type: '1' }, 'not-the-salt')).statusCode, 403);
+    assert.equal((await h.app.inject({ method: 'GET', url: `/v1/rewards/primeearn?user=${uid}&tx=pe-6&usd=1&type=1` })).statusCode, 403);
+    assert.equal((await postback(h, uid, 'pe-7', '25', '1')).statusCode, 422);
+  });
+
+  it('takes a reconciled survey back', async () => {
+    const h = all();
+    const m = await h.join(30);
+    const uid = (await wall(h, m.auth, 'primeearn')).searchParams.get('uuid')!;
+    await postback(h, uid, '0b5e-1', '1.00', '1');
+    const back = await postback(h, uid, '0b5e-2', '-1.00', '4', { reconciled_tx_id: '0b5e-1' });
+    assert.deepEqual(back.json(), { outcome: 'taken_back', mb: 373 });
+    assert.equal((await postback(h, uid, '0b5e-3', '-1.00', '4', { reconciled_tx_id: '0b5e-1' })).json().outcome, 'already_reversed');
+    assert.equal((await me(h, m.auth)).surveys.owedMb, 373);
+  });
+});
+
 describe('leaving surveys with several companies', () => {
   const deletions = async (h: H) => (await h.app.inject({ method: 'GET', url: '/admin/api/survey-deletions', headers: STAFF })).json();
 
@@ -274,18 +407,22 @@ describe('leaving surveys with several companies', () => {
     const bitlabsUid = (await wall(h, m.auth, 'bitlabs')).searchParams.get('uid')!;
     const tapUid = (await wall(h, m.auth, 'tapresearch')).searchParams.get('uid')!;
     const inbrainUid = (await wall(h, m.auth, 'inbrain')).searchParams.get('app_uid')!;
+    const ayetUid = (await wall(h, m.auth, 'ayet')).searchParams.get('external_identifier')!;
     assert.deepEqual(await deletions(h), []);
 
     const off = await h.app.inject({ method: 'DELETE', url: '/v1/me/surveys', headers: m.auth });
     assert.equal(off.json().surveys.on, false);
     assert.deepEqual(h.surveys.deleted, [bitlabsUid], 'BitLabs deletes through its API');
     const due = await deletions(h);
-    assert.deepEqual(due.map((d: { company: string; uid: string }) => [d.company, d.uid]).sort(), [['TapResearch', tapUid], ['inBrain', inbrainUid]].sort());
+    assert.deepEqual(
+      due.map((d: { company: string; uid: string; contact: string }) => [d.company, d.uid, d.contact]).sort(),
+      [['TapResearch', tapUid, 'developers@tapresearch.com'], ['inBrain', inbrainUid, 'your inBrain account manager'], ['ayeT-Studios', ayetUid, 'privacy@ayetstudios.com']].sort(),
+    );
     assert.ok(!JSON.stringify(due).includes(m.memberId), 'staff see the random id, not who the member is');
 
     assert.equal((await h.app.inject({ method: 'GET', url: '/admin/api/survey-deletions' })).statusCode, 401);
     const sent = await h.app.inject({ method: 'POST', url: `/admin/api/survey-deletions/${tapUid}/sent`, headers: STAFF });
-    assert.deepEqual(sent.json().map((d: { uid: string }) => d.uid), [inbrainUid]);
+    assert.deepEqual(sent.json().map((d: { uid: string }) => d.uid).sort(), [inbrainUid, ayetUid].sort());
     assert.equal((await h.app.inject({ method: 'POST', url: `/admin/api/survey-deletions/${tapUid}/sent`, headers: STAFF })).statusCode, 404, 'once');
     assert.equal((await h.app.inject({ method: 'POST', url: `/admin/api/survey-deletions/${bitlabsUid}/sent`, headers: STAFF })).statusCode, 404);
 

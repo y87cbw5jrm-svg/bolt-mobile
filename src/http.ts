@@ -372,6 +372,16 @@ export function buildApp(
   // TheoremReach reward callbacks. Signed over the whole URL, like BitLabs': it must start with PUBLIC_BASE_URL.
   app.get('/v1/rewards/theoremreach', async (req) => bolt.handleTheoremReachCallback(`${config.publicBaseUrl}${req.raw.url ?? ''}`));
 
+  // ayeT-Studios Surveywall callbacks: the signature is in a header and covers every query parameter.
+  app.get('/v1/rewards/ayet', async (req) => {
+    const url = req.raw.url ?? '';
+    const q = url.indexOf('?');
+    return bolt.handleAyetCallback(q < 0 ? '' : url.slice(q + 1), req.headers['x-ayetstudios-security-hash']);
+  });
+
+  // Prime Surveys postbacks. Signed over the whole URL, like BitLabs': it must start with PUBLIC_BASE_URL.
+  app.get('/v1/rewards/primeearn', async (req) => bolt.handlePrimeEarnPostback(`${config.publicBaseUrl}${req.raw.url ?? ''}`));
+
   // inBrain callbacks: a JSON POST, signed inside the body.
   app.post('/v1/rewards/inbrain', async (req) => {
     const body = req.body;

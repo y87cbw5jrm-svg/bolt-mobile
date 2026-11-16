@@ -40,8 +40,8 @@ There is no "barred" profile in the code. `decideProfile` in `src/core/policy.ts
   | Google's child (under 16) or teen (16, 17) treatment | under 18 | Under the age of consent Google may not ask for consent; the treatment also keeps Google's alcohol and gambling ads from minors |
 
   Tobacco and e-cigarettes can't be advertised to anyone (Tabaks- en rookwarenwet). Each campaign has a category from a fixed list (`CATEGORY_MIN_AGE`); only those above carry an age, a campaign can raise its own minimum age but never go below its category's, and any other category is refused by the console and never shown. The same rules cover messages, polls and sponsored weeks. The Dutch food advertising code only restricts ads aimed at children of 12 and under, younger than BOLT's members.
-- **Surveys pay for their own data, and a rejected one is paid back.** Opt-in rewarded surveys come from survey companies (BitLabs, TapResearch, TheoremReach, inBrain; see "Survey companies" below). A member sees a company only when BOLT has its keys and the member is old enough for it: never under 16 (`SURVEY_MIN_AGE`, never lower), and from 18 where the company's own rule asks more. The app says who runs the surveys and what they see before the member opens one; a company gets a random id for the member only when the member opens that company. Each company pays BOLT per finished survey through a signed callback carrying the dollar amount; BOLT counts each dollar as `SURVEY_EUR_CENTS_PER_USD` (80) euro cents, deliberately below the real rate because the companies pay one to three months later, and the data is what that pays for after the margin ($1.00 → 373 MB at the default costs). No callback can pay more than $20 for one survey. A company can take a payment back (BitLabs at any time, 95% within 30 days, its docs say; TapResearch within 90 days). Data already on the line can't be taken off it, so the member owes it and their next data pays it back first, like data used past the 32 kbit/s reserve; until then it's a shared cost the margin covers. After `SURVEY_REVERSAL_LIMIT` (3) take-backs, counted over all companies together, surveys stop for that member for good, and they also stop while BitLabs bans or reviews the member.
-- **Ad and survey networks pay later, without a guarantee.** AdMob pays around the 21st of the next month, BitLabs 30 days after the month ends (from $100), TheoremReach 60 days after (from $50) and TapResearch about 90 days after; all can deduct invalid traffic afterwards. BOLT gives the data straight away and doesn't limit what they owe: their terms can't be negotiated, Google rarely fails to pay, and the realistic loss (deductions for fraud) is kept small by the one-time ad tickets, the daily caps and the poll checks. The margin covers what is deducted.
+- **Surveys pay for their own data, and a rejected one is paid back.** Opt-in rewarded surveys come from survey companies (BitLabs, TapResearch, ayeT-Studios, TheoremReach, inBrain, Prime Surveys; see "Survey companies" below). A member sees a company only when BOLT has its keys and the member is old enough for it: never under 16 (`SURVEY_MIN_AGE`, never lower), and from 18 where the company's own rule asks more. The app says who runs the surveys and what they see before the member opens one; a company gets a random id for the member only when the member opens that company. Each company pays BOLT per finished survey through a signed callback carrying the dollar amount; BOLT counts each dollar as `SURVEY_EUR_CENTS_PER_USD` (80) euro cents, deliberately below the real rate because the companies pay one to three months later, and the data is what that pays for after the margin ($1.00 → 373 MB at the default costs). No callback can pay more than $20 for one survey. A company can take a payment back (BitLabs at any time, 95% within 30 days, its docs say; TapResearch within 90 days). Data already on the line can't be taken off it, so the member owes it and their next data pays it back first, like data used past the 32 kbit/s reserve; until then it's a shared cost the margin covers. After `SURVEY_REVERSAL_LIMIT` (3) take-backs, counted over all companies together, surveys stop for that member for good, and they also stop while BitLabs bans or reviews the member.
+- **Ad and survey networks pay later, without a guarantee.** AdMob pays around the 21st of the next month, BitLabs and ayeT-Studios 30 days after the month ends (from $100), TheoremReach 60 days after (from $50) and TapResearch about 90 days after; all can deduct invalid traffic afterwards. BOLT gives the data straight away and doesn't limit what they owe: their terms can't be negotiated, Google rarely fails to pay, and the realistic loss (deductions for fraud) is kept small by the one-time ad tickets, the daily caps and the poll checks. The margin covers what is deducted.
 - **A fee for getting money early is a cost of that money, not of BOLT.** If BOLT has sponsor invoices paid now by a factoring company, AdMob earnings advanced by a lender, or a survey network's faster payout, set its fee (`SPONSOR_ADVANCE_FEE_PERCENT`, `ADMOB_ADVANCE_FEE_PERCENT`, `SURVEY_ADVANCE_FEE_PERCENT`, e.g. `1.55`). It comes off before the margin: data is sized from what BOLT actually receives, the ledger counts that, and the lowest campaign prices go up to match, so BOLT's margin stays whole. With a 5% survey fee a $1.00 survey gives 354 MB instead of 373. What sponsors owe is still counted in full, since they owe the full amount (to BOLT, or to whoever paid early). The sponsor limit below stays: lift it only for invoices sold without recourse, where the factoring company carries the risk of non-payment.
 - **A sponsor can owe at most `UNPAID_CAMPAIGN_LIMIT_CENTS` (€500) per campaign.** Sponsors are invoiced after their campaign runs (the report's CSV is the invoice basis). What a campaign earned less what staff recorded as paid is what its sponsor owes; at the limit the campaign waits ("awaiting payment", also in the sponsor portal) until staff record a payment in the console, then it runs again by itself. So the most BOLT can lose on a campaign whose sponsor never pays is the limit. Asking for payment up front is still the safest.
 - **Sponsored weeks** must be priced to pay for their data after the margin: at least €2.15 per GB per member at those costs. 1 GB for €2.50 works; 5 GB for €3 doesn't.
@@ -183,7 +183,7 @@ Member app (header `Authorization: Bearer <token from signup>`):
 | `POST` | `/v1/me/offers/:campaignId/claim` | Join a sponsored week: starts a view of the brand's message, completed like any other |
 | `POST` | `/v1/me/premium` | Start premium. Returns a checkout URL and who pays |
 | `DELETE` | `/v1/me/premium` | Cancel premium. It runs to the end of the paid month |
-| `POST` | `/v1/me/surveys/:company` | Open one company's surveys (`bitlabs`, `tapresearch`, `theoremreach`, `inbrain`): turns surveys on and returns that company's survey wall link, with the member's random id for that company. Refused when the member is too young for it. The companies a member may open are in `surveys.companies` of `GET /v1/me` |
+| `POST` | `/v1/me/surveys/:company` | Open one company's surveys (`bitlabs`, `tapresearch`, `ayet`, `theoremreach`, `inbrain`, `primeearn`): turns surveys on and returns that company's survey wall link, with the member's random id for that company. Refused when the member is too young for it. The companies a member may open are in `surveys.companies` of `GET /v1/me` |
 | `DELETE` | `/v1/me/surveys` | Turn surveys off. Every company the member opened is asked to delete its profile of them; turning surveys on again uses new ids |
 | `POST` | `/v1/me/parent-link` | Under 16: a link for a parent (`/parent#<token>`) to share from the app. Refused once a parent agreed, so the parent's link keeps working |
 
@@ -218,6 +218,8 @@ Survey companies (each callback is signed by the company with a secret only it a
 | `GET` | `/v1/rewards/bitlabs/ban` | BitLabs ban callback: `…/v1/rewards/bitlabs/ban?uid=[%USER:UID%]&type=[%BAN:TYPE%]&status=[%BAN:STATUS%]` |
 | `GET` | `/v1/rewards/tapresearch` | TapResearch reward postback (HMAC-MD5 over the query string). Set it as `…/v1/rewards/tapresearch`; TapResearch adds the parameters itself. BOLT credits `revenue` (dollars) once per `cpid`; a later postback with `status=Rejected` takes it back |
 | `GET` | `/v1/rewards/theoremreach` | TheoremReach reward callback (HMAC-SHA1 over the whole URL). Set it as `…/v1/rewards/theoremreach?uid={user_id}&tx={tx_id}&usd={reward_amount_in_dollars}` and switch on "Include Reversals In Reward Callback". Test callbacks (`debug=true`) are never credited |
+| `GET` | `/v1/rewards/ayet` | ayeT-Studios Surveywall callback (HMAC-SHA256 in the `X-Ayetstudios-Security-Hash` header). Set it as `…/v1/rewards/ayet?uid={external_identifier}&tx={transaction_id}&usd={payout_usd}&chargeback={is_chargeback}&survey={is_survey}`, with no other macros (not `{ip}` or `{advertising_id}`). Only survey conversions are credited |
+| `GET` | `/v1/rewards/primeearn` | Prime Surveys postback (SHA-1 of the whole URL with the salt). Set it as `…/v1/rewards/primeearn?user={user}&tx={tx_id}&usd={payout}&type={type}`; Prime Earn adds `hash` itself. Types 1–3 are paid, 4 takes a payment back |
 | `POST` | `/v1/rewards/inbrain` | inBrain callback, a JSON body (MD5 of member id, reward id and the callback secret). Set it as `…/v1/rewards/inbrain`. BOLT credits `RevenueAmount` (dollars) once per `RewardId`; test surveys (`IsTest`) are never credited |
 
 Payment provider:
@@ -236,41 +238,56 @@ Internal (header `Authorization: Bearer $INTERNAL_TOKEN`), for the payment and n
 
 ## Survey companies
 
-BOLT's own polls come from sponsors. Surveys come from survey companies: the member answers on the company's own survey wall, and the company pays BOLT per finished survey. Four are built in. Each is off until its keys are set, and each member only sees the companies whose age rule they meet.
+BOLT's own polls come from sponsors. Surveys come from survey companies: the member answers on the company's own survey wall, and the company pays BOLT per finished survey. Six are built in, from the United States, Germany and Sweden. Each is off until its keys are set, and each member only sees the companies whose age rule they meet.
 
-| Company | Shown from | Why that age | Pays BOLT | Takes payments back | Deleting a member's profile |
-| --- | --- | --- | --- | --- | --- |
-| BitLabs (Prodege) | 16 | Its terms: 13, or the higher minimum the law sets where the member lives | 30 days after the month, from $100 | Yes, a signed callback | Through its API, automatically |
-| TapResearch | 16 | Its FAQ: "We do not allow children under 16 years old to use our service" | About 90 days after the month | Yes, a postback with `status=Rejected` | On request (staff console) |
-| TheoremReach | 18 | Its privacy policy: not for under-16s outside the United States, and under 18 only "with the permission and in the presence of a parent or guardian", which BOLT can't check | 60 days after the month, from $50 | Yes, a callback with `reversal=true` | On request (staff console) |
-| inBrain | 18 | No minimum age in its public documents, so adults only until inBrain confirms one | Not in its public documents | No callback for it in its documents | On request (staff console) |
+| Company | Based in | Shown from | Why that age | Pays BOLT | Takes payments back | Deleting a member's profile |
+| --- | --- | --- | --- | --- | --- | --- |
+| BitLabs (Prodege) | Germany; owner in the United States | 16 | Its terms: 13, or the higher minimum the law sets where the member lives | 30 days after the month, from $100 | Yes, a signed callback | Through its API, automatically |
+| TapResearch | United States | 16 | Its FAQ: "We do not allow children under 16 years old to use our service" | About 90 days after the month | Yes, a postback with `status=Rejected` | On request (staff console) |
+| ayeT-Studios | Germany (Hannover) | 16 | Its privacy policy: "Our Services are not directed to children under 16 years of age" | 30 days after the month, from $100 | Yes, a callback with `is_chargeback=1` | On request (staff console) |
+| TheoremReach | United States | 18 | Its privacy policy: not for under-16s outside the United States, and under 18 only "with the permission and in the presence of a parent or guardian", which BOLT can't check | 60 days after the month, from $50 | Yes, a callback with `reversal=true` | On request (staff console) |
+| inBrain | United States | 18 | No minimum age in its public documents, so adults only until inBrain confirms one | Not in its public documents | No callback for it in its documents | On request (staff console) |
+| Prime Surveys (Prime Insights AB) | Sweden | 18 | Its only published privacy policy is for United States residents (no under-16s there); nothing for the EU, so adults only until it confirms an age in writing | From $50; timing not in its public documents | Yes, a postback with `type=4` | On request (staff console) |
 
 Two rules decide who sees what, and the stricter one wins:
 
 1. **Dutch law and the research industry's code.** From 16 a young person can consent to online research themselves; under 16 a parent has to (GDPR art. 8, UAVG art. 5, Gedragscode Data & Insights Network 2023 art. 7.3). BOLT shows no company's surveys under 16, whatever a setting says.
-2. **The company's own minimum age.** `<COMPANY>_MIN_AGE` can raise it. It can lower TheoremReach's or inBrain's 18 to 16, which is only right once that company has confirmed in writing that 16- and 17-year-olds in the Netherlands may take part on their own.
+2. **The company's own minimum age.** `<COMPANY>_MIN_AGE` can raise it. It can lower an 18 to 16, which is only right once that company has confirmed in writing that 16- and 17-year-olds in the Netherlands may take part on their own.
 
 What every company gets from BOLT is one random id per member, different for each company and replaced when the member turns surveys on again: never the member id, number, birth date, gender or advertising id. TheoremReach's link also carries a random id per visit. What the company sees on its own (the phone's internet address, its own profile questions) is in SECURITY.md under Known limits.
 
+**Data leaving the EU.** A random id is still personal data under the GDPR, so giving it to a company outside the EU needs a legal basis for the transfer (GDPR chapter V). On the official EU-US Data Privacy Framework list (`dataprivacyframework.gov`, checked 16 November 2026):
+
+| Company | On the list | What the transfer needs |
+| --- | --- | --- |
+| TapResearch | Yes, active | The listing is enough; check it is still active before going live |
+| BitLabs | Its owner Prodege: yes, active. BitLabs itself is in Germany | Nothing extra if BOLT contracts with the German company |
+| TheoremReach | No | The EU standard contractual clauses, signed with it |
+| inBrain | No | The EU standard contractual clauses, signed with it |
+| ayeT-Studios, Prime Surveys | In the EU | Nothing extra |
+
 Before switching a company on:
 
-- Get in writing that members of 16 and 17 in the Netherlands may take part on their own (BitLabs, TapResearch), and that mobile data is an accepted reward: these companies' terms are written for apps that pay in points or coins.
-- Sign a data processing agreement with it.
+- Get in writing that mobile data is an accepted reward: these companies' terms are written for apps that pay in points or coins (ayeT-Studios' publisher terms already allow "premium services within the Publisher Property"). From BitLabs, TapResearch and ayeT-Studios, also get in writing that members of 16 and 17 in the Netherlands may take part on their own.
+- Sign a data agreement with it, with the standard contractual clauses for TheoremReach and inBrain. From Prime Surveys, also get its privacy notice for people in the EU: the GDPR requires one, and none is published.
 - Set the callback from the API table in its dashboard and run its callback test. In the company's dashboard, show surveys only, and set the reward shown to members to megabytes at the rate BOLT uses ($1.00 → 373 MB at the default costs), so the wall doesn't promise more than BOLT gives.
-- TheoremReach: switch on "Include Reversals In Reward Callback".
+- TheoremReach: switch on "Include Reversals In Reward Callback". ayeT-Studios: use a Website placement with a Web Surveywall AdSlot, and enable reversal callbacks.
 
 Looked at and left out, with the reason:
 
 | Company | Why not |
 | --- | --- |
+| Peanut Labs (Dynata) | Its publisher documentation is offline and its website doesn't answer, so its current rules can't be checked; its EU-US Data Privacy Framework listing (under Research Now) has lapsed |
+| Pureprofile | Registering a member needs their first and last name and date of birth, which BOLT doesn't give anyone |
 | CPX Research | Its postback specification isn't public, minors need a guardian's consent, and its terms require the reward to be a virtual currency |
 | RapidoReach | Its publisher rules and documentation couldn't be read without an account |
-| Pollfish | Same owner as BitLabs (Prodege), and only available as an SDK inside the app |
+| Pollfish | Same owner as BitLabs (Prodege), only available as an SDK inside the app, and its own Data Privacy Framework listing has lapsed |
 | PureSpectrum | Vets each partner before giving access; nothing to build against yet |
 | Toluna | Needs the member's exact birth date and gender, which BOLT doesn't give anyone |
 | Cint | Needs a hashed email address and the phone's advertising id, which BOLT doesn't give anyone |
+| Dutch panels (YouGov, GfK, PanelClix, Bilendi/Maximiles, Norstat) | They recruit their own members directly and offer no integration for apps, so BOLT can't reward their surveys with data. A partnership would be a business deal with each |
 
-Sources: `dashboard.bitlabs.ai/termsOfService`, `developer.bitlabs.ai/docs`; `tapresearch.com/publisher-monetization-faq`, `supply-docs.tapresearch.com/docs/3.x/hosted-link`; `info.theoremreach.com/privacy-policy`, `theoremreach.com/docs/routers`; `docs.inbrain.ai/docs/survey-link`. Read in November 2026: check them again before going live, since terms change.
+Sources: `dashboard.bitlabs.ai/termsOfService`, `developer.bitlabs.ai/docs`; `tapresearch.com/publisher-monetization-faq`, `supply-docs.tapresearch.com/docs/3.x/hosted-link`; `info.theoremreach.com/privacy-policy`, `theoremreach.com/docs/routers`; `docs.inbrain.ai/docs/survey-link`; `ayetstudios.com/privacy`, `ayetstudios.com/publisher-terms`, `ayetstudios.com/imprint`, `docs.ayetstudios.com` (Surveywall); `primeearn.com/privacy-policy`, `docs.primeearn.com` (Surveys); `developers.pureprofile.com/partner/registration`; `dataprivacyframework.gov`. Read in November 2026: check them again before going live, since terms change.
 
 ## Staff console
 
@@ -288,7 +305,7 @@ npm run staff -- disable stf_...        # her token stops working at once
 - **Sponsors**: create a login for an advertiser (the token is shown once) or disable one.
 - **Members**: find a member by BOLT number or id; see their plan, orders, passkeys, data earned and history.
 - **Refunds**: refund duplicate eSIM payments through the payment provider.
-- **Surveys**: deletion requests to forward. When a member turns surveys off or deletes their account, BitLabs is asked automatically; TapResearch, TheoremReach and inBrain have no way to ask automatically, so the console lists the random id to send each company, and staff mark it as sent.
+- **Surveys**: deletion requests to forward. When a member turns surveys off or deletes their account, BitLabs is asked automatically; the other companies have no way to ask automatically, so the console lists the random id to send each company, and staff mark it as sent.
 - **Audit**: who on the staff searched or opened which member, refunded what, or changed which campaign or sponsor login. Searched phone numbers are not stored, only the members found.
 
 The console calls `/admin/api/*` with the same token: `me`, `audit`, `dashboard`, `free-plan`, `campaigns` (GET, POST, PATCH), `campaigns/:id/report` and `report.csv`, `campaigns/:id/payments` (POST), `sponsors` (GET, POST, `:id/disable`), `members?q=`, `members/:id`, `refunds`, `orders/:id/refund`, `survey-deletions` (GET, `:uid/sent`).

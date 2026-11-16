@@ -512,7 +512,6 @@
 
   // ---------------------------------------------------------------- surveys
   // Survey companies without an API for deleting a member's profile: staff forward each request and mark it sent.
-  var surveyContacts = { tapresearch: 'developers@tapresearch.com', theoremreach: 'privacy@theoremreach.com', inbrain: 'your inBrain account manager' };
   function surveys() {
     api('/admin/api/survey-deletions').then(function (list) {
       main.innerHTML =
@@ -521,7 +520,7 @@
         'The id is random: it does not say who the member is, and the company knows no other id of theirs.</p>' +
         (list.length ? '<table><thead><tr><th>Company</th><th>Id to delete</th><th>Since</th><th>Ask</th><th></th></tr></thead><tbody>' +
           list.map(function (r) {
-            return '<tr><td>' + esc(r.company) + '</td><td class="mono">' + esc(r.uid) + '</td><td>' + day(r.since) + '</td><td>' + esc(surveyContacts[r.provider] || '') +
+            return '<tr><td>' + esc(r.company) + '</td><td class="mono">' + esc(r.uid) + '</td><td>' + day(r.since) + '</td><td>' + esc(r.contact || '') +
               '</td><td><button class="btn ghost" data-sent="' + esc(r.uid) + '">Mark as sent</button></td></tr>';
           }).join('') + '</tbody></table>'
           : '<p>Nothing to send.</p>');

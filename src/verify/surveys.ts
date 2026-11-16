@@ -89,3 +89,49 @@ export function verifyInBrainCallback(body: { Sig?: unknown; PanelistId?: unknow
 export function inBrainPanelistSig(userId: string, panelistSecret: string): string {
   return base64Url(createHmac('sha256', panelistSecret).update(userId).digest());
 }
+
+// ------------------------------------------------------------------ ayeT-Studios
+
+/**
+ * The signature ayeT-Studios sends in the X-Ayetstudios-Security-Hash header of a callback: the hex HMAC-SHA256,
+ * keyed with the publisher API key, of all the callback's query parameters sorted by name and URL-encoded again
+ * (a space as +).
+ *
+ * https://docs.ayetstudios.com/v/product-docs/callbacks-and-testing/callback-verification/hmac-security-hash-optional
+ */
+export function ayetCallbackHash(rawQuery: string, apiKey: string): string {
+  const params = [...new URLSearchParams(rawQuery).entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return createHmac('sha256', apiKey).update(new URLSearchParams(params).toString()).digest('hex');
+}
+
+/** Check an ayeT-Studios callback. Returns its parameters, or null if the signature is missing or wrong. */
+export function verifyAyetCallback(rawQuery: string, headerHash: unknown, apiKey: string): URLSearchParams | null {
+  if (typeof headerHash !== 'string' || !apiKey) return null;
+  return sameText(ayetCallbackHash(rawQuery, apiKey), headerHash.toLowerCase()) ? new URLSearchParams(rawQuery) : null;
+}
+
+// ------------------------------------------------------------------ Prime Surveys (PrimeEarn)
+
+/**
+ * Check a Prime Surveys postback. Prime Earn appends `hash`: the hex SHA-1 of the whole postback URL before it
+ * with the salt from its dashboard appended. A plain hash, not an HMAC: SHA-1 is all Prime Earn offers (its docs
+ * call it legacy), and with the salt at the end it can't be extended to sign a changed URL. Returns the query
+ * parameters of the signed part, or null if the signature is missing or wrong.
+ *
+ * https://docs.primeearn.com/surveys/faq (Postback Hash Verification & Security)
+ */
+export function verifyPrimeEarnUrl(url: string, salt: string): URLSearchParams | null {
+  const at = url.lastIndexOf('&hash=');
+  if (at < 0 || !salt) return null;
+  const signed = url.slice(0, at);
+  const given = url.slice(at + '&hash='.length).toLowerCase();
+  const expected = createHash('sha1').update(signed + salt).digest('hex');
+  if (!sameText(expected, given)) return null;
+  const q = signed.indexOf('?');
+  return new URLSearchParams(q < 0 ? '' : signed.slice(q + 1));
+}
+
+/** Sign a URL the way Prime Earn does. For tests and for checking a set-up by hand. */
+export function signPrimeEarnUrl(url: string, salt: string): string {
+  return `${url}&hash=${createHash('sha1').update(url + salt).digest('hex')}`;
+}

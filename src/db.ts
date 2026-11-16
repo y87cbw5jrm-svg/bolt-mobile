@@ -100,7 +100,7 @@ CREATE INDEX IF NOT EXISTS ad_tickets_member ON ad_tickets (member_id, created_a
 CREATE TABLE IF NOT EXISTS survey_ids (
   uid          TEXT PRIMARY KEY,
   member_id    TEXT NOT NULL REFERENCES members(id),
-  provider     TEXT NOT NULL CHECK (provider IN ('bitlabs', 'tapresearch', 'theoremreach', 'inbrain')),
+  provider     TEXT NOT NULL CHECK (provider IN ('bitlabs', 'tapresearch', 'theoremreach', 'inbrain', 'ayet', 'primeearn')),
   created_at   TEXT NOT NULL,
   forget_at    TEXT,
   forgotten_at TEXT
@@ -334,7 +334,7 @@ CREATE TABLE IF NOT EXISTS events (
 `;
 
 /** Bump when SCHEMA changes in a way CREATE TABLE IF NOT EXISTS can't apply to an existing file. */
-const SCHEMA_VERSION = 29;
+const SCHEMA_VERSION = 30;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);

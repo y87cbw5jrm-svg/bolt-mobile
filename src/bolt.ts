@@ -32,7 +32,14 @@ import { Access } from './access.js';
 import type { Vault } from './vault.js';
 import { AdmobVerificationError, verifyAdmobCallback, type AdmobKeyStore } from './verify/admob.js';
 import { verifyBitlabsUrl } from './verify/bitlabs.js';
-import { inBrainPanelistSig, verifyInBrainCallback, verifyTapResearchQuery, verifyTheoremReachUrl } from './verify/surveys.js';
+import {
+  inBrainPanelistSig,
+  verifyAyetCallback,
+  verifyInBrainCallback,
+  verifyPrimeEarnUrl,
+  verifyTapResearchQuery,
+  verifyTheoremReachUrl,
+} from './verify/surveys.js';
 import { SURVEY_COMPANIES, SURVEY_PROVIDERS, type SurveyProvider } from './core/surveys.js';
 
 import { BoltError } from './errors.js';
@@ -1174,6 +1181,11 @@ export class Bolt {
       const sig = c.inbrain.panelistSecret ? `&sig=${inBrainPanelistSig(uid, c.inbrain.panelistSecret)}` : '';
       return `${c.inbrain.wallUrl}${c.inbrain.wallUrl.includes('?') ? '&' : '?'}app_uid=${encodeURIComponent(uid)}${sig}`;
     }
+    if (provider === 'ayet' && c.ayet) {
+      return `https://surveys.ayet.io/surveys?${new URLSearchParams({ adSlot: c.ayet.adSlotId, external_identifier: uid })}`;
+    }
+    // Prime Earn asks for the phone's advertising id "when available": BOLT never reads it, so it never has it.
+    if (provider === 'primeearn' && c.primeearn) return `https://monetize.primeearn.com/?${new URLSearchParams({ app: c.primeearn.appId, uuid: uid })}`;
     throw new BoltError('surveys_unavailable', 403, 'These surveys are not available.');
   }
 
@@ -1258,11 +1270,17 @@ export class Bolt {
    * Deletion requests staff still have to send: ids at survey companies that have no API for it. Staff ask the
    * company to delete everything under the id, then mark it sent.
    */
-  surveyDeletionRequests(): { uid: string; provider: SurveyProvider; company: string; since: string }[] {
+  surveyDeletionRequests(): { uid: string; provider: SurveyProvider; company: string; contact: string | null; since: string }[] {
     const rows = this.db
       .prepare("SELECT uid, provider, forget_at FROM survey_ids WHERE provider != 'bitlabs' AND forget_at IS NOT NULL AND forgotten_at IS NULL ORDER BY forget_at")
       .all() as { uid: string; provider: SurveyProvider; forget_at: string }[];
-    return rows.map((r) => ({ uid: r.uid, provider: r.provider, company: SURVEY_COMPANIES[r.provider].name, since: r.forget_at }));
+    return rows.map((r) => ({
+      uid: r.uid,
+      provider: r.provider,
+      company: SURVEY_COMPANIES[r.provider].name,
+      contact: SURVEY_COMPANIES[r.provider].deletionContact,
+      since: r.forget_at,
+    }));
   }
 
   /** Staff sent a survey company the request to delete an id. */
@@ -1399,6 +1417,63 @@ export class Bolt {
     // A negative amount is never a payment.
     if (revenueMc === 0 || usd < 0) return { outcome: 'nothing_paid' as const, mb: 0 };
     return this.creditSurvey(memberId, `inbrain:${body.RewardId as string}`, revenueMc);
+  }
+
+  /**
+   * A conversion callback from ayeT-Studios' Surveywall. `rawQuery` is the query string as received and `hash`
+   * the X-Ayetstudios-Security-Hash header, which signs every parameter. Set the callback up as
+   * …/v1/rewards/ayet?uid={external_identifier}&tx={transaction_id}&usd={payout_usd}&chargeback={is_chargeback}&survey={is_survey}
+   * and enable reversal callbacks: a reversal comes with chargeback=1, a negative amount and the original
+   * transaction id with "r-" in front.
+   */
+  async handleAyetCallback(rawQuery: string, hash: unknown) {
+    const ayet = this.config.ayet;
+    if (!ayet) throw new BoltError('not_found', 404, 'Not found.');
+    const q = verifyAyetCallback(rawQuery, hash, ayet.apiKey);
+    if (!q) throw new BoltError('invalid_signature', 403, 'The callback signature is missing or wrong.');
+    const uid = q.get('uid') ?? '';
+    const tx = q.get('tx') ?? '';
+    if (!uid || !tx) throw new BoltError('invalid_callback', 400, 'uid and tx are required.');
+    const usd = Number(q.get('usd'));
+    const revenueMc = this.surveyRevenueMc(usd);
+    const memberId = this.memberForSurveyId(uid, 'ayet');
+    if (!memberId) return { outcome: 'unknown_user' as const, mb: 0 };
+    if (q.get('chargeback') === '1') {
+      const original = tx.startsWith('r-') ? tx.slice(2) : tx;
+      return this.reverseSurvey(memberId, `ayet:r-${original}`, `ayet:${original}`, revenueMc, 'ignore');
+    }
+    // BOLT only shows ayeT's surveys, never its offers (games, app installs).
+    if (q.get('survey') !== '1') return { outcome: 'ignored' as const, mb: 0 };
+    if (revenueMc === 0 || usd < 0) return { outcome: 'nothing_paid' as const, mb: 0 };
+    return this.creditSurvey(memberId, `ayet:${tx}`, revenueMc);
+  }
+
+  /**
+   * A postback from Prime Surveys (Prime Earn). `url` is the whole URL it called, which its hash covers. Set it up
+   * as …/v1/rewards/primeearn?user={user}&tx={tx_id}&usd={payout}&type={type}. Types: 1 a finished survey, 2 a
+   * screen-out Prime pays a little for, 3 a bonus, 4 a take-back (negative amounts, with the original transaction
+   * as reconciled_tx_id).
+   */
+  async handlePrimeEarnPostback(url: string) {
+    const prime = this.config.primeearn;
+    if (!prime) throw new BoltError('not_found', 404, 'Not found.');
+    const q = verifyPrimeEarnUrl(url, prime.salt);
+    if (!q) throw new BoltError('invalid_signature', 403, 'The callback signature is missing or wrong.');
+    const uid = q.get('user') ?? '';
+    const tx = q.get('tx') ?? '';
+    const type = q.get('type') ?? '';
+    if (!uid || !tx) throw new BoltError('invalid_callback', 400, 'user and tx are required.');
+    const usd = Number(q.get('usd'));
+    const revenueMc = this.surveyRevenueMc(usd);
+    const memberId = this.memberForSurveyId(uid, 'primeearn');
+    if (!memberId) return { outcome: 'unknown_user' as const, mb: 0 };
+    if (type === '4') {
+      const ref = q.get('reconciled_tx_id');
+      return this.reverseSurvey(memberId, `primeearn:${tx}`, ref ? `primeearn:${ref}` : null, revenueMc, ref ? 'ignore' : 'estimate');
+    }
+    if (!['1', '2', '3'].includes(type)) return { outcome: 'ignored' as const, mb: 0 };
+    if (revenueMc === 0 || usd < 0) return { outcome: 'nothing_paid' as const, mb: 0 };
+    return this.creditSurvey(memberId, `primeearn:${tx}`, revenueMc);
   }
 
   private verifiedBitlabs(url: string): URLSearchParams {
