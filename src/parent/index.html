@@ -29,6 +29,8 @@
   .notice.bad { border-left-color: var(--bad); }
   label.check { display: flex; gap: 10px; align-items: flex-start; }
   label.check input { flex: none; margin-top: 5px; width: 18px; height: 18px; }
+  label.field { display: grid; gap: 6px; font-weight: 600; }
+  label.field input { font: 16px var(--sans); padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink); }
   button { font: 600 16px var(--sans); padding: 12px 16px; border-radius: 10px; border: 2px solid var(--ink); background: var(--volt); color: var(--on-volt); cursor: pointer; }
   button.ghost { background: transparent; color: var(--ink); }
   button:disabled { opacity: .5; cursor: default; }
@@ -64,7 +66,14 @@
       noLink: 'Deze link is niet compleet. Vraag je kind om de link opnieuw te sturen vanuit de BOLT-app.',
       invalid: 'Deze link werkt niet meer. Vraag je kind om een nieuwe link te sturen vanuit de BOLT-app.',
       error: 'Er ging iets mis. Probeer het zo nog eens.',
-      title: function (age) { return 'Je kind (' + age + ' jaar) wil BOLT mobile gebruiken'; },
+      title: 'Je kind wil BOLT mobile gebruiken',
+      titleGiven: function (age) { return 'Je kind (' + age + ' jaar) gebruikt BOLT mobile'; },
+      childDob: 'Geboortedatum van je kind',
+      childDobHint: 'BOLT gaat uit van de geboortedatum die jij invult, niet van wat je kind zelf heeft opgegeven.',
+      childTooYoung: function (min) { return 'BOLT is er vanaf ' + min + ' jaar. Je kind kan BOLT nog niet gebruiken.'; },
+      childTooYoungPaid: 'Volgens de geboortedatum die je invulde is je kind te jong voor BOLT. Je krijgt je betaling terug.',
+      childDecides: 'Je kind is 16 of ouder en beslist dus zelf. Het laat in de BOLT-app met de eigen bank zien hoe oud het is. Je hoeft verder niets te doen.',
+      parentTooYoung: function (min) { return 'Volgens je bank ben je jonger dan ' + min + '. Om misbruik te voorkomen moet een ouder of voogd bij BOLT minstens ' + min + ' jaar zijn. Ben je jonger en wel de ouder of voogd? Neem contact op met BOLT.'; },
       why: 'Omdat je kind jonger is dan 16, is jouw toestemming nodig (AVG en Uitvoeringswet AVG, art. 5). BOLT gaat pas van start als je hieronder toestemming geeft.',
       whatTitle: 'Wat BOLT is',
       what: function (esim, premium, gb) { return [
@@ -87,7 +96,7 @@
         'Het telefoonnummer van de eSIM als die er een heeft (versleuteld), en hoeveel data er nog over is.',
         'Welke video’s je kind heeft bekeken (90 dagen) en de geschiedenis van het account (400 dagen).',
         'Je betaalt via Mollie. BOLT bewaart je bankgegevens niet.',
-        'Van de controle met je bank: dat je 18 of ouder bent, wanneer, en een onleesbare code van je bankinlog (geen naam). Met die code kan dezelfde bankinlog niet ook het account van je kind als volwassene goedkeuren.',
+        'Van de controle met je bank: dat je oud genoeg bent, wanneer, en een onleesbare code van je bankinlog (geen naam). Je eigen geboortedatum bewaren we niet. Met die code kan dezelfde bankinlog niet ook het account van je kind als volwassene goedkeuren, en zien we het als één bankinlog voor meer dan 10 kinderen toestemming geeft.',
         'Je betaling en je controle met je bank samen gelden als bewijs van je toestemming.'
       ],
       withdrawNote: 'Tot je kind 16 is, kun je je toestemming altijd intrekken via deze link. Het account wordt dan verwijderd en de eSIM stopt. Bewaar deze link dus goed.',
@@ -96,12 +105,11 @@
       pay: function (esim) { return 'Toestemming geven en ' + esim + ' betalen met iDEAL'; },
       agreeFree: 'Toestemming geven en bevestigen met je bank',
       bank: 'Bevestigen met je bank',
-      steps: 'Zo werkt het: 1. je betaalt de eSIM, 2. je laat met je bank (iDIN of itsme) zien dat je 18 of ouder bent. Daarna kan je kind de eSIM installeren.',
-      stepsPaid: 'De eSIM is al betaald. Nog één stap: laat met je bank (iDIN of itsme) zien dat je 18 of ouder bent.',
-      stepsFree: 'Eén stap: laat met je bank (iDIN of itsme) zien dat je 18 of ouder bent.',
-      bankWhy: 'Zo weet BOLT dat een volwassene toestemming geeft, en niet je kind zelf. Van je bank bewaart BOLT alleen dat je 18 of ouder bent.',
+      steps: function (min) { return 'Zo werkt het: 1. je betaalt de eSIM, 2. je laat met je bank (iDIN of itsme) zien dat je minstens ' + min + ' bent. Daarna kan je kind de eSIM installeren.'; },
+      stepsPaid: function (min) { return 'De eSIM is al betaald. Nog één stap: laat met je bank (iDIN of itsme) zien dat je minstens ' + min + ' bent.'; },
+      stepsFree: function (min) { return 'Eén stap: laat met je bank (iDIN of itsme) zien dat je minstens ' + min + ' bent.'; },
+      bankWhy: function (min) { return 'Zo weet BOLT dat een volwassene toestemming geeft, en niet je kind of een oudere broer of zus. BOLT gebruikt je geboortedatum alleen om te zien of je minstens ' + min + ' bent, en bewaart die niet.'; },
       waitingPay: 'We wachten op de bevestiging van je betaling…',
-      notAdult: 'Volgens je bank ben je jonger dan 18. Alleen een ouder of voogd van 18 jaar of ouder kan toestemming geven.',
       checkFailed: 'De controle met je bank is niet gelukt. Probeer het opnieuw.',
       noTries: 'Er kan geen nieuwe controle met je bank meer worden gestart. Neem contact op met BOLT, dan helpen we je verder.',
       done: 'Bedankt. Je toestemming is vastgelegd. De eSIM wordt klaargezet: je kind kan nu de BOLT-app openen.',
@@ -118,7 +126,14 @@
       noLink: 'This link is incomplete. Ask your child to send it again from the BOLT app.',
       invalid: 'This link no longer works. Ask your child to send a new one from the BOLT app.',
       error: 'Something went wrong. Try again in a moment.',
-      title: function (age) { return 'Your child (' + age + ') wants to use BOLT mobile'; },
+      title: 'Your child wants to use BOLT mobile',
+      titleGiven: function (age) { return 'Your child (' + age + ') uses BOLT mobile'; },
+      childDob: "Your child's date of birth",
+      childDobHint: 'BOLT goes by the date of birth you fill in, not by what your child typed.',
+      childTooYoung: function (min) { return 'BOLT is for children aged ' + min + ' and over. Your child can\'t use BOLT yet.'; },
+      childTooYoungPaid: 'By the date of birth you filled in, your child is too young for BOLT. You will get your payment back.',
+      childDecides: 'Your child is 16 or over, so they decide for themselves. They show their age with their own bank in the BOLT app. There is nothing more for you to do.',
+      parentTooYoung: function (min) { return 'Your bank says you are under ' + min + '. To prevent misuse, a parent or guardian at BOLT has to be at least ' + min + '. Younger, but the parent or guardian? Contact BOLT.'; },
       why: 'Under 16, your child needs your permission (GDPR and the Dutch GDPR Implementation Act, art. 5). BOLT only starts once you agree below.',
       whatTitle: 'What BOLT is',
       what: function (esim, premium, gb) { return [
@@ -141,7 +156,7 @@
         'The eSIM\'s phone number if it has one (encrypted), and how much data is left.',
         'Which videos your child watched (90 days) and the account\'s history (400 days).',
         'Your payment goes through Mollie. BOLT doesn\'t keep your bank details.',
-        'From your bank check: that you are 18 or over, when, and an unreadable code of your bank login (no name). With it, the same bank login can\'t also approve your child\'s account as an adult.',
+        'From your bank check: that you are old enough, when, and an unreadable code of your bank login (no name). Your own date of birth isn\'t kept. With the code, the same bank login can\'t also approve your child\'s account as an adult, and BOLT notices if one bank login agrees for more than 10 children.',
         'Your payment and your bank check together are the record of your permission.'
       ],
       withdrawNote: 'You can withdraw your permission at any time with this same link, until your child is 16. The account is then deleted and the line stops. So keep the link.',
@@ -150,12 +165,11 @@
       pay: function (esim) { return 'Agree and pay ' + esim + ' with iDEAL'; },
       agreeFree: 'Agree and confirm with your bank',
       bank: 'Confirm with your bank',
-      steps: 'How it works: 1. you pay for the eSIM, 2. you show with your bank (iDIN or itsme) that you are 18 or over. Then your child can install the eSIM.',
-      stepsPaid: 'The eSIM is already paid. One step left: show with your bank (iDIN or itsme) that you are 18 or over.',
-      stepsFree: 'One step: show with your bank (iDIN or itsme) that you are 18 or over.',
-      bankWhy: 'That way BOLT knows an adult agrees, not your child. Of what your bank shares, BOLT keeps only that you are 18 or over.',
+      steps: function (min) { return 'How it works: 1. you pay for the eSIM, 2. you show with your bank (iDIN or itsme) that you are at least ' + min + '. Then your child can install the eSIM.'; },
+      stepsPaid: function (min) { return 'The eSIM is already paid. One step left: show with your bank (iDIN or itsme) that you are at least ' + min + '.'; },
+      stepsFree: function (min) { return 'One step: show with your bank (iDIN or itsme) that you are at least ' + min + '.'; },
+      bankWhy: function (min) { return 'That way BOLT knows an adult agrees, not your child or an older brother or sister. BOLT uses your date of birth only to see that you are at least ' + min + ', and doesn\'t keep it.'; },
       waitingPay: 'Waiting for your payment to be confirmed…',
-      notAdult: 'Your bank says you are under 18. Only a parent or guardian aged 18 or over can give permission.',
       checkFailed: "The bank check didn't work. Try again.",
       noTries: "No new bank check can be started. Contact BOLT and we'll help you.",
       done: 'Thank you. Your permission is recorded. The eSIM is being set up: your child can open the BOLT app.',
@@ -182,7 +196,7 @@
       body: body ? JSON.stringify(body) : undefined
     }).then(function (res) {
       return res.json().catch(function () { return {}; }).then(function (data) {
-        if (!res.ok) { var err = new Error(data.message || 'HTTP ' + res.status); err.status = res.status; throw err; }
+        if (!res.ok) { var err = new Error(data.message || 'HTTP ' + res.status); err.status = res.status; err.code = data.error; throw err; }
         return data;
       });
     });
@@ -194,7 +208,7 @@
     document.getElementById('lang').textContent = t.other;
     if (!token) return show([notice(paidBack ? t.paid : t.noLink)]);
     if (!info) return;
-    var nodes = [el('h1', t.title(info.age))];
+    var nodes = [el('h1', info.consentGiven ? t.titleGiven(info.age) : t.title)];
     if (info.consentGiven) {
       if (checked === 'ok') nodes.push(notice(t.done));
       nodes.push(notice(t.given(new Date(info.consentedAt).toLocaleDateString(lang === 'nl' ? 'nl-NL' : 'en-GB'))));
@@ -207,7 +221,7 @@
         wb.disabled = true;
         call('POST', '/v1/parent/withdraw', { confirm: 'DELETE' }).then(function () {
           info = null; token = ''; history.replaceState(null, '', location.pathname);
-          try { sessionStorage.removeItem('bolt.parent'); } catch (e) { /* nothing kept */ }
+          try { sessionStorage.removeItem('bolt.parent'); sessionStorage.removeItem('bolt.parent.child'); } catch (e) { /* nothing kept */ }
           show([notice(t.withdrawn)]);
         }).catch(function () { wb.disabled = false; main.appendChild(notice(t.error, true)); });
       });
@@ -216,7 +230,8 @@
       return show(nodes);
     }
     nodes.push(el('p', t.why));
-    if (checked === 'not_adult') nodes.push(notice(t.notAdult, true));
+    if (checked === 'parent_too_young') nodes.push(notice(t.parentTooYoung(info.parentMinAge), true));
+    else if (checked === 'child_too_young') nodes.push(notice(t.childTooYoungPaid, true));
     else if (checked && checked !== 'ok') nodes.push(notice(t.checkFailed, true));
     if (paidBack && !info.paid) nodes.push(notice(t.waitingPay));
     var a = el('div', null, 'card'); a.appendChild(el('h2', t.whatTitle)); a.appendChild(list(t.what(info.esimPriceCents > 0 ? euros(info.esimPriceCents) : null, euros(info.premiumPriceCents), gb(info.premiumDataMb)))); nodes.push(a);
@@ -227,21 +242,41 @@
       var l = el('label', null, 'check'); var i = document.createElement('input'); i.type = 'checkbox';
       l.appendChild(i); l.appendChild(el('span', text)); nodes.push(l); return i;
     });
-    nodes.push(el('p', info.esimPriceCents === 0 ? t.stepsFree : info.paid ? t.stepsPaid : t.steps));
-    nodes.push(el('p', t.bankWhy, 'muted'));
+    // The child's date of birth: BOLT goes by the parent's, not the child's. Kept in this tab between the steps.
+    var dobLabel = el('label', null, 'field');
+    dobLabel.appendChild(el('span', t.childDob));
+    var dob = document.createElement('input');
+    dob.type = 'date';
+    dob.max = new Date().toISOString().slice(0, 10);
+    try { dob.value = sessionStorage.getItem('bolt.parent.child') || ''; } catch (e) { /* not kept */ }
+    dobLabel.appendChild(dob);
+    nodes.push(dobLabel);
+    nodes.push(el('p', t.childDobHint, 'muted'));
+    var min = info.parentMinAge;
+    nodes.push(el('p', info.esimPriceCents === 0 ? t.stepsFree(min) : info.paid ? t.stepsPaid(min) : t.steps(min)));
+    nodes.push(el('p', t.bankWhy(min), 'muted'));
     var label = info.paid ? t.bank : info.esimPriceCents > 0 ? t.pay(euros(info.esimPriceCents)) : t.agreeFree;
     var go = el('button', label);
     var noTries = info.paid && info.ageCheckTriesLeft === 0;
     go.disabled = true;
-    boxes.forEach(function (i) { i.addEventListener('change', function () { go.disabled = noTries || !boxes.every(function (x) { return x.checked; }); }); });
+    function ready() { go.disabled = noTries || !dob.value || !boxes.every(function (x) { return x.checked; }); }
+    boxes.forEach(function (i) { i.addEventListener('change', ready); });
+    dob.addEventListener('input', ready);
+    ready();
     go.addEventListener('click', function () {
       go.disabled = true;
+      try { sessionStorage.setItem('bolt.parent.child', dob.value); } catch (e) { /* asked again */ }
       // The next step: the payment page, or the bank. Both send the parent back here.
-      call('POST', '/v1/parent/consent').then(function (r) {
+      call('POST', '/v1/parent/consent', { childBirthDate: dob.value }).then(function (r) {
+        if (r.childDecides) { show([el('h1', t.title), notice(t.childDecides)]); return; }
         if (r.checkoutUrl) { location.href = r.checkoutUrl; return; }
         if (r.ageCheckUrl) { location.href = r.ageCheckUrl; return; }
         show([notice(t.done)]);
-      }).catch(function (err) { go.disabled = false; main.appendChild(notice(err.status === 429 ? t.noTries : t.error, true)); });
+      }).catch(function (err) {
+        go.disabled = false;
+        var text = err.code === 'child_too_young' ? t.childTooYoung(info.minAge) : err.status === 429 ? t.noTries : t.error;
+        main.appendChild(notice(text, true));
+      });
     });
     nodes.push(go);
     if (noTries) nodes.push(notice(t.noTries, true));
@@ -254,7 +289,11 @@
       render();
       // Back from the payment page before the payment provider told BOLT: look again for a minute.
       if (paidBack && !info.paid && !info.consentGiven && polls++ < 20) setTimeout(load, 3000);
-    }).catch(function (err) { show([notice(err.status === 404 ? T[lang].invalid : T[lang].error, true)]); });
+    }).catch(function (err) {
+      // Back from the bank with "your child decides": the link is for under-16s only, so it no longer opens.
+      if (err.status === 404 && checked === 'child_decides') return show([notice(T[lang].childDecides)]);
+      show([notice(err.status === 404 ? T[lang].invalid : T[lang].error, true)]);
+    });
   }
 
   document.getElementById('lang').addEventListener('click', function (e) { e.preventDefault(); lang = lang === 'nl' ? 'en' : 'nl'; render(); });

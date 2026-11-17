@@ -47,13 +47,19 @@ export default function Order() {
   if (!session) return <Redirect href="/welcome" />;
   if (session.activationCode) return <Redirect href="/esim" />;
 
-  /** The payment provider tells the backend; then the eSIM is created. Check for a while. */
+  /**
+   * The payment provider tells the backend; then comes the bank check of age (from 16), or the eSIM. Check for a
+   * while: on a phone the payment page has closed by now; on the web it's in another tab, so check longer.
+   */
   async function waitForEsim() {
     setWaiting(true);
-    for (let i = 0; i < 20; i++) {
+    const rounds = Platform.OS === 'web' ? 200 : 20;
+    for (let i = 0; i < rounds; i++) {
       const fresh = await api.me().catch(() => null);
       if (fresh) setStatus(fresh);
       if (await next(fresh)) return;
+      // Paid: the screen now shows the bank check.
+      if (fresh?.esim.state === 'age_check') break;
       await new Promise((r) => setTimeout(r, 3000));
     }
     setWaiting(false);

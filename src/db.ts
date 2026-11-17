@@ -173,11 +173,26 @@ CREATE TABLE IF NOT EXISTS age_checks (
   nonce             TEXT,
   verifier_enc      TEXT,
   parent_token_hash TEXT,
+  -- A parent's check: the child's date of birth as the parent gave it (sealed). It replaces the one the child typed
+  -- once the parent passes, and is emptied when the check finishes.
+  child_birth_date_enc TEXT,
   created_at        TEXT NOT NULL,
   finished_at       TEXT,
   outcome           TEXT
 );
 CREATE INDEX IF NOT EXISTS age_checks_member ON age_checks(member_id);
+CREATE INDEX IF NOT EXISTS members_parent_check ON members(parent_check_idx);
+
+-- A parent (one bank login, by its blind index) who agreed for more children than PARENT_FLAG_CHILDREN, for staff
+-- to look at. reviewed_at is cleared again when they agree for another child.
+CREATE TABLE IF NOT EXISTS parent_flags (
+  parent_check_idx TEXT PRIMARY KEY,
+  children         INTEGER NOT NULL,
+  flagged_at       TEXT NOT NULL,
+  updated_at       TEXT NOT NULL,
+  reviewed_at      TEXT,
+  reviewed_by      TEXT
+);
 
 -- A new eSIM for the same number after a lost phone. It waits before taking effect,
 -- so the holder of the current eSIM is warned and can stop a SIM swap.
@@ -366,7 +381,7 @@ CREATE TABLE IF NOT EXISTS events (
 `;
 
 /** Bump when SCHEMA changes in a way CREATE TABLE IF NOT EXISTS can't apply to an existing file. */
-const SCHEMA_VERSION = 32;
+const SCHEMA_VERSION = 33;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);

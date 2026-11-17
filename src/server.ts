@@ -9,7 +9,7 @@ import { MolliePayments } from './gateways/mollie.js';
 import { FakeNetwork } from './gateways/network.js';
 import { SignicatAgeChecker, TestAgeChecker } from './gateways/age-check.js';
 import { BitLabsApi, FakeSurveyNetwork } from './gateways/surveys.js';
-import { FakePayments } from './gateways/payments.js';
+import { TestPayments } from './gateways/payments.js';
 import { ExpoPush, FakePush } from './gateways/push.js';
 import { fundingProblems } from './free-plan.js';
 import { buildApp } from './http.js';
@@ -35,6 +35,9 @@ if (process.env.NODE_ENV === 'production' && (!config.dataEncryptionKey || !conf
 }
 if (process.env.NODE_ENV === 'production' && config.passkeyRpId === 'localhost') {
   throw new Error('PASSKEY_RP_ID must be the app\'s domain in production (the one in the app\'s associated domains).');
+}
+if (process.env.NODE_ENV === 'production' && !config.mollieApiKey) {
+  throw new Error('MOLLIE_API_KEY is required in production: without it, payments are a test page.');
 }
 // The bank check of age: real (Signicat) in production; a test form only in development and on the test server.
 if (process.env.NODE_ENV === 'production' && !config.signicat) {
@@ -66,7 +69,9 @@ const mollie = config.mollieApiKey
       timezone: config.timezone,
     })
   : undefined;
-const payments = mollie ?? new FakePayments();
+// Without Mollie: a test page stands in for the payment provider (development and the test server only).
+const testPayments = mollie ? undefined : new TestPayments(config.publicBaseUrl);
+const payments = mollie ?? testPayments!;
 const network = new FakeNetwork({ firstNumber: Math.floor(Math.random() * 9_000_000) });
 // The test server's eSIMs have no phone number (BOLT works with or without one; see NetworkGateway).
 network.numbers = false;
@@ -93,6 +98,7 @@ const app = buildApp(bolt, config, {
   staffAccounts,
   privacy,
   testAgeChecker: ageChecker instanceof TestAgeChecker ? ageChecker : undefined,
+  testPayments,
 });
 
 const TICK_MS = 30_000;
@@ -133,4 +139,4 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
 }
 
 await app.listen({ port: config.port, host: config.host });
-app.log.info(`Running with a fake network, ${mollie ? 'Mollie' : 'fake'} payments and ${config.signicat ? 'the bank check of age (Signicat)' : 'the test age check'}.`);
+app.log.info(`Running with a fake network, ${mollie ? 'Mollie' : 'test'} payments and ${config.signicat ? 'the bank check of age (Signicat)' : 'the test age check'}.`);

@@ -21,9 +21,10 @@ services:
         generateValue: true
       - key: INTERNAL_TOKEN
         generateValue: true
-      # No payments on the test server: the eSIM is free, so testers go straight to the app.
+      # The eSIM costs €5, as in the real app. No money moves: without a Mollie key, a page marked as a test stands
+      # in for the payment provider.
       - key: ESIM_PRICE_CENTS
-        value: "0"
+        value: "500"
       # Requests reach the server through Render's proxy, which passes on the phone's address.
       - key: TRUST_PROXY
         value: "true"

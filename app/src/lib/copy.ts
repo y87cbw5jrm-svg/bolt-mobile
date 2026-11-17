@@ -116,7 +116,7 @@ const en = {
     askParent: 'Ask a parent to pay',
     shareMessage: (price: string, url: string) => `Can you pay ${price} for my BOLT eSIM? ${url}`,
     parentNeeded:
-      "You're under 16, so a parent or guardian has to agree first. Send them the link: on their own phone they read what BOLT is, agree, and confirm with their bank that they're an adult. Then come back here.",
+      "You're under 16, so a parent or guardian has to agree first. Send them the link: on their own phone they read what BOLT is, fill in your date of birth, agree, and confirm their age with their bank. Then come back here.",
     sendToParent: 'Send to a parent',
     parentShare: (url: string) => `I'd like to use BOLT mobile. Because I'm under 16 I need your permission. Can you have a look? ${url}`,
     parentSent: 'Sent? As soon as your parent has agreed, your eSIM appears here by itself.',
@@ -399,7 +399,7 @@ const nl: Copy = {
     askParent: 'Vraag je ouder om te betalen',
     shareMessage: (price: string, url: string) => `Wil jij ${price} betalen voor mijn BOLT-eSIM? ${url}`,
     parentNeeded:
-      'Omdat je jonger bent dan 16, moet je ouder of voogd eerst toestemming geven. Stuur ze de link: op hun eigen telefoon lezen ze wat BOLT is, geven ze toestemming en laten ze met hun bank zien dat ze volwassen zijn. Kom daarna hier terug.',
+      'Omdat je jonger bent dan 16, moet je ouder of voogd eerst toestemming geven. Stuur ze de link: op hun eigen telefoon lezen ze wat BOLT is, vullen ze je geboortedatum in, geven ze toestemming en laten ze met hun bank zien hoe oud ze zijn. Kom daarna hier terug.',
     sendToParent: 'Link naar je ouder sturen',
     parentShare: (url: string) => `Ik wil BOLT mobile gebruiken. Omdat ik jonger ben dan 16, heb ik jouw toestemming nodig. Wil je even kijken? ${url}`,
     parentSent: 'Verstuurd? Zodra je ouder toestemming heeft gegeven, verschijnt je eSIM hier vanzelf.',

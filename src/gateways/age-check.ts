@@ -10,7 +10,8 @@ import { isValidDate } from '../core/age.js';
  * and BOLT gets back only what it asked for:
  *
  * - member: their date of birth (it replaces the one they typed);
- * - parent: only whether they are 18 or older.
+ * - parent: their date of birth, only to check they are old enough to agree for a child (PARENT_MIN_AGE); it isn't
+ *   stored.
  *
  * Name, address and other details are never asked for (iDIN), or dropped unread (itsme, whose date of birth comes
  * with the name). The bank identity itself reaches BOLT only as Signicat's pseudonymous `sub`, which BOLT stores
@@ -41,10 +42,8 @@ export interface AgeCheckRedeem {
 export interface AgeCheckResult {
   /** The provider and its pseudonymous id for the person (stable per person), e.g. "idin:VsQF…". */
   subject: string;
-  /** Member checks: the verified date of birth (YYYY-MM-DD). */
-  birthDate: string | null;
-  /** Parent checks: whether the person is 18 or older. */
-  adult: boolean | null;
+  /** The verified date of birth (YYYY-MM-DD). */
+  birthDate: string;
 }
 
 export interface AgeChecker {
@@ -93,10 +92,13 @@ const TIMEOUT_MS = 10_000;
 /** Clock difference tolerated between BOLT and Signicat. */
 const SKEW_SEC = 120;
 
-/** What BOLT asks for. iDIN has an age-only scope; itsme gives the date of birth with the name (dropped unread). */
-function scopeFor(idp: 'idin' | 'itsme', purpose: AgeCheckPurpose): string {
-  if (idp === 'idin') return purpose === 'parent' ? 'openid eighteen-or-older' : 'openid date-of-birth';
-  return 'openid profile';
+/**
+ * What BOLT asks for: the date of birth only. iDIN has a scope for just that; itsme gives it with the name (dropped
+ * unread). iDIN's age-only scope (eighteen-or-older) can't show a parent is 25 or over, so parents give their date
+ * of birth too.
+ */
+function scopeFor(idp: 'idin' | 'itsme'): string {
+  return idp === 'idin' ? 'openid date-of-birth' : 'openid profile';
 }
 
 export class SignicatAgeChecker implements AgeChecker {
@@ -118,7 +120,7 @@ export class SignicatAgeChecker implements AgeChecker {
       client_id: this.opts.clientId,
       response_type: 'code',
       redirect_uri: s.redirectUri,
-      scope: scopeFor(this.opts.idp, s.purpose),
+      scope: scopeFor(this.opts.idp),
       state: s.state,
       nonce: s.nonce,
       acr_values: `idp:${this.opts.idp}`,
@@ -148,11 +150,8 @@ export class SignicatAgeChecker implements AgeChecker {
     if (info.sub !== sub) throw new AgeCheckError('userinfo is for another subject');
 
     const birthDate = typeof info.birthdate === 'string' && isValidDate(info.birthdate) ? info.birthdate : null;
-    const raw = info.eighteen_or_older;
-    const adult = raw === true || raw === 'true' ? true : raw === false || raw === 'false' ? false : null;
-    if (r.purpose === 'member' && !birthDate) throw new AgeCheckError('no date of birth in the answer');
-    if (r.purpose === 'parent' && adult === null && !birthDate) throw new AgeCheckError('no age in the answer');
-    return { subject: `${this.opts.idp}:${sub}`, birthDate, adult };
+    if (!birthDate) throw new AgeCheckError('no date of birth in the answer');
+    return { subject: `${this.opts.idp}:${sub}`, birthDate };
   }
 
   /** Signature, issuer, audience, expiry, nonce and identity provider of an ID token. Returns its claims. */
@@ -262,7 +261,7 @@ function checkSignature(alg: string | undefined, signed: string, sig: Buffer, ke
 export class TestAgeChecker implements AgeChecker {
   readonly kind = 'test' as const;
   private readonly pending = new Map<string, { challenge: string; purpose: AgeCheckPurpose }>();
-  private readonly codes = new Map<string, { challenge: string; purpose: AgeCheckPurpose; result: AgeCheckResult }>();
+  private readonly codes = new Map<string, { challenge: string; purpose: AgeCheckPurpose; result: { subject: string; birthDate: string | null } }>();
 
   constructor(private readonly baseUrl: string) {}
 
@@ -272,17 +271,13 @@ export class TestAgeChecker implements AgeChecker {
   }
 
   /** The tester's answer on the test page. Returns the callback URL, like a bank redirect would. */
-  answer(state: string, answer: { birthDate?: string; adult?: boolean; person?: string }, redirectUri: string): string {
+  answer(state: string, answer: { birthDate?: string; person?: string }, redirectUri: string): string {
     const p = this.pending.get(state);
     if (!p) return `${redirectUri}?${new URLSearchParams({ state, error: 'invalid_request' }).toString()}`;
     this.pending.delete(state);
     const code = randomToken();
     const birthDate = answer.birthDate && isValidDate(answer.birthDate) ? answer.birthDate : null;
-    this.codes.set(code, {
-      challenge: p.challenge,
-      purpose: p.purpose,
-      result: { subject: `test:${answer.person || randomToken()}`, birthDate, adult: p.purpose === 'parent' ? (answer.adult ?? null) : null },
-    });
+    this.codes.set(code, { challenge: p.challenge, purpose: p.purpose, result: { subject: `test:${answer.person || randomToken()}`, birthDate } });
     return `${redirectUri}?${new URLSearchParams({ state, code }).toString()}`;
   }
 
@@ -290,7 +285,7 @@ export class TestAgeChecker implements AgeChecker {
     const c = this.codes.get(r.code);
     this.codes.delete(r.code);
     if (!c || c.purpose !== r.purpose || pkceChallenge(r.codeVerifier) !== c.challenge) throw new AgeCheckError('unknown or reused code');
-    if (r.purpose === 'member' && !c.result.birthDate) throw new AgeCheckError('no date of birth in the answer');
-    return c.result;
+    if (!c.result.birthDate) throw new AgeCheckError('no date of birth in the answer');
+    return { subject: c.result.subject, birthDate: c.result.birthDate };
   }
 }

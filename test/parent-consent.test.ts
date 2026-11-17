@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { loadConfig } from '../src/config.js';
 import { fundingProblems } from '../src/free-plan.js';
-import { harness, HOUR, INTERNAL } from './helpers.js';
+import { bornYearsAgo, harness, HOUR, INTERNAL } from './helpers.js';
 
 const DAY = 24 * HOUR;
 type H = ReturnType<typeof harness>;
@@ -16,9 +16,10 @@ async function parentLink(h: H, auth: Record<string, string>) {
 }
 
 describe('members under 16: a parent agrees first', () => {
-  it('lets a 14-year-old sign up, but nothing starts until a parent pays the eSIM and proves with their bank they are an adult', async () => {
+  it('lets a 14-year-old sign up, but nothing starts until a parent gives their date of birth, pays the eSIM and proves with their bank they are 25 or over', async () => {
     const h = harness();
     const kid = await h.signup(14);
+    const consent = (childBirthDate: string) => h.app.inject({ method: 'POST', url: '/v1/parent/consent', headers: parent, payload: { childBirthDate } });
     let status = await me(h, kid.auth);
     assert.deepEqual([status.parentConsent, status.esim.state, status.adAge], ['needed', 'unpaid', 'child']);
     // They can't pay for it themselves.
@@ -27,6 +28,7 @@ describe('members under 16: a parent agrees first', () => {
 
     // The link the app shares: the token is in the fragment, which browsers never send to a server.
     const { url, parent } = await parentLink(h, kid.auth);
+    assert.equal((await h.app.inject({ method: 'POST', url: '/v1/parent/consent', headers: parent, payload: {} })).statusCode, 400, "the child's date of birth is needed");
     assert.equal(`${url.origin}${url.pathname}`, `${h.config.publicBaseUrl}/parent`);
     assert.equal(url.search, '');
     const page = (await h.app.inject({ method: 'GET', url: '/v1/parent', headers: parent })).json();
@@ -36,16 +38,22 @@ describe('members under 16: a parent agrees first', () => {
       consentedAt: null,
       paid: false,
       ageCheckTriesLeft: 3,
+      minAge: 13,
+      parentMinAge: 25,
       esimPriceCents: 500,
       premiumPriceCents: 2000,
       premiumDataMb: 10_000,
     });
     assert.ok(!JSON.stringify(page).includes(kid.memberId), 'nothing that identifies the child');
 
-    // Step 1: the parent pays on the payment page, and lands back on the parent page.
-    const consent = await h.app.inject({ method: 'POST', url: '/v1/parent/consent', headers: parent });
-    assert.equal(consent.statusCode, 200, consent.body);
-    assert.equal(consent.json().ageCheckUrl, null, 'the payment comes first: the fee pays for the bank check');
+    // Under BOLT's minimum age by the parent's word: nothing happens.
+    const tooYoung = await consent(bornYearsAgo(12));
+    assert.deepEqual([tooYoung.statusCode, tooYoung.json().error], [403, 'child_too_young']);
+
+    // Step 1: the parent says the child is 13 (the child typed 14) and pays on the payment page.
+    const step1 = await consent(bornYearsAgo(13));
+    assert.equal(step1.statusCode, 200, step1.body);
+    assert.equal(step1.json().ageCheckUrl, null, 'the payment comes first: the fee pays for the bank check');
     const order = h.payments.oneOffs.at(-1)!;
     assert.equal(order.redirectUrl, `${h.config.publicBaseUrl}/parent?paid=1`);
     await h.app.inject({ method: 'POST', url: '/internal/order-events', headers: INTERNAL, payload: { eventId: 'evt-parent', orderId: order.orderId, type: 'order.paid' } });
@@ -53,30 +61,32 @@ describe('members under 16: a parent agrees first', () => {
     assert.deepEqual([status.parentConsent, status.esim.state, status.ageCheck.state], ['needed', 'unpaid', 'parent'], 'paying alone is not consent');
     assert.equal(h.network.provisioned.size, 0);
 
-    // Step 2: the parent proves with their bank that they are 18 or over. A child who paid can't pass this.
-    const check = (await h.app.inject({ method: 'POST', url: '/v1/parent/consent', headers: parent })).json();
+    // Step 2: the parent proves with their bank that they are 25 or over. A child, or an older brother of 22, can't.
+    const check = (await consent(bornYearsAgo(13))).json();
     assert.equal(check.checkoutUrl, null);
-    const notAdult = await h.bankCheck(check.ageCheckUrl, { adult: false });
-    assert.equal(notAdult.headers.location, '/parent?check=not_adult');
+    const brother = await h.bankCheck(check.ageCheckUrl, { birthDate: bornYearsAgo(22) });
+    assert.equal(brother.headers.location, '/parent?check=parent_too_young');
     assert.equal((await me(h, kid.auth)).parentConsent, 'needed');
 
-    const again = (await h.app.inject({ method: 'POST', url: '/v1/parent/consent', headers: parent })).json();
-    const back = await h.bankCheck(again.ageCheckUrl, { adult: true, person: 'mum' });
+    const again = (await consent(bornYearsAgo(13))).json();
+    const back = await h.bankCheck(again.ageCheckUrl, { birthDate: bornYearsAgo(25), person: 'mum' });
     assert.equal(back.headers.location, '/parent?check=ok');
 
     status = await me(h, kid.auth);
     assert.deepEqual([status.parentConsent, status.esim.state, status.ageCheck], ['given', 'ready', { state: 'done', triesLeft: 1 }]);
+    assert.equal(h.birthDateOf(kid.memberId), bornYearsAgo(13), "BOLT goes by the parent's date of birth for the child");
+    assert.equal((await h.app.inject({ method: 'GET', url: '/v1/parent', headers: parent })).json().age, 13);
     const exported = (await h.app.inject({ method: 'GET', url: '/v1/me/export', headers: kid.auth })).json();
     assert.match(exported.member.parentalConsentRef, new RegExp(`^order:${order.orderId} bank:`), 'the payment and the bank check are the record of consent');
     assert.ok(exported.member.parentConsentAt);
     assert.ok(exported.member.parentAgeCheckedAt);
     assert.deepEqual(
       exported.ageChecks.map((c: { purpose: string; outcome: string }) => [c.purpose, c.outcome]),
-      [['parent', 'not_adult'], ['parent', 'ok']],
+      [['parent', 'parent_too_young'], ['parent', 'ok']],
     );
 
     // A second consent, or a new link that would take the parent's away, is refused.
-    assert.equal((await h.app.inject({ method: 'POST', url: '/v1/parent/consent', headers: parent })).json().error, 'consent_given');
+    assert.equal((await consent(bornYearsAgo(13))).json().error, 'consent_given');
     assert.equal((await h.app.inject({ method: 'POST', url: '/v1/me/parent-link', headers: kid.auth })).json().error, 'consent_given');
   });
 

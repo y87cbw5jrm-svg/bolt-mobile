@@ -114,7 +114,7 @@ async function run(c: SignicatAgeChecker, mock: ReturnType<typeof signicat>, pur
 }
 
 describe('bank check of age through Signicat (iDIN, becoming itsme)', () => {
-  it('asks a member only for their date of birth, and a parent only whether they are 18 or over', async () => {
+  it('asks members and parents only for their date of birth', async () => {
     const { c } = checker();
     const member = new URL(await c.authorizeUrl({ purpose: 'member', state: 's1', nonce: 'n1', codeChallenge: 'ch', redirectUri: REDIRECT }));
     assert.equal(`${member.origin}${member.pathname}`, `${ISSUER}/connect/authorize`);
@@ -131,8 +131,8 @@ describe('bank check of age through Signicat (iDIN, becoming itsme)', () => {
       code_challenge_method: 'S256',
     });
     const parent = new URL(await c.authorizeUrl({ purpose: 'parent', state: 's2', nonce: 'n2', codeChallenge: 'ch', redirectUri: REDIRECT }));
-    // iDIN's age-verification use case: no other scope, or it becomes a full identification.
-    assert.equal(parent.searchParams.get('scope'), 'openid eighteen-or-older');
+    // iDIN's age-only scope (eighteen-or-older) can't show 25 or over: parents give their date of birth too.
+    assert.equal(parent.searchParams.get('scope'), 'openid date-of-birth');
     // itsme gives the date of birth with the name; BOLT reads only the date.
     const itsme = checker({ idp: 'itsme' }).c;
     const viaItsme = new URL(await itsme.authorizeUrl({ purpose: 'parent', state: 's3', nonce: 'n3', codeChallenge: 'ch', redirectUri: REDIRECT }));
@@ -144,9 +144,8 @@ describe('bank check of age through Signicat (iDIN, becoming itsme)', () => {
     assert.deepEqual(await run(c, mock, 'member', { sub: 'abc=', birthdate: '2009-03-14', name: 'VJ de Vries', idp_issuer: 'idin' }), {
       subject: 'idin:abc=',
       birthDate: '2009-03-14',
-      adult: null,
     });
-    assert.deepEqual(await run(c, mock, 'parent', { sub: 'xyz=', eighteen_or_older: true, idp_issuer: 'idin' }), { subject: 'idin:xyz=', birthDate: null, adult: true });
+    assert.deepEqual(await run(c, mock, 'parent', { sub: 'xyz=', birthdate: '1980-01-02', idp_issuer: 'idin' }), { subject: 'idin:xyz=', birthDate: '1980-01-02' });
     // The code went with the PKCE verifier and the client's credentials, never in the URL.
     const token = mock.calls.find((x) => x.url.endsWith('/connect/token'))!;
     assert.match(String(token.init?.body), /code_verifier=verifier-/);
@@ -224,9 +223,9 @@ describe('from 16: the member proves their own age with their bank', () => {
     const link = (await h.app.inject({ method: 'POST', url: '/v1/me/parent-link', headers: m.auth })).json();
     const parent = { authorization: `Bearer ${new URL(link.url).hash.slice(1)}` };
     assert.equal((await h.app.inject({ method: 'GET', url: '/v1/parent', headers: parent })).json().paid, true);
-    const step = (await h.app.inject({ method: 'POST', url: '/v1/parent/consent', headers: parent })).json();
+    const step = (await h.app.inject({ method: 'POST', url: '/v1/parent/consent', headers: parent, payload: { childBirthDate: bornYearsAgo(14) } })).json();
     assert.equal(step.checkoutUrl, null, 'already paid');
-    assert.equal((await h.bankCheck(step.ageCheckUrl, { adult: true, person: 'dad' })).headers.location, '/parent?check=ok');
+    assert.equal((await h.bankCheck(step.ageCheckUrl, { birthDate: bornYearsAgo(45), person: 'dad' })).headers.location, '/parent?check=ok');
     status = await me(h, m.auth);
     assert.deepEqual([status.parentConsent, status.esim.state, status.adAge], ['given', 'ready', 'child']);
     assert.equal(h.payments.oneOffs.length, 1);
@@ -258,7 +257,7 @@ describe('from 16: the member proves their own age with their bank', () => {
     assert.match((await h.checkAge(teen.auth, bornYearsAgo(30), 'sam')).body, /already checked another BOLT account/);
     assert.equal((await me(h, teen.auth)).esim.state, 'age_check');
     // Nor can a parent's bank login verify the child it agreed for, later on.
-    await h.parentAgrees(b.auth, 'pat');
+    await h.parentAgrees(b.auth, { person: 'pat' });
     h.clock.advance(400 * 24 * HOUR); // b turns 16
     assert.equal((await me(h, b.auth)).ageCheck.state, 'done', 'the parent confirmed their age');
 
@@ -346,12 +345,109 @@ describe('who pays for the checks', () => {
     const kid = await h.signup(13);
     const link = (await h.app.inject({ method: 'POST', url: '/v1/me/parent-link', headers: kid.auth })).json();
     const parent = { authorization: `Bearer ${new URL(link.url).hash.slice(1)}` };
-    await h.app.inject({ method: 'POST', url: '/v1/parent/consent', headers: parent });
+    await h.app.inject({ method: 'POST', url: '/v1/parent/consent', headers: parent, payload: { childBirthDate: bornYearsAgo(13) } });
     const orderId = h.payments.oneOffs.at(-1)!.orderId;
     await h.app.inject({ method: 'POST', url: '/internal/order-events', headers: INTERNAL, payload: { eventId: 'p', orderId, type: 'order.paid' } });
     // Two weeks later the link still works to finish (it was renewed when they paid).
     h.clock.advance(13 * 24 * HOUR);
     const page = (await h.app.inject({ method: 'GET', url: '/v1/parent', headers: parent })).json();
     assert.deepEqual([page.paid, page.consentGiven], [true, false]);
+  });
+});
+
+describe('parents: the child\'s age, the parent\'s age, and parents of many', () => {
+  it('lets the child decide when the parent says they are 16 or over: then the child checks with their own bank', async () => {
+    const h = harness();
+    const kid = await h.signup(15);
+    const link = (await h.app.inject({ method: 'POST', url: '/v1/me/parent-link', headers: kid.auth })).json();
+    const parent = { authorization: `Bearer ${new URL(link.url).hash.slice(1)}` };
+    const res = (await h.app.inject({ method: 'POST', url: '/v1/parent/consent', headers: parent, payload: { childBirthDate: bornYearsAgo(16) } })).json();
+    assert.deepEqual(res, { checkoutUrl: null, ageCheckUrl: null, childDecides: true });
+    assert.equal(h.payments.oneOffs.length, 0, 'nothing to pay for the parent');
+    const status = await me(h, kid.auth);
+    assert.deepEqual([status.parentConsent, status.ageCheck.state], [null, 'needed']);
+    // The child pays and proves their age with their own bank, like anyone of 16 or over.
+    await h.payOrder(kid.auth);
+    await h.checkAge(kid.auth, bornYearsAgo(16));
+    assert.equal((await me(h, kid.auth)).esim.state, 'ready');
+  });
+
+  it('flags a parent who agreed for more than 10 children, for staff to look at', async () => {
+    const h = harness();
+    const kids = [];
+    for (let i = 0; i < 10; i++) {
+      const kid = await h.signup(14);
+      await h.parentAgrees(kid.auth, { person: 'busy' });
+      kids.push(kid.memberId);
+    }
+    const flags = async () => (await h.app.inject({ method: 'GET', url: '/admin/api/parent-flags', headers: STAFF })).json();
+    assert.deepEqual(await flags(), [], 'ten is allowed');
+
+    const eleventh = await h.signup(13);
+    await h.parentAgrees(eleventh.auth, { person: 'busy' });
+    assert.equal((await me(h, eleventh.auth)).parentConsent, 'given', 'consent still counts: staff look at it');
+    let list = await flags();
+    assert.equal(list.length, 1);
+    assert.deepEqual([list[0].children, list[0].reviewedAt, list[0].memberIds.length], [11, null, 11]);
+    assert.ok(list[0].memberIds.includes(eleventh.memberId));
+    assert.match(list[0].ref, /^[A-Za-z0-9_-]{12}$/, 'a code for the bank login, never a name');
+    assert.equal((await h.app.inject({ method: 'GET', url: '/admin/api/dashboard', headers: STAFF })).json().parentFlags, 1);
+
+    // Looked at; a twelfth child flags the parent again.
+    const reviewed = await h.app.inject({ method: 'POST', url: `/admin/api/parent-flags/${list[0].ref}/reviewed`, headers: STAFF });
+    assert.equal(reviewed.json()[0].reviewedBy, 'Test Staff');
+    assert.equal((await h.app.inject({ method: 'GET', url: '/admin/api/dashboard', headers: STAFF })).json().parentFlags, 0);
+    const twelfth = await h.signup(15);
+    await h.parentAgrees(twelfth.auth, { person: 'busy' });
+    list = await flags();
+    assert.deepEqual([list[0].children, list[0].reviewedAt], [12, null]);
+    // Another parent with two children isn't flagged.
+    for (let i = 0; i < 2; i++) await h.parentAgrees((await h.signup(14)).auth, { person: 'calm' });
+    assert.equal((await flags()).length, 1);
+    // Who looked is in the audit log.
+    const audit = (await h.app.inject({ method: 'GET', url: '/admin/api/audit', headers: STAFF })).json();
+    assert.ok(audit.some((e: { action: string }) => e.action === 'parent_flag.reviewed'));
+  });
+
+  it('never lets the age limit for parents go below 18', () => {
+    assert.equal(loadConfig({}).parentMinAge, 25);
+    assert.throws(() => loadConfig({ PARENT_MIN_AGE: '16' }), /below 18/);
+  });
+});
+
+describe('the test stand-in for the payment provider', () => {
+  it('charges the real price on a page marked as a test, and continues like a real payment', async () => {
+    const h = harness({}, { testPayments: true });
+    const m = await h.signup(20);
+    const order = (await h.app.inject({ method: 'POST', url: '/v1/me/esim-order', headers: m.auth })).json();
+    const checkout = new URL(order.checkoutUrl);
+    assert.equal(`${checkout.origin}${checkout.pathname}`, `${h.config.publicBaseUrl}/pay/test`);
+    const page = await h.app.inject({ method: 'GET', url: `${checkout.pathname}${checkout.search}`, headers: { 'accept-language': 'nl' } });
+    assert.match(page.body, /TEST\. Dit is geen echte betaling/);
+    assert.match(page.body, /€5/);
+    assert.ok(!page.body.includes('<script'));
+
+    const t = checkout.searchParams.get('t');
+    const paid = await h.app.inject({ method: 'GET', url: `/pay/test/answer?t=${t}&result=paid` });
+    assert.match(paid.body, /Paid \(test\)/);
+    assert.equal((await me(h, m.auth)).esim.state, 'age_check');
+    // A link pays once.
+    assert.match((await h.app.inject({ method: 'GET', url: `/pay/test/answer?t=${t}&result=paid` })).body, /Cancelled/);
+    assert.equal(h.payments.oneOffs.length, 1);
+
+    // A parent goes back to the parent page for the next step.
+    const kid = await h.signup(14);
+    const link = (await h.app.inject({ method: 'POST', url: '/v1/me/parent-link', headers: kid.auth })).json();
+    const parent = { authorization: `Bearer ${new URL(link.url).hash.slice(1)}` };
+    const step = (await h.app.inject({ method: 'POST', url: '/v1/parent/consent', headers: parent, payload: { childBirthDate: bornYearsAgo(14) } })).json();
+    const pt = new URL(step.checkoutUrl).searchParams.get('t');
+    const back = await h.app.inject({ method: 'GET', url: `/pay/test/answer?t=${pt}&result=paid` });
+    assert.equal(back.headers.location, `${h.config.publicBaseUrl}/parent?paid=1`);
+    assert.equal((await h.app.inject({ method: 'GET', url: '/v1/parent', headers: parent })).json().paid, true);
+  });
+
+  it('is only there when the server runs without a payment provider', async () => {
+    const h = harness();
+    assert.equal((await h.app.inject({ method: 'GET', url: '/pay/test?t=x' })).statusCode, 404);
   });
 });

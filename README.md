@@ -30,7 +30,7 @@ There is no "barred" profile in the code. `decideProfile` in `src/core/policy.ts
 
   | Difference | Who | Why |
   | --- | --- | --- |
-  | A parent agrees, pays the eSIM and proves with their bank that they're an adult, before BOLT starts | under 16 | GDPR art. 8, UAVG art. 5 (age of digital consent); art. 8(2) asks for reasonable efforts to check the consent |
+  | A parent agrees, pays the eSIM and proves with their bank that they're old enough to agree for a child, before BOLT starts | under 16 | GDPR art. 8, UAVG art. 5 (age of digital consent); art. 8(2) asks for reasonable efforts to check the consent |
   | Premium is paid by a parent | under 18 | Burgerlijk Wetboek art. 1:234 (a minor's contracts need a parent's consent) |
   | No alcohol ads | under 18 | Reclamecode voor Alcoholhoudende Dranken |
   | No gambling or lottery ads | under 24 | Wet op de kansspelen art. 4a; Besluit werving, reclame en verslavingspreventie kansspelen |
@@ -142,13 +142,15 @@ There is no "barred" profile in the code. `decideProfile` in `src/core/policy.ts
 **Ages are checked with a bank** (`src/gateways/age-check.ts`, `Bolt.finishAgeCheck`)
 - The age a member types only decides which way they go. What counts is their bank's: the Dutch banks' identification, iDIN, which itsme bought in December 2025 and replaces by 31 December 2027 (itsme shows up inside iDIN from June 2026). Banks check their customers' identity documents under the anti-money-laundering act (Wwft). BOLT connects through Signicat with OpenID Connect (authorization code, PKCE, a nonce and a single-use state, the ID token's signature checked against Signicat's keys, sandbox tokens refused in production).
 - **From 16:** after paying the eSIM, the member shows their age with their bank. BOLT asks only for the date of birth (iDIN's `date-of-birth`; itsme sends it with the name, which BOLT drops unread), and that date replaces the one they typed. If the bank shows they're under 16, a parent has to agree (without paying again); under `MIN_AGE`, the payment is marked for a refund and no eSIM is made.
-- **Under 16:** the parent's bank check counts. On the parent page the parent pays the eSIM (unless the member already did) and then shows with their bank that they're 18 or over: BOLT asks only that (iDIN's `eighteen-or-older`). Consent is recorded once both are done.
+- **Under 16:** the parent's bank check counts, and the parent says how old the child is. On the parent page the parent fills in the child's date of birth (BOLT goes by that, not by what the child typed), pays the eSIM (unless the member already did) and shows with their bank that they're at least `PARENT_MIN_AGE` (25). Consent is recorded once both are done, and the child's date of birth is the parent's from then on. If the parent's date makes the child 16 or over, the child decides and proves their own age with their bank; under `MIN_AGE`, nothing starts (and a payment is marked for a refund).
+- **Why 25 for parents.** It isn't a legal rule: it stops older brothers, sisters or friends from posing as a parent. A parent of a 13-year-old is almost never younger. iDIN's age-only answer (`eighteen-or-older`) can't show 25, so the parent's bank gives their date of birth too; BOLT uses it for this one comparison and doesn't keep it. A real parent or guardian under 25 goes through support. Never below 18.
 - **One bank login, one account.** BOLT keeps the bank's pseudonymous id for the person only as a keyed blind index: the same bank login can't verify a second account, nor the account of a child it agreed for as a parent. Deleting the account frees it.
+- **Parents of many.** A bank login that agrees for more than `PARENT_FLAG_CHILDREN` (10) children is flagged in the staff console (*Parents*). Consent still counts: a large family or a foster home is real. Staff look at the children's accounts and mark the flag as looked at; another child flags the parent again.
 - **Every check is paid from the eSIM fee.** A check costs money whether it passes or not (`AGE_CHECK_COST_CENTS`, 50 by default: set it from the contract), so it comes after the payment, an account can start at most `AGE_CHECK_MAX_TRIES` (3), and production refuses an eSIM price that can't pay for all of them. Each check is in the free plan's books; what a line's checks didn't use goes to its line fund.
 - The callback answers each check once; a replayed, unknown or late answer (after 30 minutes) changes nothing. Nothing from the bank is logged.
 
 **Under-18s** (`src/core/age.ts`, `src/core/campaigns.ts`)
-- Minimum age is 13 by default (`MIN_AGE`, never lower). Under 16, the Dutch age of digital consent (GDPR art. 8, UAVG art. 5), a parent has to agree before BOLT starts. The member can sign up, but can't order an eSIM or earn data; the app shares a parent link instead. On BOLT's parent page (`/parent`, Dutch and English) the parent reads what BOLT is, what it keeps and what it never shows their child (no surveys, no alcohol, gambling, tobacco or vape ads, Google's child setting), confirms they're the parent or guardian, pays the eSIM with iDEAL and shows with their bank that they're 18 or over. The payment and the bank check together are the record of consent; BOLT keeps no bank details. The link's token is in the URL fragment, which browsers never send to a server, so it's in no log; it works 14 days (and 14 days from the parent's payment, to finish with their bank), and once the parent agrees, until the child turns 16, so the parent can withdraw consent with it, which deletes the account. Once a parent paid, the child can't make a new link. Production refuses `MIN_AGE` under 16 with a free eSIM, since then nothing pays for the parent's bank check. Sign-ups whose parent never agrees are removed after 30 days, like any unpaid sign-up.
+- Minimum age is 13 by default (`MIN_AGE`, never lower). Under 16, the Dutch age of digital consent (GDPR art. 8, UAVG art. 5), a parent has to agree before BOLT starts. The member can sign up, but can't order an eSIM or earn data; the app shares a parent link instead. On BOLT's parent page (`/parent`, Dutch and English) the parent reads what BOLT is, what it keeps and what it never shows their child (no surveys, no alcohol, gambling, tobacco or vape ads, Google's child setting), confirms they're the parent or guardian, fills in the child's date of birth, pays the eSIM with iDEAL and shows with their bank that they're at least 25. The payment and the bank check together are the record of consent; BOLT keeps no bank details. The link's token is in the URL fragment, which browsers never send to a server, so it's in no log; it works 14 days (and 14 days from the parent's payment, to finish with their bank), and once the parent agrees, until the child turns 16, so the parent can withdraw consent with it, which deletes the account. Once a parent paid, the child can't make a new link. Production refuses `MIN_AGE` under 16 with a free eSIM, since then nothing pays for the parent's bank check. Sign-ups whose parent never agrees are removed after 30 days, like any unpaid sign-up.
 - Targeting is by age only. No browsing, location or network data is used.
 - Alcohol, gambling, tobacco and vaping campaigns never reach under-18s, even if a campaign is missing its age limit.
 - Premium checkout for under-18s is addressed to a parent.
@@ -204,7 +206,7 @@ Parent page (header `Authorization: Bearer <token from the parent link>`):
 | --- | --- | --- |
 | `GET` | `/parent` | The page, in Dutch and English |
 | `GET` | `/v1/parent` | The child's age, whether consent is given, whether the eSIM is paid, bank checks left, and the prices. Nothing that identifies the child |
-| `POST` | `/v1/parent/consent` | Agree. Returns the next step: the eSIM payment (`checkoutUrl`, iDEAL), or once it's paid, the bank check (`ageCheckUrl`). Consent is recorded when both are done |
+| `POST` | `/v1/parent/consent` | `{ childBirthDate }`: agree, with the child's date of birth. Returns the next step: the eSIM payment (`checkoutUrl`, iDEAL), or once it's paid, the bank check (`ageCheckUrl`); or `childDecides` when the date makes the child 16 or over. Consent is recorded when both are done |
 | `POST` | `/v1/parent/withdraw` | `{ confirm: "DELETE" }`: withdraw consent. The account is deleted and the line ends |
 
 Sponsor portal (header `Authorization: Bearer <sponsor token>`), for advertisers:
@@ -315,7 +317,8 @@ npm run staff -- disable stf_...        # her token stops working at once
 - **Report**: exactly what the sponsor sees: totals per day, and per age group, gender and country with small groups folded together, plus a CSV for the invoice. For a closed poll, the answers per choice, overall and per group.
 - **Sponsors**: create a login for an advertiser (the token is shown once) or disable one.
 - **Members**: find a member by the eSIM's phone number or member id; see their plan, orders, passkeys, data earned and history.
-- **Refunds**: refund duplicate eSIM payments through the payment provider.
+- **Refunds**: refund duplicate eSIM payments, and payments of members a bank check showed are too young, through the payment provider.
+- **Parents**: bank logins that agreed as parent for more than 10 children, with the children's accounts. BOLT doesn't know who the parent is, only a code for their bank login.
 - **Surveys**: deletion requests to forward. When a member turns surveys off or deletes their account, BitLabs is asked automatically; the other companies have no way to ask automatically, so the console lists the random id to send each company, and staff mark it as sent.
 - **Audit**: who on the staff searched or opened which member, refunded what, or changed which campaign or sponsor login. Searched phone numbers are not stored, only the members found.
 
@@ -340,7 +343,9 @@ To try real payments, set `MOLLIE_API_KEY` to a Mollie **test** key and `PUBLIC_
 
 Without `SIGNICAT_DOMAIN`, `SIGNICAT_CLIENT_ID` and `SIGNICAT_CLIENT_SECRET` the age check is a test form, marked as a test, where you pick what the bank would answer. With a Signicat sandbox account it runs against Signicat's test banks: register `<PUBLIC_BASE_URL>/v1/age-check/callback` as the OIDC client's redirect URI, with the scopes `openid`, `date-of-birth` and `eighteen-or-older` (iDIN) or `profile` (itsme).
 
-The server refuses to start with `NODE_ENV=production` until a real MVNE adapter replaces the fake network, and without Signicat.
+Without `MOLLIE_API_KEY` payments go to a test page on the server, marked as a test, where you pay or cancel.
+
+The server refuses to start with `NODE_ENV=production` until a real MVNE adapter replaces the fake network, and without Mollie or Signicat.
 
 There are no database migrations yet because there's no production data. If the schema changes, the server refuses an old development database with a clear message: delete the file and start again.
 
@@ -350,7 +355,7 @@ The test builds of the app (`app/eas.json`) talk to a test server on Render, des
 
 The free plan has no disk, so the database starts empty each time the server starts: after every update, and after 15 minutes without use (it then takes about a minute to wake up, and the app shows "can't reach BOLT" until it has). Testers sign up again then; the app tells them they were signed out. To keep data, choose a paid plan in Render and attach a disk at `/data`.
 
-It runs in development mode: a fake network (its eSIM codes don't work on a phone), no payments (the eSIM is free), the test form instead of the bank check of age, and no survey companies or AdMob until their keys are set in Render. Never put real member data on it. For a staff login, open the service's *Shell* in Render and run `node dist/staff-cli.js add "Your name"`. `TRUST_PROXY` is `true` there because only Render's proxy can reach the service; on a production server, set it to the exact number of proxies in front of BOLT.
+It runs in development mode: a fake network (its eSIM codes don't work on a phone), the eSIM at €5 as in the real app but paid on a page marked as a test (no money moves; Mollie isn't connected), the test form instead of the bank check of age, and no survey companies or AdMob until their keys are set in Render. Never put real member data on it. For a staff login, open the service's *Shell* in Render and run `node dist/staff-cli.js add "Your name"`. `TRUST_PROXY` is `true` there because only Render's proxy can reach the service; on a production server, set it to the exact number of proxies in front of BOLT.
 
 ## Layout
 

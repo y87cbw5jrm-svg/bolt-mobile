@@ -75,8 +75,12 @@ export type AgeCheckOutcome =
   /** The member is under 16 after all: a parent has to agree now. */
   | 'parent_needed'
   | 'too_young'
-  /** A parent check: the person isn't 18 or older. */
-  | 'not_adult'
+  /** A parent check: the person is younger than PARENT_MIN_AGE (or is the child). */
+  | 'parent_too_young'
+  /** A parent check: by the date of birth the parent gave, the child is younger than BOLT's minimum age. */
+  | 'child_too_young'
+  /** A parent check: by the date of birth the parent gave, the child is 16 or over and decides for themselves. */
+  | 'child_decides'
   /** This bank identity already verified another BOLT account. */
   | 'in_use'
   | 'cancelled'
@@ -463,6 +467,8 @@ export class Bolt {
       // Whether the eSIM is paid (by the parent, or earlier by the member): then only the bank check is left.
       paid: this.config.esimPriceCents === 0 || this.hasPaidOrder(m.id),
       ageCheckTriesLeft: this.ageCheckTriesLeft(m.id),
+      minAge: this.config.minAge,
+      parentMinAge: this.config.parentMinAge,
       esimPriceCents: this.config.esimPriceCents,
       premiumPriceCents: this.config.premiumPriceCents,
       premiumDataMb: this.config.premiumDataMb,
@@ -470,18 +476,37 @@ export class Bolt {
   }
 
   /**
-   * The parent agrees, in two steps. First the eSIM is paid, on the payment provider's page (iDEAL), unless it
-   * already is. Then the parent proves with their bank (iDIN/itsme) that they are 18 or over. Consent is recorded
-   * once both are done (maybeRecordParentConsent). Each call returns the next step: the payment page, or the bank.
+   * The parent agrees, in two steps, and gives the child's date of birth: BOLT goes by that, not by what the child
+   * typed. First the eSIM is paid, on the payment provider's page (iDEAL), unless it already is. Then the parent
+   * proves with their bank (iDIN/itsme) that they are at least PARENT_MIN_AGE. Consent is recorded once both are done
+   * (maybeRecordParentConsent). Each call returns the next step: the payment page, or the bank.
+   *
+   * A child of 16 or over (by the parent's date) decides for themselves: that date applies at once, since it only
+   * means the child must now prove their age with their own bank. Under the minimum age, nothing happens.
    */
-  async parentConsent(token: string): Promise<{ checkoutUrl: string | null; ageCheckUrl: string | null }> {
+  async parentConsent(
+    token: string,
+    childBirthDate: string,
+  ): Promise<{ checkoutUrl: string | null; ageCheckUrl: string | null; childDecides: boolean }> {
     const m = this.member(this.memberForParentToken(token));
     if (m.parent_consent_at) throw new BoltError('consent_given', 409, 'You have already agreed.');
+    if (!isValidDate(childBirthDate) || childBirthDate > this.today()) {
+      throw new BoltError('invalid_birth_date', 400, "Fill in your child's date of birth.");
+    }
+    const childAge = ageOn(childBirthDate, this.today());
+    if (childAge < this.config.minAge) {
+      throw new BoltError('child_too_young', 403, `BOLT is open to children aged ${this.config.minAge} and over.`);
+    }
+    if (childAge >= DIGITAL_CONSENT_AGE) {
+      this.db.prepare('UPDATE members SET birth_date_enc = ? WHERE id = ?').run(this.vault.seal('birth_date', childBirthDate), m.id);
+      this.logEvent(m.id, 'parent.child_decides', {});
+      return { checkoutUrl: null, ageCheckUrl: null, childDecides: true };
+    }
     if (this.config.esimPriceCents > 0 && !this.hasPaidOrder(m.id)) {
       const { checkoutUrl } = await this.createEsimOrder(m, hashToken(token));
-      return { checkoutUrl, ageCheckUrl: null };
+      return { checkoutUrl, ageCheckUrl: null, childDecides: false };
     }
-    return { checkoutUrl: null, ageCheckUrl: await this.startAgeCheck(m.id, 'parent', hashToken(token)) };
+    return { checkoutUrl: null, ageCheckUrl: await this.startAgeCheck(m.id, 'parent', hashToken(token), childBirthDate), childDecides: false };
   }
 
   /**
@@ -667,7 +692,7 @@ export class Bolt {
   }
 
   /** Start a bank check: a single-use state, nonce and PKCE verifier, kept until the bank sends the person back. */
-  private async startAgeCheck(memberId: string, purpose: AgeCheckPurpose, parentTokenHash: string | null): Promise<string> {
+  private async startAgeCheck(memberId: string, purpose: AgeCheckPurpose, parentTokenHash: string | null, childBirthDate: string | null = null): Promise<string> {
     if (this.ageCheckTriesLeft(memberId) <= 0) {
       throw new BoltError('age_check_limit', 429, 'No more bank checks can be started for this account. Contact BOLT support.');
     }
@@ -681,8 +706,20 @@ export class Bolt {
       throw new BoltError('age_check_unavailable', 503, "We couldn't reach the bank check right now. Try again in a few minutes.");
     }
     this.db
-      .prepare('INSERT INTO age_checks (id, member_id, purpose, state_hash, nonce, verifier_enc, parent_token_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(newId('agc'), memberId, purpose, hashToken(state), nonce, this.vault.seal('age_check_verifier', verifier), parentTokenHash, this.now().toISOString());
+      .prepare(
+        'INSERT INTO age_checks (id, member_id, purpose, state_hash, nonce, verifier_enc, parent_token_hash, child_birth_date_enc, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      )
+      .run(
+        newId('agc'),
+        memberId,
+        purpose,
+        hashToken(state),
+        nonce,
+        this.vault.seal('age_check_verifier', verifier),
+        parentTokenHash,
+        this.vault.seal('child_birth_date', childBirthDate),
+        this.now().toISOString(),
+      );
     // Each check costs BOLT, passed or not: the eSIM fee pays for up to ageCheckMaxTries of them.
     this.freePlan.ageCheckStarted();
     this.logEvent(memberId, 'age_check.started', { purpose });
@@ -703,6 +740,7 @@ export class Bolt {
           nonce: string | null;
           verifier_enc: string | null;
           parent_token_hash: string | null;
+          child_birth_date_enc: string | null;
           created_at: string;
           finished_at: string | null;
         }
@@ -711,7 +749,7 @@ export class Bolt {
     // Claim it before anything slow, so a second callback for the same check can't run it again.
     const now = this.now();
     const claimed = this.db
-      .prepare('UPDATE age_checks SET finished_at = ?, state_hash = NULL, nonce = NULL, verifier_enc = NULL WHERE id = ? AND finished_at IS NULL')
+      .prepare('UPDATE age_checks SET finished_at = ?, state_hash = NULL, nonce = NULL, verifier_enc = NULL, child_birth_date_enc = NULL WHERE id = ? AND finished_at IS NULL')
       .run(now.toISOString(), row.id);
     if (Number(claimed.changes) !== 1) return { purpose: row.purpose, outcome: 'unknown' };
     const finish = (outcome: AgeCheckOutcome) => {
@@ -743,13 +781,14 @@ export class Bolt {
     }
     const identity = this.vault.index('bank_identity', result.subject);
     const outcome =
-      row.purpose === 'member' ? await this.applyMemberAgeCheck(m, result, identity) : await this.applyParentAgeCheck(m, result, identity, row.parent_token_hash);
+      row.purpose === 'member'
+        ? await this.applyMemberAgeCheck(m, result, identity)
+        : await this.applyParentAgeCheck(m, result, identity, row.parent_token_hash, this.vault.open('child_birth_date', row.child_birth_date_enc));
     return finish(outcome);
   }
 
   /** The member's own check: the date of birth from their bank replaces the one they typed. */
   private async applyMemberAgeCheck(m: MemberRow, result: AgeCheckResult, identity: string): Promise<AgeCheckOutcome> {
-    if (!result.birthDate) return 'failed';
     if (!this.needsAgeCheck(m)) return m.age_checked_at ? 'ok' : 'unknown';
     // One bank identity verifies one BOLT account, and never the account of a child it agreed for as a parent:
     // otherwise one adult could make any number of accounts look adult.
@@ -781,17 +820,51 @@ export class Bolt {
     return 'ok';
   }
 
-  /** A parent's check: only whether they are 18 or over. With the eSIM paid, that completes their consent. */
-  private async applyParentAgeCheck(m: MemberRow, result: AgeCheckResult, identity: string, tokenHash: string | null): Promise<AgeCheckOutcome> {
-    const adult = result.adult ?? (result.birthDate ? ageOn(result.birthDate, this.today()) >= ADULT_AGE : false);
+  /**
+   * A parent's check: their bank's date of birth shows they are at least PARENT_MIN_AGE (it isn't stored). Then the
+   * child's date of birth as the parent gave it replaces the one the child typed, and with the eSIM paid, consent is
+   * recorded.
+   */
+  private async applyParentAgeCheck(
+    m: MemberRow,
+    result: AgeCheckResult,
+    identity: string,
+    tokenHash: string | null,
+    childBirthDate: string | null,
+  ): Promise<AgeCheckOutcome> {
     // The member's own bank identity can't be their parent too.
-    if (!adult || identity === m.age_check_idx) return 'not_adult';
+    if (ageOn(result.birthDate, this.today()) < this.config.parentMinAge || identity === m.age_check_idx) return 'parent_too_young';
     if (m.parent_consent_at) return 'ok';
-    if (!this.needsParent(m)) return 'unknown';
+    if (!this.needsParent(m) || !childBirthDate) return 'unknown';
+    const childAge = ageOn(childBirthDate, this.today());
+    this.db.prepare('UPDATE members SET birth_date_enc = ? WHERE id = ?').run(this.vault.seal('birth_date', childBirthDate), m.id);
+    this.logEvent(m.id, 'parent.age_checked', { childAgeAsTyped: ageOn(m.birth_date, this.today()) === childAge });
+    if (childAge < this.config.minAge) {
+      // Too young for BOLT at all, by the parent's word: no eSIM, and the payment goes back.
+      this.db.prepare("UPDATE esim_orders SET status = 'refund_due' WHERE member_id = ? AND kind = 'esim' AND status = 'paid'").run(m.id);
+      this.logEvent(m.id, 'order.refund_due', { reason: 'below_min_age' });
+      return 'child_too_young';
+    }
+    // 16 or over: the child decides, and proves their age with their own bank.
+    if (childAge >= DIGITAL_CONSENT_AGE) return 'child_decides';
     this.db.prepare('UPDATE members SET parent_checked_at = ?, parent_check_idx = ? WHERE id = ?').run(this.now().toISOString(), identity, m.id);
-    this.logEvent(m.id, 'parent.age_checked', {});
+    this.flagBusyParent(identity, m.id);
     if (this.maybeRecordParentConsent(m.id, tokenHash)) await this.reconcile(m.id);
     return 'ok';
+  }
+
+  /** One bank login agreeing for more than PARENT_FLAG_CHILDREN children is flagged for staff. Consent still counts. */
+  private flagBusyParent(identity: string, memberId: string) {
+    const { n } = this.db.prepare('SELECT COUNT(*) AS n FROM members WHERE parent_check_idx = ? AND deleted_at IS NULL').get(identity) as { n: number };
+    if (n <= this.config.parentFlagChildren) return;
+    const now = this.now().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO parent_flags (parent_check_idx, children, flagged_at, updated_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT(parent_check_idx) DO UPDATE SET children = excluded.children, updated_at = excluded.updated_at, reviewed_at = NULL, reviewed_by = NULL`,
+      )
+      .run(identity, n, now, now);
+    this.logEvent(memberId, 'parent.flagged', { children: n });
   }
 
   pricing() {

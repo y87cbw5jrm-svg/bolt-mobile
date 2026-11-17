@@ -12,9 +12,10 @@ export function langOf(acceptLanguage: string | undefined): PageLang {
   return (acceptLanguage ?? '').trim().toLowerCase().startsWith('nl') ? 'nl' : 'en';
 }
 
-const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+export const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-function page(lang: PageLang, title: string, body: string): string {
+/** A plain page in BOLT's style: no scripts. */
+export function page(lang: PageLang, title: string, body: string): string {
   return `<!doctype html>
 <html lang="${lang}">
 <head>
@@ -38,7 +39,10 @@ function page(lang: PageLang, title: string, body: string): string {
 </html>`;
 }
 
-const DONE: Record<PageLang, { title: string } & Record<Exclude<AgeCheckOutcome, 'not_adult'>, string>> = {
+/** Outcomes only a parent's check can have: parents go back to the parent page, which explains them. */
+type ParentOutcome = 'parent_too_young' | 'child_too_young' | 'child_decides';
+
+const DONE: Record<PageLang, { title: string } & Record<Exclude<AgeCheckOutcome, ParentOutcome>, string>> = {
   nl: {
     title: 'Leeftijd controleren',
     ok: 'Je leeftijd is gecontroleerd. Ga terug naar de BOLT-app: je eSIM wordt nu klaargezet.',
@@ -66,7 +70,7 @@ const DONE: Record<PageLang, { title: string } & Record<Exclude<AgeCheckOutcome,
 /** Where the member lands after their bank. */
 export function memberDonePage(outcome: AgeCheckOutcome, lang: PageLang): string {
   const t = DONE[lang];
-  const text = outcome === 'not_adult' ? t.failed : t[outcome];
+  const text = outcome === 'parent_too_young' || outcome === 'child_too_young' || outcome === 'child_decides' ? t.failed : t[outcome];
   return page(lang, t.title, `<h1>${esc(t.title)}</h1><p>${esc(text)}</p>`);
 }
 
@@ -76,10 +80,8 @@ export function testCheckPage(state: string, purpose: AgeCheckPurpose, lang: Pag
   const warn = nl
     ? 'TEST. Dit is geen echte controle: op de testserver kies je zelf wat de bank zou antwoorden. Echte leden doen dit met hun bank (iDIN of itsme).'
     : "TEST. This isn't a real check: on the test server you choose what the bank would answer. Real members do this with their bank (iDIN or itsme).";
-  const field =
-    purpose === 'member'
-      ? `<label>${nl ? 'Geboortedatum volgens de bank' : 'Date of birth, as the bank has it'}<input type="date" name="birthDate" required></label>`
-      : `<label>${nl ? 'Is deze ouder 18 of ouder?' : 'Is this parent 18 or over?'}<select name="adult"><option value="yes">${nl ? 'Ja' : 'Yes'}</option><option value="no">${nl ? 'Nee' : 'No'}</option></select></label>`;
+  const whose = purpose === 'member' ? (nl ? 'Geboortedatum volgens de bank' : 'Date of birth, as the bank has it') : nl ? 'Geboortedatum van de ouder, volgens de bank' : "The parent's date of birth, as the bank has it";
+  const field = `<label>${whose}<input type="date" name="birthDate" required></label>`;
   const person = `<label>${nl ? 'Testpersoon (dezelfde naam = dezelfde bank)' : 'Test person (same name = same bank login)'}<input name="person" maxlength="40" placeholder="${nl ? 'bijv. anna' : 'e.g. anna'}"></label>`;
   const title = nl ? 'Leeftijd controleren (test)' : 'Age check (test)';
   return page(

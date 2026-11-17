@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { loadConfig } from '../src/config.js';
 import { signTapResearchQuery } from '../src/verify/surveys.js';
-import { harness, HOUR, INTERNAL, STAFF, withCheck } from './helpers.js';
+import { bornYearsAgo, harness, HOUR, INTERNAL, STAFF, withCheck } from './helpers.js';
 
 type H = ReturnType<typeof harness>;
 type Auth = Record<string, string>;
@@ -98,7 +98,7 @@ describe('the parent page under pressure', () => {
     const h = harness({ minAge: 13 });
     const child = await h.signup(14);
     const parent = await parentOf(h, child.auth);
-    assert.equal((await h.app.inject({ method: 'POST', url: '/v1/parent/consent', headers: parent })).statusCode, 200);
+    assert.equal((await h.app.inject({ method: 'POST', url: '/v1/parent/consent', headers: parent, payload: { childBirthDate: bornYearsAgo(14) } })).statusCode, 200);
     const orderId = h.payments.oneOffs.at(-1)!.orderId;
 
     // While the parent is on the payment page, the child makes a new link.
@@ -107,8 +107,8 @@ describe('the parent page under pressure', () => {
     // The parent's own link is the one that works again, to finish with their bank; the child can't make another.
     assert.equal((await h.app.inject({ method: 'GET', url: '/v1/parent', headers: newer })).statusCode, 404);
     assert.equal((await h.app.inject({ method: 'POST', url: '/v1/me/parent-link', headers: child.auth })).json().error, 'parent_paid');
-    const step2 = (await h.app.inject({ method: 'POST', url: '/v1/parent/consent', headers: parent })).json();
-    assert.equal((await h.bankCheck(step2.ageCheckUrl, { adult: true })).headers.location, '/parent?check=ok');
+    const step2 = (await h.app.inject({ method: 'POST', url: '/v1/parent/consent', headers: parent, payload: { childBirthDate: bornYearsAgo(14) } })).json();
+    assert.equal((await h.bankCheck(step2.ageCheckUrl, { birthDate: bornYearsAgo(40) })).headers.location, '/parent?check=ok');
 
     const page = await h.app.inject({ method: 'GET', url: '/v1/parent', headers: parent });
     assert.deepEqual([page.statusCode, page.json().consentGiven], [200, true], "the parent's own link still works");
@@ -124,7 +124,7 @@ describe('the parent page under pressure', () => {
     const child = await h.signup(14);
     const parent = await parentOf(h, child.auth);
     const codes = [];
-    for (let i = 0; i < 25; i++) codes.push((await h.app.inject({ method: 'POST', url: '/v1/parent/consent', headers: parent })).statusCode);
+    for (let i = 0; i < 25; i++) codes.push((await h.app.inject({ method: 'POST', url: '/v1/parent/consent', headers: parent, payload: { childBirthDate: bornYearsAgo(14) } })).statusCode);
     assert.equal(codes.filter((c) => c === 200).length, 20);
     assert.equal(codes.at(-1), 429);
     assert.equal(h.payments.oneOffs.length, 20);

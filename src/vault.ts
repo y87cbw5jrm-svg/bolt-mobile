@@ -22,6 +22,8 @@ export type Field =
   | 'country'
   // The PKCE verifier of a bank check in progress (a secret until used).
   | 'age_check_verifier'
+  // The child's date of birth as a parent gave it, kept with their bank check until it passes.
+  | 'child_birth_date'
   // Blind index only: the bank identity (Signicat's pseudonymous id) behind a check of age.
   | 'bank_identity';
 

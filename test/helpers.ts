@@ -9,7 +9,7 @@ import { loadConfig, type Config } from '../src/config.js';
 import { openDatabase } from '../src/db.js';
 import { MolliePayments } from '../src/gateways/mollie.js';
 import { FakeNetwork } from '../src/gateways/network.js';
-import { FakePayments } from '../src/gateways/payments.js';
+import { FakePayments, TestPayments } from '../src/gateways/payments.js';
 import { FakePush } from '../src/gateways/push.js';
 import { FakeSurveyNetwork } from '../src/gateways/surveys.js';
 import { TestAgeChecker } from '../src/gateways/age-check.js';
@@ -47,7 +47,7 @@ export function withCheck(db: { prepare(sql: string): { get(...args: string[]): 
   return [...own.slice(0, v.check_pos), answer, ...own.slice(v.check_pos)];
 }
 
-export function harness(overrides: Partial<Config> = {}, opts: { mollie?: boolean; log?: string[] } = {}) {
+export function harness(overrides: Partial<Config> = {}, opts: { mollie?: boolean; log?: string[]; testPayments?: boolean } = {}) {
   let now = new Date('2026-11-11T09:00:00Z'); // 10:00 in Amsterdam
   const clock = {
     now: () => now,
@@ -66,7 +66,8 @@ export function harness(overrides: Partial<Config> = {}, opts: { mollie?: boolea
   };
   const db = openDatabase(':memory:');
   const network = new FakeNetwork();
-  const payments = new FakePayments();
+  // The test server's payment page, or a fake that only records calls.
+  const payments = opts.testPayments ? new TestPayments(config.publicBaseUrl) : new FakePayments();
   const push = new FakePush();
   const surveys = new FakeSurveyNetwork();
   const ageChecker = new TestAgeChecker(config.publicBaseUrl);
@@ -115,6 +116,7 @@ export function harness(overrides: Partial<Config> = {}, opts: { mollie?: boolea
     staffAccounts,
     privacy,
     testAgeChecker: ageChecker,
+    testPayments: payments instanceof TestPayments ? payments : undefined,
     logger: log ? { stream: { write: (line) => void log.push(line) } } : undefined,
   });
 
@@ -155,7 +157,7 @@ export function harness(overrides: Partial<Config> = {}, opts: { mollie?: boolea
    * A bank check through the test stand-in: the bank's page (from startUrl) answers as given, and sends the person
    * back to BOLT's callback. Returns that callback's response.
    */
-  async function bankCheck(startUrl: string, answer: { birthDate?: string; adult?: boolean; person?: string }) {
+  async function bankCheck(startUrl: string, answer: { birthDate?: string; person?: string }) {
     const state = new URL(startUrl).searchParams.get('state') ?? '';
     const back = new URL(ageChecker.answer(state, answer, bolt.ageCheckRedirectUri));
     return app.inject({ method: 'GET', url: `${back.pathname}${back.search}`, remoteAddress: nextPhone() });
@@ -168,16 +170,30 @@ export function harness(overrides: Partial<Config> = {}, opts: { mollie?: boolea
     return bankCheck((start.json() as { url: string }).url, { birthDate, ...(person ? { person } : {}) });
   }
 
+  /** The date of birth a member has now (typed, or set by a check). */
+  function birthDateOf(memberId: string): string {
+    const row = db.prepare('SELECT birth_date_enc FROM members WHERE id = ?').get(memberId) as { birth_date_enc: string };
+    return vault.open('birth_date', row.birth_date_enc);
+  }
+
   /**
-   * Under 16: the member shares a parent link; on the parent page the parent agrees, pays the eSIM (unless it's
-   * paid already) and proves with their bank that they're 18 or over.
+   * Under 16: the member shares a parent link; on the parent page the parent gives the child's date of birth (by
+   * default the one the child typed), agrees, pays the eSIM (unless it's paid already) and proves with their bank
+   * that they're old enough (PARENT_MIN_AGE).
    */
-  async function parentAgrees(auth: Record<string, string>, parentPerson = `parent-${randomBytes(6).toString('hex')}`) {
+  async function parentAgrees(
+    auth: Record<string, string>,
+    opts: { person?: string; childBirthDate?: string; parentBirthDate?: string } = {},
+  ) {
+    const memberId = ((await app.inject({ method: 'GET', url: '/v1/me', headers: auth })).json() as { memberId: string }).memberId;
+    const childBirthDate = opts.childBirthDate ?? birthDateOf(memberId);
+    const parentPhone = nextPhone();
     const link = await app.inject({ method: 'POST', url: '/v1/me/parent-link', headers: auth });
     if (link.statusCode !== 201) throw new Error(`parent link refused: ${link.statusCode} ${link.body}`);
     const parent = { authorization: `Bearer ${new URL((link.json() as { url: string }).url).hash.slice(1)}` };
     const agree = async () => {
-      const res = await app.inject({ method: 'POST', url: '/v1/parent/consent', headers: parent });
+      // The parent's own phone: per-sender limits don't pile up across test parents.
+      const res = await app.inject({ method: 'POST', url: '/v1/parent/consent', headers: parent, payload: { childBirthDate }, remoteAddress: parentPhone });
       if (res.statusCode !== 200) throw new Error(`parent consent refused: ${res.statusCode} ${res.body}`);
       return res.json() as { checkoutUrl: string | null; ageCheckUrl: string | null };
     };
@@ -187,7 +203,10 @@ export function harness(overrides: Partial<Config> = {}, opts: { mollie?: boolea
       await app.inject({ method: 'POST', url: '/internal/order-events', headers: INTERNAL, payload: { eventId: `evt-${orderId}-paid`, orderId, type: 'order.paid' } });
       next = await agree();
     }
-    const back = await bankCheck(next.ageCheckUrl!, { adult: true, person: parentPerson });
+    const back = await bankCheck(next.ageCheckUrl!, {
+      birthDate: opts.parentBirthDate ?? bornYearsAgo(40),
+      person: opts.person ?? `parent-${randomBytes(6).toString('hex')}`,
+    });
     if (back.headers.location !== '/parent?check=ok') throw new Error(`parent bank check: ${String(back.headers.location)}`);
     return parent;
   }
@@ -258,6 +277,7 @@ export function harness(overrides: Partial<Config> = {}, opts: { mollie?: boolea
     signup,
     payOrder,
     bankCheck,
+    birthDateOf,
     checkAge,
     parentAgrees,
     join,

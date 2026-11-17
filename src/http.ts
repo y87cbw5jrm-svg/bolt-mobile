@@ -16,7 +16,10 @@ import type { StaffAccounts } from './staff.js';
 import { LIMITS, registerRateLimits, type RateLimiter } from './rate-limit.js';
 import { pageCsp, registerSecurityHeaders } from './security-headers.js';
 import type { TestAgeChecker } from './gateways/age-check.js';
+import type { TestPayments } from './gateways/payments.js';
+import { addOneMonth } from './gateways/mollie.js';
 import { AGE_CHECK_PAGE_CSP, langOf, memberDonePage, testCheckPage } from './age-check/pages.js';
+import { testPaymentDonePage, testPaymentPage } from './age-check/test-payment-pages.js';
 
 export function buildApp(
   bolt: Bolt,
@@ -32,6 +35,8 @@ export function buildApp(
     limiter?: RateLimiter;
     /** The test stand-in for the bank check (development and the test server). Its form is served only then. */
     testAgeChecker?: TestAgeChecker;
+    /** The test stand-in for the payment provider (development and the test server). Its page is served only then. */
+    testPayments?: TestPayments;
   } = {},
 ): FastifyInstance {
   const proxy = config.trustProxy;
@@ -165,8 +170,23 @@ export function buildApp(
       return token;
     };
     app.get('/v1/parent', { config: { rateLimit: LIMITS.parentPage } }, async (req) => bolt.parentPage(parentToken(req)));
-    // Agreeing starts a payment, so it has the same limit as ordering an eSIM.
-    app.post('/v1/parent/consent', { config: { rateLimit: LIMITS.esimOrder } }, async (req) => bolt.parentConsent(parentToken(req)));
+    // Agreeing starts a payment or a bank check, so it has the same limit as ordering an eSIM. The parent gives the
+    // child's date of birth: BOLT goes by that, not by what the child typed.
+    app.post(
+      '/v1/parent/consent',
+      {
+        config: { rateLimit: LIMITS.esimOrder },
+        schema: {
+          body: {
+            type: 'object',
+            required: ['childBirthDate'],
+            additionalProperties: false,
+            properties: { childBirthDate: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' } },
+          },
+        },
+      },
+      async (req) => bolt.parentConsent(parentToken(req), (req.body as { childBirthDate: string }).childBirthDate),
+    );
     // Withdrawing consent deletes the account: the line ends and personal data is erased, as when the member deletes it.
     app.post(
       '/v1/parent/withdraw',
@@ -361,6 +381,40 @@ export function buildApp(
     },
   );
 
+  const testPay = opts.testPayments;
+  if (testPay) {
+    // Test server only: a page standing in for the payment provider, clearly marked as a test. No money moves.
+    const tokenOnly = { type: 'object', required: ['t'], properties: { t: { type: 'string', maxLength: 64 } } } as const;
+    app.get('/pay/test', { schema: { querystring: tokenOnly } }, async (req, reply) => {
+      const { t } = req.query as { t: string };
+      const c = testPay.checkout(t);
+      const lang = langOf(req.headers['accept-language']);
+      reply.header('content-security-policy', AGE_CHECK_PAGE_CSP).header('cache-control', 'no-store').type('text/html; charset=utf-8');
+      return c ? reply.send(testPaymentPage(t, c, lang)) : reply.status(404).send(testPaymentDonePage(false, lang));
+    });
+    app.get(
+      '/pay/test/answer',
+      { schema: { querystring: { type: 'object', required: ['t', 'result'], properties: { t: { type: 'string', maxLength: 64 }, result: { type: 'string', enum: ['paid', 'cancelled'] } } } } },
+      async (req, reply) => {
+        const { t, result } = req.query as { t: string; result: 'paid' | 'cancelled' };
+        const c = testPay.close(t);
+        const paid = c !== null && result === 'paid';
+        if (c?.kind === 'order') {
+          await bolt.applyOrderEvent({ eventId: `test-pay:${t}`, orderId: c.orderId, type: paid ? 'order.paid' : 'order.failed', paymentRef: `test:${t}` });
+          // A parent goes back to the parent page, for the next step.
+          if (c.redirectUrl) return reply.redirect(paid ? c.redirectUrl : c.redirectUrl.replace('paid=1', 'paid=0'));
+        }
+        if (c?.kind === 'premium' && paid) {
+          await bolt.applyPaymentEvent({ eventId: `test-pay:${t}`, memberId: c.memberId, event: { type: 'payment.succeeded', paidThrough: addOneMonth(new Date().toISOString()) } });
+        }
+        return reply
+          .header('content-security-policy', AGE_CHECK_PAGE_CSP)
+          .type('text/html; charset=utf-8')
+          .send(testPaymentDonePage(paid, langOf(req.headers['accept-language'])));
+      },
+    );
+  }
+
   const testChecker = opts.testAgeChecker;
   if (testChecker) {
     // Test server only: a form standing in for the bank, clearly marked as a test.
@@ -383,13 +437,13 @@ export function buildApp(
           querystring: {
             type: 'object',
             required: ['state'],
-            properties: { state: short, birthDate: { type: 'string', maxLength: 10 }, adult: { type: 'string', enum: ['yes', 'no'] }, person: { type: 'string', maxLength: 40 } },
+            properties: { state: short, birthDate: { type: 'string', maxLength: 10 }, person: { type: 'string', maxLength: 40 } },
           },
         },
       },
       async (req, reply) => {
-        const q = req.query as { state: string; birthDate?: string; adult?: 'yes' | 'no'; person?: string };
-        const answer = { ...(q.birthDate ? { birthDate: q.birthDate } : {}), ...(q.adult ? { adult: q.adult === 'yes' } : {}), ...(q.person ? { person: q.person.trim().toLowerCase() } : {}) };
+        const q = req.query as { state: string; birthDate?: string; person?: string };
+        const answer = { ...(q.birthDate ? { birthDate: q.birthDate } : {}), ...(q.person ? { person: q.person.trim().toLowerCase() } : {}) };
         return reply.redirect(testChecker.answer(q.state, answer, bolt.ageCheckRedirectUri));
       },
     );
@@ -762,6 +816,21 @@ export function buildApp(
       const { provider } = bolt.markSurveyDeletionSent(uid);
       staffAccounts.record(who, 'survey.deletion_sent', provider);
       return bolt.surveyDeletionRequests();
+    });
+
+    // Parents who agreed for more than PARENT_FLAG_CHILDREN children: for staff to look at.
+    app.get('/admin/api/parent-flags', async (req) => {
+      const who = staff(req);
+      staffAccounts.record(who, 'parent_flags.viewed', null);
+      return admin.parentFlags();
+    });
+
+    app.post('/admin/api/parent-flags/:ref/reviewed', async (req) => {
+      const who = staff(req);
+      const { ref } = req.params as { ref: string };
+      const result = admin.reviewParentFlag(ref, who.name);
+      staffAccounts.record(who, 'parent_flag.reviewed', ref);
+      return result;
     });
 
     app.post('/admin/api/orders/:id/refund', async (req) => {

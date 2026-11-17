@@ -78,6 +78,14 @@ export interface Config {
   /** Bank checks one member can start: their own and a parent's together. The eSIM fee pays for all of them. */
   ageCheckMaxTries: number;
   /**
+   * The youngest a parent or guardian can be to agree for a child under 16, by their bank's date of birth. Not a
+   * legal rule: a check against older siblings or friends posing as parents (a parent of a 13-year-old is rarely
+   * younger). Never below 18. A younger real parent or guardian goes through support.
+   */
+  parentMinAge: number;
+  /** One parent (bank login) agreeing for more children than this is flagged for staff to look at. */
+  parentFlagChildren: number;
+  /**
    * Euro cents BOLT counts per US dollar a survey company pays. Deliberately below the real rate: they pay in
    * dollars one to three months later, so exchange-rate moves and transfer costs must not leave data unpaid.
    */
@@ -298,6 +306,12 @@ function signicat(env: NodeJS.ProcessEnv): Config['signicat'] {
   return { domain: v[0]!, clientId: v[1]!, clientSecret: v[2]!, idp };
 }
 
+function parentMinAge(env: NodeJS.ProcessEnv): number {
+  const age = int(env, 'PARENT_MIN_AGE', 25);
+  if (age < 18) throw new Error('PARENT_MIN_AGE cannot be below 18');
+  return age;
+}
+
 function ageCheckTries(env: NodeJS.ProcessEnv): number {
   const n = int(env, 'AGE_CHECK_MAX_TRIES', 3);
   if (n < 1 || n > 10) throw new Error('AGE_CHECK_MAX_TRIES must be between 1 and 10');
@@ -365,6 +379,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     // A placeholder: iDIN age checks cost about 30 to 50 cents through brokers in 2025. Set it from the contract.
     ageCheckCostCents: int(env, 'AGE_CHECK_COST_CENTS', 50),
     ageCheckMaxTries: ageCheckTries(env),
+    parentMinAge: parentMinAge(env),
+    parentFlagChildren: int(env, 'PARENT_FLAG_CHILDREN', 10),
     surveyEurCentsPerUsd: int(env, 'SURVEY_EUR_CENTS_PER_USD', 80),
     surveyReversalLimit: int(env, 'SURVEY_REVERSAL_LIMIT', 3),
     surveyDailyCapUsd: surveyDailyCap(env),

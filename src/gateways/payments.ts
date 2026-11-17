@@ -1,3 +1,5 @@
+import { randomBytes } from 'node:crypto';
+
 export type Payer = 'member' | 'parent';
 
 /**
@@ -55,5 +57,52 @@ export class FakePayments implements PaymentProvider {
   async createOneOffPayment(input: { memberId: string; orderId: string; amountCents: number; description: string; redirectUrl?: string }) {
     this.oneOffs.push(input);
     return { checkoutUrl: `https://pay.example.invalid/order/${input.orderId}` };
+  }
+}
+
+/** What a test checkout link stands for. */
+export type TestCheckout =
+  | { kind: 'order'; orderId: string; amountCents: number; description: string; redirectUrl?: string }
+  | { kind: 'premium'; memberId: string; amountCents: number; payer: Payer };
+
+/**
+ * For development and the test server: like FakePayments, but each checkout link opens a page on this server,
+ * marked as a test on every screen, where the tester pays or cancels. No money moves. Never used in production
+ * (Mollie is).
+ */
+export class TestPayments extends FakePayments {
+  private readonly links = new Map<string, TestCheckout>();
+
+  constructor(private readonly baseUrl: string) {
+    super();
+  }
+
+  override async createFirstPayment(input: { memberId: string; amountCents: number; payer: Payer }) {
+    await super.createFirstPayment(input);
+    return { checkoutUrl: this.link({ kind: 'premium', ...input }) };
+  }
+
+  override async createOneOffPayment(input: { memberId: string; orderId: string; amountCents: number; description: string; redirectUrl?: string }) {
+    await super.createOneOffPayment(input);
+    const { orderId, amountCents, description, redirectUrl } = input;
+    return { checkoutUrl: this.link({ kind: 'order', orderId, amountCents, description, ...(redirectUrl ? { redirectUrl } : {}) }) };
+  }
+
+  /** The checkout a link stands for, while it's open. */
+  checkout(token: string): TestCheckout | null {
+    return this.links.get(token) ?? null;
+  }
+
+  /** Paid or cancelled: a link is used once. */
+  close(token: string): TestCheckout | null {
+    const c = this.links.get(token) ?? null;
+    this.links.delete(token);
+    return c;
+  }
+
+  private link(c: TestCheckout): string {
+    const token = randomBytes(24).toString('base64url');
+    this.links.set(token, c);
+    return `${this.baseUrl}/pay/test?t=${token}`;
   }
 }
