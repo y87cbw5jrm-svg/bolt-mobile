@@ -7,6 +7,7 @@ import { loadConfig } from './config.js';
 import { openDatabase } from './db.js';
 import { MolliePayments } from './gateways/mollie.js';
 import { FakeNetwork } from './gateways/network.js';
+import { SignicatAgeChecker, TestAgeChecker } from './gateways/age-check.js';
 import { BitLabsApi, FakeSurveyNetwork } from './gateways/surveys.js';
 import { FakePayments } from './gateways/payments.js';
 import { ExpoPush, FakePush } from './gateways/push.js';
@@ -35,6 +36,14 @@ if (process.env.NODE_ENV === 'production' && (!config.dataEncryptionKey || !conf
 if (process.env.NODE_ENV === 'production' && config.passkeyRpId === 'localhost') {
   throw new Error('PASSKEY_RP_ID must be the app\'s domain in production (the one in the app\'s associated domains).');
 }
+// The bank check of age: real (Signicat) in production; a test form only in development and on the test server.
+if (process.env.NODE_ENV === 'production' && !config.signicat) {
+  throw new Error('SIGNICAT_DOMAIN, SIGNICAT_CLIENT_ID and SIGNICAT_CLIENT_SECRET are required in production: they run the bank check of age.');
+}
+const ageChecker = config.signicat
+  ? new SignicatAgeChecker({ ...config.signicat, production: process.env.NODE_ENV === 'production' })
+  : new TestAgeChecker(config.publicBaseUrl);
+if (!config.signicat) console.warn('SIGNICAT_* not set: the age check is a test form. Never use this with real members.');
 // The free plan has to pay for itself. Prices that can't, by construction, stop a production start.
 const problems = fundingProblems(config);
 if (problems.length > 0) {
@@ -70,12 +79,21 @@ const bolt = new Bolt({
   admobKeys: new HttpAdmobKeyStore(config.admobKeysUrl),
   surveys: config.bitlabs ? new BitLabsApi(config.bitlabs.s2sToken) : new FakeSurveyNetwork(),
   vault,
+  ageChecker,
 });
 const admin = new Admin({ db, config, bolt, payments, vault });
 const privacy = new Privacy({ db, bolt, network, payments, vault });
 const campaigns = new Campaigns({ db, bolt });
 const staffAccounts = new StaffAccounts({ db });
-const app = buildApp(bolt, config, { logger: true, mollie, admin, campaigns, staffAccounts, privacy });
+const app = buildApp(bolt, config, {
+  logger: true,
+  mollie,
+  admin,
+  campaigns,
+  staffAccounts,
+  privacy,
+  testAgeChecker: ageChecker instanceof TestAgeChecker ? ageChecker : undefined,
+});
 
 const TICK_MS = 30_000;
 let ticking = false;
@@ -115,4 +133,4 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
 }
 
 await app.listen({ port: config.port, host: config.host });
-app.log.info(`Running with a fake network and ${mollie ? 'Mollie' : 'fake'} payments.`);
+app.log.info(`Running with a fake network, ${mollie ? 'Mollie' : 'fake'} payments and ${config.signicat ? 'the bank check of age (Signicat)' : 'the test age check'}.`);

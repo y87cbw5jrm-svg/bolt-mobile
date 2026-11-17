@@ -15,6 +15,8 @@ import type { Privacy } from './privacy.js';
 import type { StaffAccounts } from './staff.js';
 import { LIMITS, registerRateLimits, type RateLimiter } from './rate-limit.js';
 import { pageCsp, registerSecurityHeaders } from './security-headers.js';
+import type { TestAgeChecker } from './gateways/age-check.js';
+import { AGE_CHECK_PAGE_CSP, langOf, memberDonePage, testCheckPage } from './age-check/pages.js';
 
 export function buildApp(
   bolt: Bolt,
@@ -28,6 +30,8 @@ export function buildApp(
     staffAccounts?: StaffAccounts;
     privacy?: Privacy;
     limiter?: RateLimiter;
+    /** The test stand-in for the bank check (development and the test server). Its form is served only then. */
+    testAgeChecker?: TestAgeChecker;
   } = {},
 ): FastifyInstance {
   const proxy = config.trustProxy;
@@ -332,6 +336,64 @@ export function buildApp(
   app.post('/v1/me/esim-replacement/cancel', async (req) => bolt.cancelReplacement(member(req)));
 
   app.post('/v1/me/esim-order', { config: { rateLimit: LIMITS.esimOrder } }, async (req, reply) => reply.status(201).send(await bolt.orderEsim(member(req))));
+
+  // ------------------------------------------------ bank check of age (iDIN / itsme)
+
+  // From 16, after paying the eSIM: the member proves their age with their bank. Returns the bank's page.
+  app.post('/v1/me/age-check', { config: { rateLimit: LIMITS.ageCheck } }, async (req, reply) =>
+    reply.status(201).send(await bolt.startMemberAgeCheck(member(req))),
+  );
+
+  // Where the bank sends the member or parent back. The query (state and code) is never logged.
+  const short = { type: 'string', maxLength: 2048 } as const;
+  app.get(
+    '/v1/age-check/callback',
+    {
+      config: { rateLimit: LIMITS.parentPage },
+      schema: { querystring: { type: 'object', properties: { state: short, code: short, error: short, error_description: short } } },
+    },
+    async (req, reply) => {
+      const q = req.query as { state?: string; code?: string; error?: string };
+      const { purpose, outcome } = await bolt.finishAgeCheck(q);
+      // Parents go back to the parent page, which picks up where it was (its token is kept in the tab).
+      if (purpose === 'parent') return reply.redirect(`/parent?check=${outcome}`);
+      return reply.header('content-security-policy', AGE_CHECK_PAGE_CSP).type('text/html; charset=utf-8').send(memberDonePage(outcome, langOf(req.headers['accept-language'])));
+    },
+  );
+
+  const testChecker = opts.testAgeChecker;
+  if (testChecker) {
+    // Test server only: a form standing in for the bank, clearly marked as a test.
+    app.get(
+      '/age-check/test',
+      { schema: { querystring: { type: 'object', required: ['state', 'purpose'], properties: { state: short, purpose: { type: 'string', enum: ['member', 'parent'] } } } } },
+      async (req, reply) => {
+        const q = req.query as { state: string; purpose: 'member' | 'parent' };
+        return reply
+          .header('content-security-policy', AGE_CHECK_PAGE_CSP)
+          .header('cache-control', 'no-store')
+          .type('text/html; charset=utf-8')
+          .send(testCheckPage(q.state, q.purpose, langOf(req.headers['accept-language'])));
+      },
+    );
+    app.get(
+      '/age-check/test/answer',
+      {
+        schema: {
+          querystring: {
+            type: 'object',
+            required: ['state'],
+            properties: { state: short, birthDate: { type: 'string', maxLength: 10 }, adult: { type: 'string', enum: ['yes', 'no'] }, person: { type: 'string', maxLength: 40 } },
+          },
+        },
+      },
+      async (req, reply) => {
+        const q = req.query as { state: string; birthDate?: string; adult?: 'yes' | 'no'; person?: string };
+        const answer = { ...(q.birthDate ? { birthDate: q.birthDate } : {}), ...(q.adult ? { adult: q.adult === 'yes' } : {}), ...(q.person ? { person: q.person.trim().toLowerCase() } : {}) };
+        return reply.redirect(testChecker.answer(q.state, answer, bolt.ageCheckRedirectUri));
+      },
+    );
+  }
 
   app.post('/v1/me/premium', async (req, reply) => reply.status(201).send(await bolt.startPremium(member(req))));
 

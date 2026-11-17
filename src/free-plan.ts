@@ -30,6 +30,7 @@ export const ACCOUNTS = {
   costSurveyReversed: 'cost_survey_reversed',
   costWelcome: 'cost_welcome',
   costEsim: 'cost_esim',
+  costAgeChecks: 'cost_age_checks',
   costFloor: 'cost_floor',
   costLines: 'cost_lines',
 } as const satisfies Record<keyof FreeLedger, string>;
@@ -125,6 +126,10 @@ export class FreePlan {
   esimCreated(welcomeMb: number) {
     this.record('costEsim', this.costs.esimCents * MC_PER_CENT, 1);
     this.record('costWelcome', dataCostMc(welcomeMb, this.costs), welcomeMb);
+  }
+  /** A bank check of age was started: it costs whether or not it passes. */
+  ageCheckStarted() {
+    this.record('costAgeChecks', this.deps.config.ageCheckCostCents * MC_PER_CENT, 1);
   }
   /** Data used at 32 kbit/s past the reserve (positive), or paid back from data the member earned (negative). */
   floorUsed(kb: number) {
@@ -237,6 +242,7 @@ export class FreePlan {
         surveysTakenBack: cents(money.costSurveyReversed),
         welcomeData: cents(money.costWelcome),
         esims: cents(money.costEsim),
+        ageChecks: cents(money.costAgeChecks),
         floorData: cents(money.costFloor),
         lineFees: cents(money.costLines),
       },
@@ -252,6 +258,7 @@ export class FreePlan {
         mbFromWeeks: units.costWeekData,
         mbFloor: Math.round(units.costFloor / 1000),
         esims: units.costEsim,
+        ageChecks: units.costAgeChecks,
       },
       balanceCents: cents(balanceMc(money)),
       configuredMarginPercent: this.costs.marginPercent,
@@ -281,10 +288,13 @@ export function fundingProblems(config: Config): string[] {
   const welcomeCents = Math.ceil(dataCostMc(config.welcomeBucketMb + config.floorReserveMb, costs) / MC_PER_CENT);
   // A monthly fee per line, if the network charges one: every line has to prepay its first month.
   const lineMonth = costs.lineCentsPerMonth;
+  // Every bank check of age a member may start (theirs and a parent's together) is paid from the fee.
+  const checks = config.ageCheckCostCents * config.ageCheckMaxTries;
   const esimNet = netOfVatCents(config.esimPriceCents, costs.vatPercent);
-  if (esimNet < costs.esimCents + welcomeCents + lineMonth) {
+  if (esimNet < costs.esimCents + welcomeCents + checks + lineMonth) {
     problems.push(
-      `ESIM_PRICE_CENTS (${config.esimPriceCents}, ${esimNet} without VAT) must pay for the eSIM (${costs.esimCents}), the welcome data and 32 kbit/s reserve (${welcomeCents})` +
+      `ESIM_PRICE_CENTS (${config.esimPriceCents}, ${esimNet} without VAT) must pay for the eSIM (${costs.esimCents}), the welcome data and 32 kbit/s reserve (${welcomeCents}), ` +
+        `${config.ageCheckMaxTries} bank checks of age (${checks})` +
         (lineMonth > 0 ? ` and the first month's line fee (${lineMonth}).` : '.'),
     );
   }
@@ -295,10 +305,10 @@ export function fundingProblems(config: Config): string[] {
     );
   }
   const physicalNet = netOfVatCents(config.physicalSimPriceCents, costs.vatPercent);
-  const physicalCost = config.simCardCostCents + config.simDeliveryCostCents + welcomeCents + lineMonth;
+  const physicalCost = config.simCardCostCents + config.simDeliveryCostCents + welcomeCents + checks + lineMonth;
   if (physicalNet < physicalCost) {
     problems.push(
-      `PHYSICAL_SIM_PRICE_CENTS (${config.physicalSimPriceCents}, ${physicalNet} without VAT) must pay for the card (${config.simCardCostCents}), delivery (${config.simDeliveryCostCents}), the welcome data and reserve (${welcomeCents})` +
+      `PHYSICAL_SIM_PRICE_CENTS (${config.physicalSimPriceCents}, ${physicalNet} without VAT) must pay for the card (${config.simCardCostCents}), delivery (${config.simDeliveryCostCents}), the welcome data and reserve (${welcomeCents}), the bank checks of age (${checks})` +
         (lineMonth > 0 ? ` and the first month's line fee (${lineMonth}).` : '.'),
     );
   }
@@ -312,9 +322,9 @@ export function fundingProblems(config: Config): string[] {
         `, more than premium brings in without VAT (${premiumNet}). Lower it, or raise PREMIUM_PRICE_CENTS.`,
     );
   }
-  // Under 16 a parent agrees by paying the eSIM with iDEAL; a free eSIM would leave only a click as proof.
+  // Under 16 the parent pays the eSIM, and the fee pays for their bank check: a free eSIM would leave neither.
   if (config.minAge < 16 && config.esimPriceCents === 0) {
-    problems.push(`MIN_AGE (${config.minAge}) is below 16, so ESIM_PRICE_CENTS must be above 0: the parent's payment is how BOLT checks a parent agreed.`);
+    problems.push(`MIN_AGE (${config.minAge}) is below 16, so ESIM_PRICE_CENTS must be above 0: the parent pays the eSIM, and the fee pays for their bank check of age.`);
   }
   if (netOfVatCents(config.replacementPriceCents, costs.vatPercent) < costs.esimCents) {
     problems.push(`ESIM_REPLACEMENT_PRICE_CENTS (${config.replacementPriceCents}) must pay for a new eSIM (${costs.esimCents}) without VAT.`);

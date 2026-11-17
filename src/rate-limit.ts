@@ -22,6 +22,9 @@ export const LIMITS = {
   esimOrder: { max: 20, windowMs: HOUR },
   // The parent page: opening a link, agreeing (which starts a payment) and withdrawing.
   parentPage: { max: 120, windowMs: HOUR },
+  // Starting a bank check of age (it costs money; each account also has its own limit of tries). Generous enough
+  // for many members behind one school or office connection.
+  ageCheck: { max: 60, windowMs: HOUR },
 } satisfies Record<string, Limit>;
 
 /**

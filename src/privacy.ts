@@ -59,7 +59,9 @@ export class Privacy {
     const status = this.deps.bolt.status(memberId);
     const all = (sql: string) => this.db.prepare(sql).all(memberId);
     const row = this.db
-      .prepare('SELECT id, birth_date_enc, consent_ref_enc, parent_consent_at, gender_enc, country_enc, msisdn_enc, push_token_enc, sim_id, created_at FROM members WHERE id = ?')
+      .prepare(
+        'SELECT id, birth_date_enc, consent_ref_enc, parent_consent_at, age_checked_at, parent_checked_at, gender_enc, country_enc, msisdn_enc, push_token_enc, sim_id, created_at FROM members WHERE id = ?',
+      )
       .get(memberId) as Record<string, string | null>;
     const v = this.deps.vault;
     const member = {
@@ -67,6 +69,9 @@ export class Privacy {
       birthDate: v.open('birth_date', row.birth_date_enc ?? null),
       parentalConsentRef: v.open('consent_ref', row.consent_ref_enc ?? null),
       parentConsentAt: row.parent_consent_at ?? null,
+      // When the member's own bank check of age passed (their birth date above is then the bank's), and a parent's.
+      ageCheckedAt: row.age_checked_at ?? null,
+      parentAgeCheckedAt: row.parent_checked_at ?? null,
       gender: v.open('gender', row.gender_enc ?? null),
       country: v.open('country', row.country_enc ?? null),
       boltNumber: v.open('msisdn', row.msisdn_enc ?? null),
@@ -84,6 +89,7 @@ export class Privacy {
       esimReplacements: all('SELECT status, requested_at, effective_at, done_at FROM esim_replacements WHERE member_id = ? ORDER BY requested_at'),
       dataEarned: all('SELECT source, outcome, mb, created_at FROM credits WHERE member_id = ? ORDER BY created_at'),
       passkeys: all('SELECT created_at, last_used_at FROM passkeys WHERE member_id = ? ORDER BY created_at'),
+      ageChecks: all('SELECT purpose, created_at, finished_at, outcome FROM age_checks WHERE member_id = ? ORDER BY created_at'),
       sponsoredWeeks: all(
         `SELECT c.sponsor, s.starts_at, s.ends_at FROM sponsored_weeks s JOIN campaigns c ON c.id = s.campaign_id
          WHERE s.member_id = ? ORDER BY s.starts_at`,
@@ -135,6 +141,7 @@ export class Privacy {
           `UPDATE members SET birth_date_enc = NULL, consent_ref_enc = NULL, gender_enc = NULL, country_enc = NULL, token_hash = ?,
              sim_id = NULL, msisdn_enc = NULL, msisdn_idx = NULL, activation_code_enc = NULL, recovery_code_hash = NULL, push_token_enc = NULL,
              bucket_mb = 0, applied_profile = NULL, surveys_on_at = NULL, survey_owed_mb = 0, parent_token_hash = NULL, parent_token_expires = NULL,
+             age_check_idx = NULL, parent_check_idx = NULL,
              deleted_at = ? WHERE id = ?`,
         )
         // An unguessable token nobody holds: every session of this account ends.
@@ -147,6 +154,7 @@ export class Privacy {
       this.db.prepare('DELETE FROM views WHERE member_id = ?').run(memberId);
       this.db.prepare('DELETE FROM sponsored_weeks WHERE member_id = ?').run(memberId);
       this.db.prepare('DELETE FROM survey_payments WHERE member_id = ?').run(memberId);
+      this.db.prepare('DELETE FROM age_checks WHERE member_id = ?').run(memberId);
       // Each survey company deletes its profile of the member's id: BitLabs through its API (Bolt.forgetSurveyIds, retried
       // on every tick), the others on a request staff forward from the console. Then the id goes.
       this.db.prepare('DELETE FROM survey_ids WHERE member_id = ? AND forgotten_at IS NOT NULL').run(memberId);
@@ -184,7 +192,7 @@ export class Privacy {
           .all(before(RETENTION.abandonedSignupDays)) as { id: string }[]
       ).map((r) => r.id);
       for (const id of abandoned) {
-        for (const table of ['passkey_challenges', 'ad_tickets', 'passkeys', 'payment_events', 'esim_replacements', 'esim_orders', 'payment_accounts', 'sponsored_weeks', 'survey_payments', 'survey_ids', 'events']) {
+        for (const table of ['passkey_challenges', 'ad_tickets', 'passkeys', 'payment_events', 'esim_replacements', 'esim_orders', 'payment_accounts', 'sponsored_weeks', 'survey_payments', 'survey_ids', 'age_checks', 'events']) {
           this.db.prepare(`DELETE FROM ${table} WHERE member_id = ?`).run(id);
         }
         this.db.prepare('DELETE FROM views WHERE member_id = ?').run(id);

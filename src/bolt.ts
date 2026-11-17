@@ -25,6 +25,7 @@ import { applyPaymentEvent, premiumEndsAt, type PaymentEvent, type Subscription,
 import { hashToken, newId, newToken, safeEqual } from './core/tokens.js';
 import { transaction } from './db.js';
 import type { NetworkGateway } from './gateways/network.js';
+import { AgeCheckError, pkceChallenge, randomToken, type AgeChecker, type AgeCheckPurpose, type AgeCheckResult } from './gateways/age-check.js';
 import type { SurveyNetwork } from './gateways/surveys.js';
 import type { Payer, PaymentProvider } from './gateways/payments.js';
 import { DeviceGoneError, type PushSender } from './gateways/push.js';
@@ -56,19 +57,48 @@ export interface BoltDeps {
   /** BitLabs' API, for deleting a member's profile there. Only used when config.bitlabs is set. */
   surveys: SurveyNetwork;
   vault: Vault;
+  /** The bank check of age (iDIN/itsme through Signicat; a test form in development). */
+  ageChecker: AgeChecker;
   now?: () => Date;
 }
 
-export type EsimState = 'unpaid' | 'provisioning' | 'ready';
+/**
+ * unpaid: waiting for the one-time payment (under 16: for a parent, who pays). age_check: paid, waiting for the
+ * member's bank check of age. provisioning: being created. ready: can be installed. too_young: the bank check showed
+ * the member is younger than BOLT's minimum age; the payment is refunded.
+ */
+export type EsimState = 'unpaid' | 'age_check' | 'provisioning' | 'ready' | 'too_young';
+
+/** How a bank check of age ended, for the page the bank sends the member or parent back to. */
+export type AgeCheckOutcome =
+  | 'ok'
+  /** The member is under 16 after all: a parent has to agree now. */
+  | 'parent_needed'
+  | 'too_young'
+  /** A parent check: the person isn't 18 or older. */
+  | 'not_adult'
+  /** This bank identity already verified another BOLT account. */
+  | 'in_use'
+  | 'cancelled'
+  | 'failed'
+  | 'expired'
+  | 'unknown';
+
+/** How long a started bank check can be finished. */
+const AGE_CHECK_MINUTES = 30;
 
 export interface MemberStatus {
   memberId: string;
   esim: {
-    /** unpaid: waiting for the one-time payment. provisioning: paid, eSIM being created. ready: can be installed. */
     state: EsimState;
     priceCents: number;
     activationCode: string | null;
   };
+  /**
+   * The bank check of age. needed: the member (16 or over) still has to do theirs. parent: under 16, the parent's
+   * check counts. done: passed (or a parent agreed). triesLeft: checks this account can still start.
+   */
+  ageCheck: { state: 'needed' | 'parent' | 'done'; triesLeft: number };
   /** Passkeys the member can log in with on another phone. */
   passkeys: number;
   /** Whether this phone gets notifications (data used up, payments, a new eSIM requested). */
@@ -158,6 +188,10 @@ interface StoredMember {
   line_warned_at: string | null;
   line_closed_at: string | null;
   parent_consent_at: string | null;
+  age_checked_at: string | null;
+  age_check_idx: string | null;
+  parent_checked_at: string | null;
+  parent_check_idx: string | null;
   bucket_updated_at: string;
   applied_profile: Profile | null;
   created_at: string;
@@ -190,6 +224,10 @@ interface MemberRow {
   line_warned_at: string | null;
   line_closed_at: string | null;
   parent_consent_at: string | null;
+  age_checked_at: string | null;
+  age_check_idx: string | null;
+  parent_checked_at: string | null;
+  parent_check_idx: string | null;
   bucket_updated_at: string;
   applied_profile: Profile | null;
   created_at: string;
@@ -367,11 +405,8 @@ export class Bolt {
       );
     this.logEvent(memberId, 'member.created', { isMinor: decision.isMinor, needsParent: decision.needsParent });
 
-    // A free eSIM is created straight away; a paid one once the order is paid (see applyOrderEvent). Under 16,
-    // nothing starts until a parent agrees.
-    if (this.config.esimPriceCents === 0 && !decision.needsParent && !(await this.provisionEsim(memberId))) {
-      throw new BoltError('esim_unavailable', 503, 'We could not create your eSIM right now. Try again in a few minutes.');
-    }
+    // No eSIM yet: it's made once the eSIM is paid and the age is checked with a bank (from 16: the member's own
+    // check; under 16: a parent's, who agrees). See readyForEsim.
     const m = this.member(memberId);
     const esim = m.sim_id && m.activation_code ? { simId: m.sim_id, activationCode: m.activation_code } : null;
     // Shown once, here: how the member gets back in on a new phone if they have no passkey.
@@ -394,8 +429,12 @@ export class Bolt {
   parentLink(memberId: string): { url: string; expiresAt: string } {
     const m = this.member(memberId);
     if (!this.needsParent(m)) throw new BoltError('no_parent_needed', 409, 'From 16 you decide for yourself.');
-    // Once a parent agreed, their link is how they withdraw: a new one would quietly take that away.
+    // Once a parent agreed, their link is how they withdraw: a new one would quietly take that away. The same once a
+    // parent paid from their link: they finish there, with their bank.
     if (m.parent_consent_at) throw new BoltError('consent_given', 409, 'Your parent already agreed. They can use the link they have.');
+    if (this.db.prepare("SELECT 1 FROM esim_orders WHERE member_id = ? AND kind = 'esim' AND status = 'paid' AND parent_token_hash IS NOT NULL").get(memberId)) {
+      throw new BoltError('parent_paid', 409, 'Your parent already paid. They finish on the link they have.');
+    }
     const token = newToken();
     const expiresAt = new Date(this.now().getTime() + PARENT_LINK_DAYS * 86_400_000).toISOString();
     this.db.prepare('UPDATE members SET parent_token_hash = ?, parent_token_expires = ? WHERE id = ?').run(hashToken(token), expiresAt, memberId);
@@ -421,6 +460,9 @@ export class Bolt {
       age: ageOn(m.birth_date, this.today()),
       consentGiven: m.parent_consent_at !== null,
       consentedAt: m.parent_consent_at,
+      // Whether the eSIM is paid (by the parent, or earlier by the member): then only the bank check is left.
+      paid: this.config.esimPriceCents === 0 || this.hasPaidOrder(m.id),
+      ageCheckTriesLeft: this.ageCheckTriesLeft(m.id),
       esimPriceCents: this.config.esimPriceCents,
       premiumPriceCents: this.config.premiumPriceCents,
       premiumDataMb: this.config.premiumDataMb,
@@ -428,20 +470,35 @@ export class Bolt {
   }
 
   /**
-   * The parent agrees. They pay the eSIM on the payment provider's page (iDEAL): when that payment arrives, consent
-   * is recorded with it (applyOrderEvent). A free eSIM (development only: production needs a price, see
-   * configProblems) records consent straight away.
+   * The parent agrees, in two steps. First the eSIM is paid, on the payment provider's page (iDEAL), unless it
+   * already is. Then the parent proves with their bank (iDIN/itsme) that they are 18 or over. Consent is recorded
+   * once both are done (maybeRecordParentConsent). Each call returns the next step: the payment page, or the bank.
    */
-  async parentConsent(token: string): Promise<{ checkoutUrl: string | null }> {
+  async parentConsent(token: string): Promise<{ checkoutUrl: string | null; ageCheckUrl: string | null }> {
     const m = this.member(this.memberForParentToken(token));
     if (m.parent_consent_at) throw new BoltError('consent_given', 409, 'You have already agreed.');
-    if (this.config.esimPriceCents === 0) {
-      this.recordParentConsent(m.id, 'link', this.now().toISOString(), hashToken(token));
-      if (!(await this.provisionEsim(m.id))) throw new BoltError('esim_unavailable', 503, 'We could not create the eSIM right now. Try again in a few minutes.');
-      return { checkoutUrl: null };
+    if (this.config.esimPriceCents > 0 && !this.hasPaidOrder(m.id)) {
+      const { checkoutUrl } = await this.createEsimOrder(m, hashToken(token));
+      return { checkoutUrl, ageCheckUrl: null };
     }
-    const { checkoutUrl } = await this.createEsimOrder(m, hashToken(token));
-    return { checkoutUrl };
+    return { checkoutUrl: null, ageCheckUrl: await this.startAgeCheck(m.id, 'parent', hashToken(token)) };
+  }
+
+  /**
+   * Record a parent's consent once the eSIM is paid and the parent passed their bank check. `tokenHash` is the
+   * parent link they used, which keeps working (to withdraw) until the member turns 16. Returns whether it was
+   * recorded now. Safe to call more than once.
+   */
+  private maybeRecordParentConsent(memberId: string, tokenHash: string | null): boolean {
+    const m = this.member(memberId);
+    if (m.parent_consent_at || !m.parent_checked_at || !this.needsParent(m)) return false;
+    const order = this.db
+      .prepare("SELECT id, parent_token_hash FROM esim_orders WHERE member_id = ? AND kind = 'esim' AND status = 'paid' ORDER BY paid_at DESC LIMIT 1")
+      .get(memberId) as { id: string; parent_token_hash: string | null } | undefined;
+    if (!order && this.config.esimPriceCents > 0) return false;
+    const ref = `${order ? `order:${order.id}` : 'free'} bank:${m.parent_checked_at}`;
+    this.recordParentConsent(memberId, ref, this.now().toISOString(), tokenHash ?? order?.parent_token_hash ?? null);
+    return true;
   }
 
   /**
@@ -544,8 +601,13 @@ export class Bolt {
       }
       if (member.sim_id || this.hasPaidOrder(order.member_id)) return refundDue();
       markPaid();
-      // A parent paid from the parent page: that is their consent for a member under 16, recorded with the order.
-      if (order.parent_consent) this.recordParentConsent(order.member_id, `order:${order.id}`, now, order.parent_token_hash);
+      if (order.parent_token_hash && !this.maybeRecordParentConsent(order.member_id, order.parent_token_hash)) {
+        // Under 16: the payment is one half of a parent's consent, their bank check the other, still to come. Until
+        // then the link the parent paid from is the one that works, even if the child made a newer one meanwhile.
+        this.db
+          .prepare('UPDATE members SET parent_token_hash = ?, parent_token_expires = ? WHERE id = ? AND parent_consent_at IS NULL')
+          .run(order.parent_token_hash, new Date(Date.parse(now) + PARENT_LINK_DAYS * 86_400_000).toISOString(), order.member_id);
+      }
       return true;
     });
     if (newlyPaid === null) return { duplicate: true, status: this.status(order.member_id) };
@@ -558,6 +620,178 @@ export class Bolt {
       }
     }
     return { duplicate: false, status: this.status(order.member_id) };
+  }
+
+  // ------------------------------------------------------------ age checks
+
+  /** From 16 the member proves their own age with their bank. Under 16 the parent's check counts instead. */
+  private needsAgeCheck(m: MemberRow): boolean {
+    return !this.needsParent(m) && m.age_checked_at === null && m.parent_consent_at === null;
+  }
+
+  /** Whether the age rules allow making the eSIM: a parent agreed (under 16), or the age was checked with a bank. */
+  private readyForEsim(m: MemberRow): boolean {
+    if (ageOn(m.birth_date, this.today()) < this.config.minAge) return false;
+    return this.needsParent(m) ? m.parent_consent_at !== null : m.age_checked_at !== null || m.parent_consent_at !== null;
+  }
+
+  private ageChecksUsed(memberId: string): number {
+    return (this.db.prepare('SELECT COUNT(*) AS n FROM age_checks WHERE member_id = ?').get(memberId) as { n: number }).n;
+  }
+
+  /** Bank checks started after `since` (all of them when null). */
+  private ageChecksSince(memberId: string, since: string | null): number {
+    return (this.db.prepare('SELECT COUNT(*) AS n FROM age_checks WHERE member_id = ? AND created_at > ?').get(memberId, since ?? '') as { n: number }).n;
+  }
+
+  private ageCheckTriesLeft(memberId: string): number {
+    return Math.max(0, this.config.ageCheckMaxTries - this.ageChecksUsed(memberId));
+  }
+
+  /** Where the bank sends the person back. Registered with Signicat as the client's redirect URI. */
+  get ageCheckRedirectUri(): string {
+    return `${this.config.publicBaseUrl}/v1/age-check/callback`;
+  }
+
+  /** From 16: the member starts their bank check, after paying the eSIM. Returns the bank's page to open. */
+  async startMemberAgeCheck(memberId: string): Promise<{ url: string }> {
+    const m = this.member(memberId);
+    if (!this.needsAgeCheck(m)) {
+      throw new BoltError('no_age_check_needed', 409, this.needsParent(m) ? 'Under 16 a parent agrees, and their bank check counts.' : 'Your age is already checked.');
+    }
+    // The eSIM fee pays for the check, so it comes after the payment.
+    if (this.config.esimPriceCents > 0 && !this.hasPaidOrder(memberId)) {
+      throw new BoltError('esim_not_paid', 409, 'Pay for your eSIM first, then check your age with your bank.');
+    }
+    return { url: await this.startAgeCheck(memberId, 'member', null) };
+  }
+
+  /** Start a bank check: a single-use state, nonce and PKCE verifier, kept until the bank sends the person back. */
+  private async startAgeCheck(memberId: string, purpose: AgeCheckPurpose, parentTokenHash: string | null): Promise<string> {
+    if (this.ageCheckTriesLeft(memberId) <= 0) {
+      throw new BoltError('age_check_limit', 429, 'No more bank checks can be started for this account. Contact BOLT support.');
+    }
+    const state = randomToken();
+    const nonce = randomToken();
+    const verifier = randomToken();
+    let url: string;
+    try {
+      url = await this.deps.ageChecker.authorizeUrl({ purpose, state, nonce, codeChallenge: pkceChallenge(verifier), redirectUri: this.ageCheckRedirectUri });
+    } catch {
+      throw new BoltError('age_check_unavailable', 503, "We couldn't reach the bank check right now. Try again in a few minutes.");
+    }
+    this.db
+      .prepare('INSERT INTO age_checks (id, member_id, purpose, state_hash, nonce, verifier_enc, parent_token_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(newId('agc'), memberId, purpose, hashToken(state), nonce, this.vault.seal('age_check_verifier', verifier), parentTokenHash, this.now().toISOString());
+    // Each check costs BOLT, passed or not: the eSIM fee pays for up to ageCheckMaxTries of them.
+    this.freePlan.ageCheckStarted();
+    this.logEvent(memberId, 'age_check.started', { purpose });
+    return url;
+  }
+
+  /**
+   * The bank sent the person back (GET /v1/age-check/callback). Each check finishes once: a replayed, unknown or
+   * late answer does nothing. Returns what to tell them, never personal data.
+   */
+  async finishAgeCheck(input: { state?: string; code?: string; error?: string }): Promise<{ purpose: AgeCheckPurpose | null; outcome: AgeCheckOutcome }> {
+    if (!input.state) return { purpose: null, outcome: 'unknown' };
+    const row = this.db.prepare('SELECT * FROM age_checks WHERE state_hash = ?').get(hashToken(input.state)) as
+      | {
+          id: string;
+          member_id: string;
+          purpose: AgeCheckPurpose;
+          nonce: string | null;
+          verifier_enc: string | null;
+          parent_token_hash: string | null;
+          created_at: string;
+          finished_at: string | null;
+        }
+      | undefined;
+    if (!row || row.finished_at || !row.nonce || !row.verifier_enc) return { purpose: row?.purpose ?? null, outcome: 'unknown' };
+    // Claim it before anything slow, so a second callback for the same check can't run it again.
+    const now = this.now();
+    const claimed = this.db
+      .prepare('UPDATE age_checks SET finished_at = ?, state_hash = NULL, nonce = NULL, verifier_enc = NULL WHERE id = ? AND finished_at IS NULL')
+      .run(now.toISOString(), row.id);
+    if (Number(claimed.changes) !== 1) return { purpose: row.purpose, outcome: 'unknown' };
+    const finish = (outcome: AgeCheckOutcome) => {
+      this.db.prepare('UPDATE age_checks SET outcome = ? WHERE id = ?').run(outcome, row.id);
+      this.logEvent(row.member_id, 'age_check.finished', { purpose: row.purpose, outcome });
+      return { purpose: row.purpose, outcome };
+    };
+    if (now.getTime() - Date.parse(row.created_at) > AGE_CHECK_MINUTES * 60_000) return finish('expired');
+    if (input.error || !input.code) return finish('cancelled');
+    let m: MemberRow;
+    try {
+      m = this.member(row.member_id);
+    } catch {
+      return finish('unknown');
+    }
+    let result: AgeCheckResult;
+    try {
+      result = await this.deps.ageChecker.redeem({
+        purpose: row.purpose,
+        code: input.code,
+        codeVerifier: this.vault.open('age_check_verifier', row.verifier_enc),
+        nonce: row.nonce,
+        redirectUri: this.ageCheckRedirectUri,
+      });
+    } catch (err) {
+      // Why it failed goes to the event log; AgeCheckError messages hold no personal data.
+      this.logEvent(m.id, 'age_check.error', { error: err instanceof AgeCheckError ? err.message : 'provider unreachable' });
+      return finish('failed');
+    }
+    const identity = this.vault.index('bank_identity', result.subject);
+    const outcome =
+      row.purpose === 'member' ? await this.applyMemberAgeCheck(m, result, identity) : await this.applyParentAgeCheck(m, result, identity, row.parent_token_hash);
+    return finish(outcome);
+  }
+
+  /** The member's own check: the date of birth from their bank replaces the one they typed. */
+  private async applyMemberAgeCheck(m: MemberRow, result: AgeCheckResult, identity: string): Promise<AgeCheckOutcome> {
+    if (!result.birthDate) return 'failed';
+    if (!this.needsAgeCheck(m)) return m.age_checked_at ? 'ok' : 'unknown';
+    // One bank identity verifies one BOLT account, and never the account of a child it agreed for as a parent:
+    // otherwise one adult could make any number of accounts look adult.
+    if (identity === m.parent_check_idx || this.db.prepare('SELECT 1 FROM members WHERE age_check_idx = ? AND id != ?').get(identity, m.id)) {
+      return 'in_use';
+    }
+    const birthDate = result.birthDate;
+    const age = ageOn(birthDate, this.today());
+    const tooYoung = age < this.config.minAge;
+    try {
+      transaction(this.db, () => {
+        this.db
+          .prepare('UPDATE members SET birth_date_enc = ?, age_checked_at = ?, age_check_idx = ? WHERE id = ?')
+          .run(this.vault.seal('birth_date', birthDate), this.now().toISOString(), identity, m.id);
+        this.logEvent(m.id, 'age_check.passed', { sameAsTyped: ageOn(m.birth_date, this.today()) === age });
+        if (tooYoung) {
+          // Too young for BOLT at all: no eSIM, and the payment goes back (staff refund it from the console).
+          this.db.prepare("UPDATE esim_orders SET status = 'refund_due' WHERE member_id = ? AND kind = 'esim' AND status = 'paid'").run(m.id);
+          this.logEvent(m.id, 'order.refund_due', { reason: 'below_min_age' });
+        }
+      });
+    } catch {
+      // The same bank identity finished another account's check at the same moment (the index is unique).
+      return 'in_use';
+    }
+    if (tooYoung) return 'too_young';
+    if (age < DIGITAL_CONSENT_AGE) return 'parent_needed';
+    await this.reconcile(m.id);
+    return 'ok';
+  }
+
+  /** A parent's check: only whether they are 18 or over. With the eSIM paid, that completes their consent. */
+  private async applyParentAgeCheck(m: MemberRow, result: AgeCheckResult, identity: string, tokenHash: string | null): Promise<AgeCheckOutcome> {
+    const adult = result.adult ?? (result.birthDate ? ageOn(result.birthDate, this.today()) >= ADULT_AGE : false);
+    // The member's own bank identity can't be their parent too.
+    if (!adult || identity === m.age_check_idx) return 'not_adult';
+    if (m.parent_consent_at) return 'ok';
+    if (!this.needsParent(m)) return 'unknown';
+    this.db.prepare('UPDATE members SET parent_checked_at = ?, parent_check_idx = ? WHERE id = ?').run(this.now().toISOString(), identity, m.id);
+    this.logEvent(m.id, 'parent.age_checked', {});
+    if (this.maybeRecordParentConsent(m.id, tokenHash)) await this.reconcile(m.id);
+    return 'ok';
   }
 
   pricing() {
@@ -676,6 +910,15 @@ export class Bolt {
     return row?.id ?? null;
   }
 
+  private esimState(m: MemberRow): EsimState {
+    if (m.sim_id) return 'ready';
+    if (ageOn(m.birth_date, this.today()) < this.config.minAge) return 'too_young';
+    // Under 16 the parent page takes it from here (parentConsent: 'needed'), paid or not.
+    if (this.needsParent(m) && !m.parent_consent_at) return 'unpaid';
+    if (this.config.esimPriceCents > 0 && !this.hasPaidOrder(m.id)) return 'unpaid';
+    return this.needsAgeCheck(m) ? 'age_check' : 'provisioning';
+  }
+
   status(memberId: string): MemberStatus {
     const m = this.member(memberId);
     const sub = this.subscription(memberId);
@@ -690,9 +933,13 @@ export class Bolt {
     return {
       memberId,
       esim: {
-        state: hasSim ? 'ready' : this.hasPaidOrder(memberId) ? 'provisioning' : 'unpaid',
+        state: this.esimState(m),
         priceCents: this.config.esimPriceCents,
         activationCode: m.activation_code,
+      },
+      ageCheck: {
+        state: this.needsParent(m) && !m.parent_consent_at ? 'parent' : this.needsAgeCheck(m) ? 'needed' : 'done',
+        triesLeft: this.ageCheckTriesLeft(memberId),
       },
       passkeys: this.access.passkeyCount(memberId),
       notifications: m.push_token !== null,
@@ -1679,8 +1926,10 @@ export class Bolt {
   async reconcile(memberId: string): Promise<boolean> {
     const m = this.member(memberId);
     if (!m.sim_id) {
-      // Not paid: nothing on the network yet. Paid but not created (the network was down): try now.
-      return this.hasPaidOrder(memberId) ? this.provisionEsim(memberId) : true;
+      // Not paid, or the age not checked yet: nothing on the network yet. Ready but not created (the network was
+      // down): try now.
+      const paid = this.config.esimPriceCents === 0 || this.hasPaidOrder(memberId);
+      return paid && this.readyForEsim(m) ? this.provisionEsim(memberId) : true;
     }
     const simId = m.sim_id;
     try {
@@ -1715,7 +1964,7 @@ export class Bolt {
           `SELECT m.id FROM members m WHERE m.deleted_at IS NULL AND (
              EXISTS (SELECT 1 FROM subscriptions s WHERE s.member_id = m.id)
              OR EXISTS (SELECT 1 FROM credits c WHERE c.member_id = m.id AND c.pushed_at IS NULL AND c.mb > 0)
-             OR (m.sim_id IS NULL AND EXISTS (
+             OR (m.sim_id IS NULL AND (m.age_checked_at IS NOT NULL OR m.parent_consent_at IS NOT NULL) AND EXISTS (
                    SELECT 1 FROM esim_orders o WHERE o.member_id = m.id AND o.kind = 'esim' AND o.status = 'paid'
                      AND (m.line_closed_at IS NULL OR o.paid_at > m.line_closed_at)))
              OR (m.sim_id IS NOT NULL AND (m.applied_profile IS NULL
@@ -2063,7 +2312,11 @@ export class Bolt {
       this.freePlan.esimCreated(welcomeMb);
       // What the eSIM fee leaves after the eSIM and its data prepays this line's monthly fee, if there is one.
       const leftover =
-        netOfVatCents(this.config.esimPriceCents, this.config.costs.vatPercent) * MC_PER_CENT - this.config.costs.esimCents * MC_PER_CENT - dataCostMc(welcomeMb, this.config.costs);
+        netOfVatCents(this.config.esimPriceCents, this.config.costs.vatPercent) * MC_PER_CENT -
+        this.config.costs.esimCents * MC_PER_CENT -
+        dataCostMc(welcomeMb, this.config.costs) -
+        // The bank checks this member (or their parent) started for this line, also paid from its fee.
+        this.ageChecksSince(memberId, current.line_closed_at) * this.config.ageCheckCostCents * MC_PER_CENT;
       this.db
         .prepare('UPDATE members SET line_fund_mc = ?, line_fund_day = ?, line_warned_at = NULL, line_closed_at = NULL WHERE id = ?')
         .run(Math.max(0, Math.round(leftover)), this.today(), memberId);
@@ -2208,6 +2461,10 @@ export class Bolt {
       line_warned_at: row.line_warned_at,
       line_closed_at: row.line_closed_at,
       parent_consent_at: row.parent_consent_at,
+      age_checked_at: row.age_checked_at,
+      age_check_idx: row.age_check_idx,
+      parent_checked_at: row.parent_checked_at,
+      parent_check_idx: row.parent_check_idx,
       polls_blocked_until: row.polls_blocked_until,
       surveys_on_at: row.surveys_on_at,
       surveys_off: row.surveys_off,

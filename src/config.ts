@@ -69,6 +69,15 @@ export interface Config {
   /** Youngest age that can turn surveys on. Never below 16. */
   surveyMinAge: number;
   /**
+   * The bank check of age: iDIN (becoming itsme) through Signicat, with OpenID Connect. null means the test check,
+   * a form where the tester picks the bank's answer: for development and the test server only, refused in production.
+   */
+  signicat: { domain: string; clientId: string; clientSecret: string; idp: 'idin' | 'itsme' } | null;
+  /** What one bank check costs BOLT, in cents (from the Signicat contract). The eSIM fee pays for it. */
+  ageCheckCostCents: number;
+  /** Bank checks one member can start: their own and a parent's together. The eSIM fee pays for all of them. */
+  ageCheckMaxTries: number;
+  /**
    * Euro cents BOLT counts per US dollar a survey company pays. Deliberately below the real rate: they pay in
    * dollars one to three months later, so exchange-rate moves and transfer costs must not leave data unpaid.
    */
@@ -280,6 +289,21 @@ function primeearn(env: NodeJS.ProcessEnv): Config['primeearn'] {
   return { appId: v[0]!, salt: v[1]! };
 }
 
+function signicat(env: NodeJS.ProcessEnv): Config['signicat'] {
+  const v = allOrNone(env, ['SIGNICAT_DOMAIN', 'SIGNICAT_CLIENT_ID', 'SIGNICAT_CLIENT_SECRET']);
+  if (!v) return null;
+  if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(v[0]!)) throw new Error('SIGNICAT_DOMAIN must be the account domain from the Signicat dashboard, like bolt.sandbox.signicat.com');
+  const idp = env.AGE_CHECK_IDP || 'idin';
+  if (idp !== 'idin' && idp !== 'itsme') throw new Error('AGE_CHECK_IDP must be idin or itsme');
+  return { domain: v[0]!, clientId: v[1]!, clientSecret: v[2]!, idp };
+}
+
+function ageCheckTries(env: NodeJS.ProcessEnv): number {
+  const n = int(env, 'AGE_CHECK_MAX_TRIES', 3);
+  if (n < 1 || n > 10) throw new Error('AGE_CHECK_MAX_TRIES must be between 1 and 10');
+  return n;
+}
+
 function surveyDailyCap(env: NodeJS.ProcessEnv): number {
   const usd = int(env, 'SURVEY_DAILY_CAP_USD', 30);
   if (usd < 1) throw new Error('SURVEY_DAILY_CAP_USD must be at least 1');
@@ -337,6 +361,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     primeearn: primeearn(env),
     surveyCompanyMinAge: surveyCompanyMinAge(env, surveyMinAge),
     surveyMinAge,
+    signicat: signicat(env),
+    // A placeholder: iDIN age checks cost about 30 to 50 cents through brokers in 2025. Set it from the contract.
+    ageCheckCostCents: int(env, 'AGE_CHECK_COST_CENTS', 50),
+    ageCheckMaxTries: ageCheckTries(env),
     surveyEurCentsPerUsd: int(env, 'SURVEY_EUR_CENTS_PER_USD', 80),
     surveyReversalLimit: int(env, 'SURVEY_REVERSAL_LIMIT', 3),
     surveyDailyCapUsd: surveyDailyCap(env),

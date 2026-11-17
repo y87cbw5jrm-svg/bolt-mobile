@@ -9,7 +9,7 @@ This first version covers the two parts that make BOLT different:
 1. **The never-cut-off rule.** A SIM is always on one of four speed profiles. Running out of data or missing a payment changes the speed, never the connection.
 2. **Proof that a sponsored message was watched** before any data is credited, for both direct-sold sponsors and AdMob rewarded ads.
 
-Payments run through **Mollie** (iDEAL first payment, then a monthly SEPA direct debit) when `MOLLIE_API_KEY` is set, and through an in-memory fake otherwise. The network (MVNE) is still a fake behind an interface, so the whole flow runs and is tested locally (see [What's next](#whats-next)).
+Payments run through **Mollie** (iDEAL first payment, then a monthly SEPA direct debit) when `MOLLIE_API_KEY` is set, and through an in-memory fake otherwise. Ages are checked with the member's or parent's **bank** (iDIN, which itsme is taking over) through Signicat when `SIGNICAT_*` is set, and with a test form otherwise. The network (MVNE) is still a fake behind an interface, so the whole flow runs and is tested locally (see [What's next](#whats-next)).
 
 ## Speed profiles
 
@@ -30,7 +30,7 @@ There is no "barred" profile in the code. `decideProfile` in `src/core/policy.ts
 
   | Difference | Who | Why |
   | --- | --- | --- |
-  | A parent agrees and pays the eSIM before BOLT starts | under 16 | GDPR art. 8, UAVG art. 5 (age of digital consent) |
+  | A parent agrees, pays the eSIM and proves with their bank that they're an adult, before BOLT starts | under 16 | GDPR art. 8, UAVG art. 5 (age of digital consent); art. 8(2) asks for reasonable efforts to check the consent |
   | Premium is paid by a parent | under 18 | Burgerlijk Wetboek art. 1:234 (a minor's contracts need a parent's consent) |
   | No alcohol ads | under 18 | Reclamecode voor Alcoholhoudende Dranken |
   | No gambling or lottery ads | under 24 | Wet op de kansspelen art. 4a; Besluit werving, reclame en verslavingspreventie kansspelen |
@@ -139,8 +139,16 @@ There is no "barred" profile in the code. `decideProfile` in `src/core/policy.ts
 - **The brand sees answers only after the poll closes** (it ends or its budget is used), so results can't be compared from day to day to single someone out, and only with at least 10 answers. Groups under 10 are folded into "other groups"; if that fold is under 10 too, the next-smallest groups are folded in so it can't be worked out from the total.
 - Questions can't change once someone has answered.
 
+**Ages are checked with a bank** (`src/gateways/age-check.ts`, `Bolt.finishAgeCheck`)
+- The age a member types only decides which way they go. What counts is their bank's: the Dutch banks' identification, iDIN, which itsme bought in December 2025 and replaces by 31 December 2027 (itsme shows up inside iDIN from June 2026). Banks check their customers' identity documents under the anti-money-laundering act (Wwft). BOLT connects through Signicat with OpenID Connect (authorization code, PKCE, a nonce and a single-use state, the ID token's signature checked against Signicat's keys, sandbox tokens refused in production).
+- **From 16:** after paying the eSIM, the member shows their age with their bank. BOLT asks only for the date of birth (iDIN's `date-of-birth`; itsme sends it with the name, which BOLT drops unread), and that date replaces the one they typed. If the bank shows they're under 16, a parent has to agree (without paying again); under `MIN_AGE`, the payment is marked for a refund and no eSIM is made.
+- **Under 16:** the parent's bank check counts. On the parent page the parent pays the eSIM (unless the member already did) and then shows with their bank that they're 18 or over: BOLT asks only that (iDIN's `eighteen-or-older`). Consent is recorded once both are done.
+- **One bank login, one account.** BOLT keeps the bank's pseudonymous id for the person only as a keyed blind index: the same bank login can't verify a second account, nor the account of a child it agreed for as a parent. Deleting the account frees it.
+- **Every check is paid from the eSIM fee.** A check costs money whether it passes or not (`AGE_CHECK_COST_CENTS`, 50 by default: set it from the contract), so it comes after the payment, an account can start at most `AGE_CHECK_MAX_TRIES` (3), and production refuses an eSIM price that can't pay for all of them. Each check is in the free plan's books; what a line's checks didn't use goes to its line fund.
+- The callback answers each check once; a replayed, unknown or late answer (after 30 minutes) changes nothing. Nothing from the bank is logged.
+
 **Under-18s** (`src/core/age.ts`, `src/core/campaigns.ts`)
-- Minimum age is 13 by default (`MIN_AGE`, never lower). Under 16, the Dutch age of digital consent (GDPR art. 8, UAVG art. 5), a parent has to agree before BOLT starts. The member can sign up, but can't order an eSIM or earn data; the app shares a parent link instead. On BOLT's parent page (`/parent`, Dutch and English) the parent reads what BOLT is, what it keeps and what it never shows their child (no surveys, no alcohol, gambling, tobacco or vape ads, Google's child setting), confirms they're the parent or guardian, and pays the eSIM with iDEAL. That payment is the proof of consent, kept with the order; BOLT keeps no bank details. The link's token is in the URL fragment, which browsers never send to a server, so it's in no log; it works 14 days, and once the parent agrees, until the child turns 16, so the parent can withdraw consent with it, which deletes the account. Production refuses `MIN_AGE` under 16 with a free eSIM, since then there'd be no payment to prove consent. Sign-ups whose parent never agrees are removed after 30 days, like any unpaid sign-up.
+- Minimum age is 13 by default (`MIN_AGE`, never lower). Under 16, the Dutch age of digital consent (GDPR art. 8, UAVG art. 5), a parent has to agree before BOLT starts. The member can sign up, but can't order an eSIM or earn data; the app shares a parent link instead. On BOLT's parent page (`/parent`, Dutch and English) the parent reads what BOLT is, what it keeps and what it never shows their child (no surveys, no alcohol, gambling, tobacco or vape ads, Google's child setting), confirms they're the parent or guardian, pays the eSIM with iDEAL and shows with their bank that they're 18 or over. The payment and the bank check together are the record of consent; BOLT keeps no bank details. The link's token is in the URL fragment, which browsers never send to a server, so it's in no log; it works 14 days (and 14 days from the parent's payment, to finish with their bank), and once the parent agrees, until the child turns 16, so the parent can withdraw consent with it, which deletes the account. Once a parent paid, the child can't make a new link. Production refuses `MIN_AGE` under 16 with a free eSIM, since then nothing pays for the parent's bank check. Sign-ups whose parent never agrees are removed after 30 days, like any unpaid sign-up.
 - Targeting is by age only. No browsing, location or network data is used.
 - Alcohol, gambling, tobacco and vaping campaigns never reach under-18s, even if a campaign is missing its age limit.
 - Premium checkout for under-18s is addressed to a parent.
@@ -160,9 +168,11 @@ Member app (header `Authorization: Bearer <token from signup>`):
 | --- | --- | --- |
 | `GET` | `/v1/pricing` | eSIM and premium prices, no login needed |
 | `GET` | `/v1/signup-options` | Countries BOLT serves and the gender options |
-| `POST` | `/v1/members` | Sign up with `{ birthDate, gender?, country?, parentalConsentRef? }`. Returns the member token and status (and the eSIM, only if it's free) |
+| `POST` | `/v1/members` | Sign up with `{ birthDate, gender?, country? }`. Returns the member token and status. No eSIM yet: it comes after the payment and the bank check of age |
 | `PATCH` | `/v1/me` | `{ gender }`. Change what the member told us about their gender |
 | `POST` | `/v1/me/esim-order` | Start the one-time eSIM payment. Returns a checkout URL |
+| `POST` | `/v1/me/age-check` | From 16, after paying: start the bank check of age. Returns the bank's page (`url`) to open. `ageCheck` in `GET /v1/me` says whether it's needed and how many tries are left |
+| `GET` | `/v1/age-check/callback` | Where the bank sends the member or parent back (`state`, `code`). Members get a short page telling them to go back to the app; parents go back to the parent page |
 | `GET` | `/v1/me` | Plan, speed profile, data left, data earned today, messages left today, passkeys, notifications on or off, the survey companies the member may use |
 | `GET` | `/v1/me/export` | Everything BOLT holds about the member, as JSON |
 | `DELETE` | `/v1/me` | `{ confirm: "DELETE" }`. Deletes the account |
@@ -186,15 +196,15 @@ Member app (header `Authorization: Bearer <token from signup>`):
 | `DELETE` | `/v1/me/premium` | Cancel premium. It runs to the end of the paid month |
 | `POST` | `/v1/me/surveys/:company` | Open one company's surveys (`bitlabs`, `tapresearch`, `ayet`, `theoremreach`, `inbrain`, `primeearn`): turns surveys on and returns that company's survey wall link, with the member's random id for that company. Refused when the member is too young for it. The companies a member may open are in `surveys.companies` of `GET /v1/me` |
 | `DELETE` | `/v1/me/surveys` | Turn surveys off. Every company the member opened is asked to delete its profile of them; turning surveys on again uses new ids |
-| `POST` | `/v1/me/parent-link` | Under 16: a link for a parent (`/parent#<token>`) to share from the app. Refused once a parent agreed, so the parent's link keeps working |
+| `POST` | `/v1/me/parent-link` | Under 16: a link for a parent (`/parent#<token>`) to share from the app. Refused once a parent paid or agreed, so the parent's link keeps working |
 
 Parent page (header `Authorization: Bearer <token from the parent link>`):
 
 | Method | Path | What it does |
 | --- | --- | --- |
 | `GET` | `/parent` | The page, in Dutch and English |
-| `GET` | `/v1/parent` | The child's age, whether consent is given, and the prices. Nothing that identifies the child |
-| `POST` | `/v1/parent/consent` | Agree: starts the eSIM payment (iDEAL); consent is recorded when it's paid |
+| `GET` | `/v1/parent` | The child's age, whether consent is given, whether the eSIM is paid, bank checks left, and the prices. Nothing that identifies the child |
+| `POST` | `/v1/parent/consent` | Agree. Returns the next step: the eSIM payment (`checkoutUrl`, iDEAL), or once it's paid, the bank check (`ageCheckUrl`). Consent is recorded when both are done |
 | `POST` | `/v1/parent/withdraw` | `{ confirm: "DELETE" }`: withdraw consent. The account is deleted and the line ends |
 
 Sponsor portal (header `Authorization: Bearer <sponsor token>`), for advertisers:
@@ -328,7 +338,9 @@ Surveys are off until a survey company's keys are set (see "Survey companies" be
 
 To try real payments, set `MOLLIE_API_KEY` to a Mollie **test** key and `PUBLIC_BASE_URL` to an address Mollie can reach (a tunnel works for local testing).
 
-The server refuses to start with `NODE_ENV=production` until a real MVNE adapter replaces the fake network.
+Without `SIGNICAT_DOMAIN`, `SIGNICAT_CLIENT_ID` and `SIGNICAT_CLIENT_SECRET` the age check is a test form, marked as a test, where you pick what the bank would answer. With a Signicat sandbox account it runs against Signicat's test banks: register `<PUBLIC_BASE_URL>/v1/age-check/callback` as the OIDC client's redirect URI, with the scopes `openid`, `date-of-birth` and `eighteen-or-older` (iDIN) or `profile` (itsme).
+
+The server refuses to start with `NODE_ENV=production` until a real MVNE adapter replaces the fake network, and without Signicat.
 
 There are no database migrations yet because there's no production data. If the schema changes, the server refuses an old development database with a clear message: delete the file and start again.
 
@@ -338,7 +350,7 @@ The test builds of the app (`app/eas.json`) talk to a test server on Render, des
 
 The free plan has no disk, so the database starts empty each time the server starts: after every update, and after 15 minutes without use (it then takes about a minute to wake up, and the app shows "can't reach BOLT" until it has). Testers sign up again then; the app tells them they were signed out. To keep data, choose a paid plan in Render and attach a disk at `/data`.
 
-It runs in development mode: a fake network (its eSIM codes don't work on a phone), no payments (the eSIM is free) and no survey companies or AdMob until their keys are set in Render. Never put real member data on it. For a staff login, open the service's *Shell* in Render and run `node dist/staff-cli.js add "Your name"`. `TRUST_PROXY` is `true` there because only Render's proxy can reach the service; on a production server, set it to the exact number of proxies in front of BOLT.
+It runs in development mode: a fake network (its eSIM codes don't work on a phone), no payments (the eSIM is free), the test form instead of the bank check of age, and no survey companies or AdMob until their keys are set in Render. Never put real member data on it. For a staff login, open the service's *Shell* in Render and run `node dist/staff-cli.js add "Your name"`. `TRUST_PROXY` is `true` there because only Render's proxy can reach the service; on a production server, set it to the exact number of proxies in front of BOLT.
 
 ## Layout
 
@@ -346,7 +358,8 @@ It runs in development mode: a fake network (its eSIM codes don't work on a phon
 src/
   core/        pure rules: policy, subscription, age, campaigns, survey companies, economics, notification texts
   verify/      signature checks: AdMob and the survey companies
-  gateways/    MVNE and payment interfaces, fakes, and the Mollie adapter
+  gateways/    MVNE, payment and age-check interfaces, fakes, and the Mollie and Signicat adapters
+  age-check/   the pages around the bank check (back to the app; the test form)
   bolt.ts      the service: members, views, rewards, payments, network sync
   admin.ts     staff console: campaigns, sponsor reports, pilot numbers, support
   admin/       the staff console page
@@ -361,6 +374,7 @@ app/           the member app (Expo)
 ## What's next
 
 - **MVNE adapter.** Implement `NetworkGateway` for the chosen MVNE: eSIM ordering, profile switching and bucket credits. Translate its usage notifications into `/internal/network-events`. Whether BOLT's eSIMs have a phone number is still open, to be settled in the deal with the MVNE (Firsty). BOLT works either way: without a number it stores none; with one it keeps it encrypted for support, and the app doesn't show it. The test server's fake network gives none.
+- **Bank check of age in production.** A Signicat contract (iDIN age verification and identification, later itsme), its price in `AGE_CHECK_COST_CENTS`, and the production redirect URI. Move `AGE_CHECK_IDP` to `itsme` before iDIN closes on 31 December 2027. A member who paid but can't do the check (no Dutch bank login) needs support for now: refund, or a parent who checks with their bank.
 - **Refunds** for orders marked `refund_due` are manual for now.
 - **Mollie chargebacks.** A SEPA debit can be reversed weeks later. Mollie reports it as a chargeback on a paid payment; BOLT doesn't act on those yet.
 - **Device attestation** (Google Play Integrity, Apple App Attest) before crediting data for a message. It needs native code in the app (a development build) and credentials from Google and Apple.

@@ -91,6 +91,8 @@ export interface FreeLedger {
   costWelcome: number;
   /** eSIM profiles, new and replacement. */
   costEsim: number;
+  /** Bank checks of age (members 16 and over, and parents), paid from the eSIM fee. */
+  costAgeChecks: number;
   /** Data used at 32 kbit/s past the reserve, less what members have paid back from data they earned since. */
   costFloor: number;
   /** Monthly line fees for free lines, if the network charges them. */
@@ -110,13 +112,14 @@ export const EMPTY_LEDGER: FreeLedger = {
   costSurveyReversed: 0,
   costWelcome: 0,
   costEsim: 0,
+  costAgeChecks: 0,
   costFloor: 0,
   costLines: 0,
 };
 
 /** Costs no single message or sponsored week pays for, after the eSIM fees: what the margin has to cover. */
 export function sharedCostsMc(l: FreeLedger): number {
-  return l.costFloor + l.costLines + l.costEsim + l.costWelcome + l.costSurveyReversed - l.revEsim;
+  return l.costFloor + l.costLines + l.costEsim + l.costAgeChecks + l.costWelcome + l.costSurveyReversed - l.revEsim;
 }
 
 /**
@@ -155,6 +158,7 @@ export function balanceMc(l: FreeLedger): number {
       l.costSurveyReversed +
       l.costWelcome +
       l.costEsim +
+      l.costAgeChecks +
       l.costFloor +
       l.costLines)
   );

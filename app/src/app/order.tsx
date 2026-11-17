@@ -1,7 +1,7 @@
 import { Redirect, router, useFocusEffect } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
 import { useCallback, useState } from 'react';
-import { Pressable, Share, View } from 'react-native';
+import { Platform, Pressable, Share, View } from 'react-native';
 import { Button, Notice, Row, Screen, Txt } from '../components/ui';
 import { ApiError, type MemberStatus } from '../lib/api';
 import { formatEuros } from '../lib/format';
@@ -17,6 +17,7 @@ export default function Order() {
   const [waiting, setWaiting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sent, setSent] = useState(false);
+  const [checking, setChecking] = useState(false);
 
   const price = formatEuros(status?.esim.priceCents ?? pricing.esimPriceCents, lang);
 
@@ -56,6 +57,39 @@ export default function Order() {
       await new Promise((r) => setTimeout(r, 3000));
     }
     setWaiting(false);
+  }
+
+  /**
+   * From 16, after paying: the member shows their age with their bank. On a phone the bank's page opens in an
+   * in-app browser and this continues when it's closed; on the web it opens in a new tab, so keep checking longer.
+   */
+  async function checkAge() {
+    setBusy(true);
+    setError(null);
+    let url: string;
+    try {
+      url = (await api.startAgeCheck()).url;
+    } catch (err) {
+      const code = err instanceof ApiError ? err.code : '';
+      setError(
+        code === 'offline' ? t.common.offline : code === 'age_check_limit' ? t.order.ageCheckLimit : code === 'age_check_unavailable' ? t.order.ageCheckDown : t.common.genericError,
+      );
+      setBusy(false);
+      return;
+    }
+    await WebBrowser.openBrowserAsync(url);
+    setBusy(false);
+    setChecking(true);
+    const rounds = Platform.OS === 'web' ? 200 : 20;
+    for (let i = 0; i < rounds; i++) {
+      const fresh = await api.me().catch(() => null);
+      if (fresh) setStatus(fresh);
+      if (await next(fresh)) return;
+      // The check ended another way (a parent is needed, or too young): the screen shows what's next.
+      if (fresh && fresh.esim.state !== 'age_check' && fresh.esim.state !== 'provisioning') break;
+      await new Promise((r) => setTimeout(r, 3000));
+    }
+    setChecking(false);
   }
 
   async function startOrder(): Promise<string | null> {
@@ -106,11 +140,13 @@ export default function Order() {
   }
 
   const provisioning = status?.esim.state === 'provisioning';
+  const ageCheck = status?.esim.state === 'age_check';
+  const tooYoung = status?.esim.state === 'too_young';
 
   return (
     <Screen>
       <Txt variant="display">{t.order.title}</Txt>
-      <Txt>{t.order.body(price)}</Txt>
+      <Txt>{(status?.esim.priceCents ?? pricing.esimPriceCents) > 0 ? t.order.body(price) : t.order.bodyFree}</Txt>
       <View style={{ gap: 10 }}>
         {t.order.included.map((line) => (
           <Row key={line} style={{ alignItems: 'flex-start' }}>
@@ -124,6 +160,22 @@ export default function Order() {
 
       {provisioning ? (
         <Notice>{t.order.provisioning}</Notice>
+      ) : tooYoung ? (
+        <Notice tone="bad">{t.order.tooYoung}</Notice>
+      ) : ageCheck && status ? (
+        <>
+          <Txt variant="title">{t.order.ageCheckTitle}</Txt>
+          <Txt>{t.order.ageCheckBody(status.esim.priceCents > 0)}</Txt>
+          <Button label={t.order.ageCheckButton} kind="volt" onPress={checkAge} loading={busy} disabled={status.ageCheck.triesLeft === 0} />
+          {status.ageCheck.triesLeft === 0 ? (
+            <Notice tone="bad">{t.order.ageCheckLimit}</Notice>
+          ) : status.ageCheck.triesLeft < 3 ? (
+            <Txt variant="small" tone="muted">
+              {t.order.ageCheckTries(status.ageCheck.triesLeft)}
+            </Txt>
+          ) : null}
+          {checking ? <Notice>{t.order.ageCheckWaiting}</Notice> : null}
+        </>
       ) : status?.parentConsent === 'needed' ? (
         <>
           <Notice>{t.order.parentNeeded}</Notice>
@@ -170,7 +222,7 @@ export default function Order() {
         </>
       )}
 
-      {waiting && !provisioning ? <Notice>{t.order.waiting}</Notice> : null}
+      {waiting && !provisioning && !ageCheck ? <Notice>{t.order.waiting}</Notice> : null}
       {error ? <Notice tone="bad">{error}</Notice> : null}
     </Screen>
   );

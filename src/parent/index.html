@@ -44,13 +44,23 @@
   'use strict';
   var main = document.getElementById('main');
   var token = location.hash.slice(1);
+  // The token is kept in this tab while the parent is at the payment page or their bank, which send them back
+  // here without it. sessionStorage ends with the tab.
+  try {
+    if (token) sessionStorage.setItem('bolt.parent', token);
+    else token = sessionStorage.getItem('bolt.parent') || '';
+  } catch (e) { /* storage off: the parent opens the link again */ }
+  var query = new URLSearchParams(location.search);
+  var checked = query.get('check');
+  var paidBack = query.get('paid') === '1';
   var lang = (navigator.language || 'nl').slice(0, 2) === 'nl' ? 'nl' : 'en';
   var info = null;
+  var polls = 0;
 
   var T = {
     nl: {
       other: 'English',
-      paid: 'Bedankt! De betaling is binnen. De eSIM wordt nu klaargezet: je kind kan hem in de BOLT-app installeren.',
+      paid: 'Bedankt, de betaling is binnen. Open de link van je kind opnieuw voor de laatste stap: laten zien dat je volwassen bent.',
       noLink: 'Deze link is niet compleet. Vraag je kind om de link opnieuw te sturen vanuit de BOLT-app.',
       invalid: 'Deze link werkt niet meer. Vraag je kind om een nieuwe link te sturen vanuit de BOLT-app.',
       error: 'Er ging iets mis. Probeer het zo nog eens.',
@@ -60,7 +70,7 @@
       what: function (esim, premium, gb) { return [
         'Een eSIM met gratis mobiele data, betaald door sponsors. Geen maandrekening.',
         'Is de data op, dan blijft je kind online op lage snelheid (32 kbit/s), genoeg voor chatberichten. Je kind wordt nooit afgesloten.',
-        esim ? 'De eSIM kost eenmalig ' + esim + '. Dat betaal je hieronder met iDEAL.' : 'De eSIM is gratis.',
+        esim ? 'De eSIM kost eenmalig ' + esim + '. Dat betaal je hieronder met iDEAL (tenzij je kind al betaald heeft).' : 'De eSIM is gratis.',
         'Premium (' + gb + ' per maand op volle snelheid) kost ' + premium + ' per maand en wordt door een ouder betaald. Dat is niet verplicht.'
       ]; },
       adsTitle: 'Reclame en polls voor je kind',
@@ -74,16 +84,27 @@
       dataTitle: 'Wat BOLT bewaart',
       data: [
         'De geboortedatum, het land en (als je kind dat invult) het geslacht, versleuteld. Geen naam, adres of e-mailadres.',
-        'Het telefoonnummer van de eSIM (versleuteld) en hoeveel data er nog over is.',
+        'Het telefoonnummer van de eSIM als die er een heeft (versleuteld), en hoeveel data er nog over is.',
         'Welke video’s je kind heeft bekeken (90 dagen) en de geschiedenis van het account (400 dagen).',
-        'Je betaalt via Mollie. BOLT bewaart je bankgegevens niet; de betaling geldt als bewijs van je toestemming.'
+        'Je betaalt via Mollie. BOLT bewaart je bankgegevens niet.',
+        'Van de controle met je bank: dat je 18 of ouder bent, wanneer, en een onleesbare code van je bankinlog (geen naam). Met die code kan dezelfde bankinlog niet ook het account van je kind als volwassene goedkeuren.',
+        'Je betaling en je controle met je bank samen gelden als bewijs van je toestemming.'
       ],
       withdrawNote: 'Tot je kind 16 is, kun je je toestemming altijd intrekken via deze link. Het account wordt dan verwijderd en de eSIM stopt. Bewaar deze link dus goed.',
       parent: 'Ik ben de ouder of voogd van dit kind.',
       agree: 'Ik geef toestemming dat mijn kind BOLT gebruikt, zoals hierboven beschreven.',
       pay: function (esim) { return 'Toestemming geven en ' + esim + ' betalen met iDEAL'; },
-      agreeFree: 'Toestemming geven',
-      done: 'Bedankt. Je toestemming is vastgelegd. Je kind kan nu de BOLT-app openen.',
+      agreeFree: 'Toestemming geven en bevestigen met je bank',
+      bank: 'Bevestigen met je bank',
+      steps: 'Zo werkt het: 1. je betaalt de eSIM, 2. je laat met je bank (iDIN of itsme) zien dat je 18 of ouder bent. Daarna kan je kind de eSIM installeren.',
+      stepsPaid: 'De eSIM is al betaald. Nog één stap: laat met je bank (iDIN of itsme) zien dat je 18 of ouder bent.',
+      stepsFree: 'Eén stap: laat met je bank (iDIN of itsme) zien dat je 18 of ouder bent.',
+      bankWhy: 'Zo weet BOLT dat een volwassene toestemming geeft, en niet je kind zelf. Van je bank bewaart BOLT alleen dat je 18 of ouder bent.',
+      waitingPay: 'We wachten op de bevestiging van je betaling…',
+      notAdult: 'Volgens je bank ben je jonger dan 18. Alleen een ouder of voogd van 18 jaar of ouder kan toestemming geven.',
+      checkFailed: 'De controle met je bank is niet gelukt. Probeer het opnieuw.',
+      noTries: 'Er kan geen nieuwe controle met je bank meer worden gestart. Neem contact op met BOLT, dan helpen we je verder.',
+      done: 'Bedankt. Je toestemming is vastgelegd. De eSIM wordt klaargezet: je kind kan nu de BOLT-app openen.',
       given: function (date) { return 'Je hebt op ' + date + ' toestemming gegeven.'; },
       withdrawTitle: 'Toestemming intrekken',
       withdrawBody: 'Het account van je kind wordt verwijderd, de eSIM stopt en de persoonsgegevens worden gewist. Dit kun je niet ongedaan maken.',
@@ -93,7 +114,7 @@
     },
     en: {
       other: 'Nederlands',
-      paid: 'Thank you! The payment has arrived. The eSIM is being created: your child can open the BOLT app to install it.',
+      paid: "Thank you, the payment has arrived. Open your child's link again for the last step: showing you're an adult.",
       noLink: 'This link is incomplete. Ask your child to send it again from the BOLT app.',
       invalid: 'This link no longer works. Ask your child to send a new one from the BOLT app.',
       error: 'Something went wrong. Try again in a moment.',
@@ -103,7 +124,7 @@
       what: function (esim, premium, gb) { return [
         'An eSIM with free mobile data, paid for by sponsors. No monthly bill.',
         'When the data runs out your child stays online at low speed (32 kbit/s), enough for messages. Never cut off.',
-        esim ? 'The eSIM costs ' + esim + ', once. You pay it below with iDEAL.' : 'The eSIM is free.',
+        esim ? 'The eSIM costs ' + esim + ', once. You pay it below with iDEAL (unless your child already paid).' : 'The eSIM is free.',
         'Premium (' + gb + ' a month at full speed) costs ' + premium + ' a month and is paid by a parent. It isn\'t needed.'
       ]; },
       adsTitle: 'Ads and polls for your child',
@@ -117,16 +138,27 @@
       dataTitle: 'What BOLT keeps',
       data: [
         'Date of birth, country, and gender if your child gives it, encrypted. No name, address or email.',
-        'The eSIM\'s phone number (encrypted) and how much data is left.',
-        'Which messages your child watched (90 days) and the account\'s history (400 days).',
-        'Your payment goes through Mollie. BOLT doesn\'t keep your bank details; the payment is the record of your permission.'
+        'The eSIM\'s phone number if it has one (encrypted), and how much data is left.',
+        'Which videos your child watched (90 days) and the account\'s history (400 days).',
+        'Your payment goes through Mollie. BOLT doesn\'t keep your bank details.',
+        'From your bank check: that you are 18 or over, when, and an unreadable code of your bank login (no name). With it, the same bank login can\'t also approve your child\'s account as an adult.',
+        'Your payment and your bank check together are the record of your permission.'
       ],
       withdrawNote: 'You can withdraw your permission at any time with this same link, until your child is 16. The account is then deleted and the line stops. So keep the link.',
       parent: 'I am the parent or legal guardian of this child.',
       agree: 'I give permission for my child to use BOLT, as described above.',
       pay: function (esim) { return 'Agree and pay ' + esim + ' with iDEAL'; },
-      agreeFree: 'Agree',
-      done: 'Thank you. Your permission is recorded. Your child can open the BOLT app.',
+      agreeFree: 'Agree and confirm with your bank',
+      bank: 'Confirm with your bank',
+      steps: 'How it works: 1. you pay for the eSIM, 2. you show with your bank (iDIN or itsme) that you are 18 or over. Then your child can install the eSIM.',
+      stepsPaid: 'The eSIM is already paid. One step left: show with your bank (iDIN or itsme) that you are 18 or over.',
+      stepsFree: 'One step: show with your bank (iDIN or itsme) that you are 18 or over.',
+      bankWhy: 'That way BOLT knows an adult agrees, not your child. Of what your bank shares, BOLT keeps only that you are 18 or over.',
+      waitingPay: 'Waiting for your payment to be confirmed…',
+      notAdult: 'Your bank says you are under 18. Only a parent or guardian aged 18 or over can give permission.',
+      checkFailed: "The bank check didn't work. Try again.",
+      noTries: "No new bank check can be started. Contact BOLT and we'll help you.",
+      done: 'Thank you. Your permission is recorded. The eSIM is being set up: your child can open the BOLT app.',
       given: function (date) { return 'You gave permission on ' + date + '.'; },
       withdrawTitle: 'Withdraw permission',
       withdrawBody: 'Your child\'s account is deleted, the line stops and personal data is erased. This can\'t be undone.',
@@ -160,10 +192,11 @@
     var t = T[lang];
     document.documentElement.lang = lang;
     document.getElementById('lang').textContent = t.other;
-    if (!token) return show([notice(new URLSearchParams(location.search).get('paid') ? t.paid : t.noLink)]);
+    if (!token) return show([notice(paidBack ? t.paid : t.noLink)]);
     if (!info) return;
     var nodes = [el('h1', t.title(info.age))];
     if (info.consentGiven) {
+      if (checked === 'ok') nodes.push(notice(t.done));
       nodes.push(notice(t.given(new Date(info.consentedAt).toLocaleDateString(lang === 'nl' ? 'nl-NL' : 'en-GB'))));
       var w = el('div', null, 'card');
       w.appendChild(el('h2', t.withdrawTitle));
@@ -174,6 +207,7 @@
         wb.disabled = true;
         call('POST', '/v1/parent/withdraw', { confirm: 'DELETE' }).then(function () {
           info = null; token = ''; history.replaceState(null, '', location.pathname);
+          try { sessionStorage.removeItem('bolt.parent'); } catch (e) { /* nothing kept */ }
           show([notice(t.withdrawn)]);
         }).catch(function () { wb.disabled = false; main.appendChild(notice(t.error, true)); });
       });
@@ -182,6 +216,9 @@
       return show(nodes);
     }
     nodes.push(el('p', t.why));
+    if (checked === 'not_adult') nodes.push(notice(t.notAdult, true));
+    else if (checked && checked !== 'ok') nodes.push(notice(t.checkFailed, true));
+    if (paidBack && !info.paid) nodes.push(notice(t.waitingPay));
     var a = el('div', null, 'card'); a.appendChild(el('h2', t.whatTitle)); a.appendChild(list(t.what(info.esimPriceCents > 0 ? euros(info.esimPriceCents) : null, euros(info.premiumPriceCents), gb(info.premiumDataMb)))); nodes.push(a);
     var b = el('div', null, 'card'); b.appendChild(el('h2', t.adsTitle)); b.appendChild(list(t.ads(info))); nodes.push(b);
     var c = el('div', null, 'card'); c.appendChild(el('h2', t.dataTitle)); c.appendChild(list(t.data)); nodes.push(c);
@@ -190,26 +227,39 @@
       var l = el('label', null, 'check'); var i = document.createElement('input'); i.type = 'checkbox';
       l.appendChild(i); l.appendChild(el('span', text)); nodes.push(l); return i;
     });
-    var go = el('button', info.esimPriceCents > 0 ? t.pay(euros(info.esimPriceCents)) : t.agreeFree);
+    nodes.push(el('p', info.esimPriceCents === 0 ? t.stepsFree : info.paid ? t.stepsPaid : t.steps));
+    nodes.push(el('p', t.bankWhy, 'muted'));
+    var label = info.paid ? t.bank : info.esimPriceCents > 0 ? t.pay(euros(info.esimPriceCents)) : t.agreeFree;
+    var go = el('button', label);
+    var noTries = info.paid && info.ageCheckTriesLeft === 0;
     go.disabled = true;
-    boxes.forEach(function (i) { i.addEventListener('change', function () { go.disabled = !boxes.every(function (x) { return x.checked; }); }); });
+    boxes.forEach(function (i) { i.addEventListener('change', function () { go.disabled = noTries || !boxes.every(function (x) { return x.checked; }); }); });
     go.addEventListener('click', function () {
       go.disabled = true;
+      // The next step: the payment page, or the bank. Both send the parent back here.
       call('POST', '/v1/parent/consent').then(function (r) {
         if (r.checkoutUrl) { location.href = r.checkoutUrl; return; }
+        if (r.ageCheckUrl) { location.href = r.ageCheckUrl; return; }
         show([notice(t.done)]);
-      }).catch(function () { go.disabled = false; main.appendChild(notice(t.error, true)); });
+      }).catch(function (err) { go.disabled = false; main.appendChild(notice(err.status === 429 ? t.noTries : t.error, true)); });
     });
     nodes.push(go);
+    if (noTries) nodes.push(notice(t.noTries, true));
     show(nodes);
+  }
+
+  function load() {
+    call('GET', '/v1/parent').then(function (data) {
+      info = data;
+      render();
+      // Back from the payment page before the payment provider told BOLT: look again for a minute.
+      if (paidBack && !info.paid && !info.consentGiven && polls++ < 20) setTimeout(load, 3000);
+    }).catch(function (err) { show([notice(err.status === 404 ? T[lang].invalid : T[lang].error, true)]); });
   }
 
   document.getElementById('lang').addEventListener('click', function (e) { e.preventDefault(); lang = lang === 'nl' ? 'en' : 'nl'; render(); });
   render();
-  if (token) {
-    call('GET', '/v1/parent').then(function (data) { info = data; render(); })
-      .catch(function (err) { show([notice(err.status === 404 ? T[lang].invalid : T[lang].error, true)]); });
-  }
+  if (token) load();
 })();
 </script>
 </body>

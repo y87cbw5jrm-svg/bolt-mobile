@@ -42,10 +42,19 @@ CREATE TABLE IF NOT EXISTS members (
   -- 'network' while the survey network bans the member. survey_owed_mb is data from taken-back surveys, paid back
   -- from what the member earns next (like data used past the 32 kbit/s reserve).
   -- Under 16 (the Dutch age of digital consent) a parent has to agree first. They do on BOLT's parent page, from a
-  -- link the member shares (parent_token_hash, valid until parent_token_expires), by paying the eSIM with iDEAL:
-  -- parent_consent_at is when that payment arrived, consent_ref_enc the order it was. The same link lets the
-  -- parent withdraw consent, which deletes the account.
+  -- link the member shares (parent_token_hash, valid until parent_token_expires): the eSIM is paid (by them, or
+  -- earlier by the member) and they prove with their bank that they are 18 or over. parent_consent_at is when both
+  -- were done, consent_ref_enc the order and the check. The same link lets the parent withdraw consent, which
+  -- deletes the account.
   parent_consent_at    TEXT,
+  -- The bank check of age (iDIN, becoming itsme; src/gateways/age-check.ts). age_checked_at: when the member's own
+  -- check passed (their verified date of birth then replaced the one they typed). age_check_idx: a keyed blind
+  -- index of the bank identity that did it, so one bank identity verifies one account. parent_checked_at and
+  -- parent_check_idx: the same for the parent who agreed (under 16), kept as part of the consent record.
+  age_checked_at       TEXT,
+  age_check_idx        TEXT UNIQUE,
+  parent_checked_at    TEXT,
+  parent_check_idx     TEXT,
   parent_token_hash    TEXT UNIQUE,
   parent_token_expires TEXT,
   surveys_on_at        TEXT,
@@ -137,7 +146,8 @@ CREATE TABLE IF NOT EXISTS esim_orders (
   member_id    TEXT NOT NULL REFERENCES members(id),
   amount_cents INTEGER NOT NULL,
   kind         TEXT NOT NULL DEFAULT 'esim' CHECK (kind IN ('esim', 'replacement')),
-  -- Paid by a parent from the parent page: paying it is their consent for a member under 16.
+  -- Paid by a parent from the parent page (one half of their consent for a member under 16; their bank check of
+  -- age is the other).
   parent_consent INTEGER NOT NULL DEFAULT 0,
   -- The parent link (hashed) that order was made from. When it's paid, that link is the one that keeps working,
   -- so the parent who paid can always withdraw, even if the member made a newer link meanwhile.
@@ -150,6 +160,24 @@ CREATE TABLE IF NOT EXISTS esim_orders (
   refunded_at  TEXT
 );
 CREATE INDEX IF NOT EXISTS esim_orders_member ON esim_orders(member_id);
+
+-- Bank checks of age, started and finished. state_hash: SHA-256 of the random state sent to the bank (single use);
+-- nonce and verifier_enc (the PKCE verifier, sealed) are emptied once the check is finished. Rows stay, with no
+-- personal data, to count a member's checks: the eSIM fee pays for each one. parent_token_hash: the parent link a
+-- parent's check was started from, which becomes the link that withdraws consent.
+CREATE TABLE IF NOT EXISTS age_checks (
+  id                TEXT PRIMARY KEY,
+  member_id         TEXT NOT NULL REFERENCES members(id),
+  purpose           TEXT NOT NULL CHECK (purpose IN ('member', 'parent')),
+  state_hash        TEXT UNIQUE,
+  nonce             TEXT,
+  verifier_enc      TEXT,
+  parent_token_hash TEXT,
+  created_at        TEXT NOT NULL,
+  finished_at       TEXT,
+  outcome           TEXT
+);
+CREATE INDEX IF NOT EXISTS age_checks_member ON age_checks(member_id);
 
 -- A new eSIM for the same number after a lost phone. It waits before taking effect,
 -- so the holder of the current eSIM is warned and can stop a SIM swap.
@@ -338,7 +366,7 @@ CREATE TABLE IF NOT EXISTS events (
 `;
 
 /** Bump when SCHEMA changes in a way CREATE TABLE IF NOT EXISTS can't apply to an existing file. */
-const SCHEMA_VERSION = 31;
+const SCHEMA_VERSION = 32;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);

@@ -19,7 +19,11 @@ export type Field =
   | 'activation_code'
   | 'push_token'
   | 'gender'
-  | 'country';
+  | 'country'
+  // The PKCE verifier of a bank check in progress (a secret until used).
+  | 'age_check_verifier'
+  // Blind index only: the bank identity (Signicat's pseudonymous id) behind a check of age.
+  | 'bank_identity';
 
 export interface VaultKeys {
   /** 32 bytes, for AES-256-GCM. */

@@ -62,7 +62,7 @@ Passkeys, notifications and AdMob use native code, so they need a development bu
 
 - The web version, for iPhones without TestFlight: **https://bolt-mobile-test.expo.app**, on Expo's free hosting. To publish a new version: `EXPO_PUBLIC_API_URL=https://bolt-test-ei51.onrender.com EXPO_PUBLIC_PLACEHOLDER_CREATIVES=1 npx expo export --platform web`, then `npx eas-cli deploy --prod`. The test server lets it call from the browser (`CORS_ORIGINS` in `render.yaml`).
 
-The eSIM codes on the test server are fake: testers see every screen, poll and survey, but don't get a working line until the network is connected. They log in again with their recovery code; passkeys need the real domain first.
+The eSIM codes on the test server are fake: testers see every screen, poll and survey, but don't get a working line until the network is connected. The bank check of age is a test form there (marked as a test): the tester picks the date of birth, or for a parent whether they're 18 or over. In the app the check opens in an in-app browser (a new tab on the web), and the app moves on by itself once the bank has answered. They log in again with their recovery code; passkeys need the real domain first.
 
 The web preview logs in with the browser's passkeys, gets no notifications, and plays only BOLT's own sponsored messages.
 

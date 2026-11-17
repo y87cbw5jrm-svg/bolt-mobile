@@ -16,7 +16,7 @@ async function parentLink(h: H, auth: Record<string, string>) {
 }
 
 describe('members under 16: a parent agrees first', () => {
-  it('lets a 14-year-old sign up, but nothing starts until a parent agrees and pays the eSIM', async () => {
+  it('lets a 14-year-old sign up, but nothing starts until a parent pays the eSIM and proves with their bank they are an adult', async () => {
     const h = harness();
     const kid = await h.signup(14);
     let status = await me(h, kid.auth);
@@ -30,22 +30,50 @@ describe('members under 16: a parent agrees first', () => {
     assert.equal(`${url.origin}${url.pathname}`, `${h.config.publicBaseUrl}/parent`);
     assert.equal(url.search, '');
     const page = (await h.app.inject({ method: 'GET', url: '/v1/parent', headers: parent })).json();
-    assert.deepEqual(page, { age: 14, consentGiven: false, consentedAt: null, esimPriceCents: 500, premiumPriceCents: 2000, premiumDataMb: 10_000 });
+    assert.deepEqual(page, {
+      age: 14,
+      consentGiven: false,
+      consentedAt: null,
+      paid: false,
+      ageCheckTriesLeft: 3,
+      esimPriceCents: 500,
+      premiumPriceCents: 2000,
+      premiumDataMb: 10_000,
+    });
     assert.ok(!JSON.stringify(page).includes(kid.memberId), 'nothing that identifies the child');
 
-    // The parent agrees: they pay on the payment page, and land back on the parent page.
+    // Step 1: the parent pays on the payment page, and lands back on the parent page.
     const consent = await h.app.inject({ method: 'POST', url: '/v1/parent/consent', headers: parent });
     assert.equal(consent.statusCode, 200, consent.body);
+    assert.equal(consent.json().ageCheckUrl, null, 'the payment comes first: the fee pays for the bank check');
     const order = h.payments.oneOffs.at(-1)!;
     assert.equal(order.redirectUrl, `${h.config.publicBaseUrl}/parent?paid=1`);
-    assert.equal((await me(h, kid.auth)).parentConsent, 'needed', 'not before the payment arrives');
     await h.app.inject({ method: 'POST', url: '/internal/order-events', headers: INTERNAL, payload: { eventId: 'evt-parent', orderId: order.orderId, type: 'order.paid' } });
+    status = await me(h, kid.auth);
+    assert.deepEqual([status.parentConsent, status.esim.state, status.ageCheck.state], ['needed', 'unpaid', 'parent'], 'paying alone is not consent');
+    assert.equal(h.network.provisioned.size, 0);
+
+    // Step 2: the parent proves with their bank that they are 18 or over. A child who paid can't pass this.
+    const check = (await h.app.inject({ method: 'POST', url: '/v1/parent/consent', headers: parent })).json();
+    assert.equal(check.checkoutUrl, null);
+    const notAdult = await h.bankCheck(check.ageCheckUrl, { adult: false });
+    assert.equal(notAdult.headers.location, '/parent?check=not_adult');
+    assert.equal((await me(h, kid.auth)).parentConsent, 'needed');
+
+    const again = (await h.app.inject({ method: 'POST', url: '/v1/parent/consent', headers: parent })).json();
+    const back = await h.bankCheck(again.ageCheckUrl, { adult: true, person: 'mum' });
+    assert.equal(back.headers.location, '/parent?check=ok');
 
     status = await me(h, kid.auth);
-    assert.deepEqual([status.parentConsent, status.esim.state], ['given', 'ready']);
+    assert.deepEqual([status.parentConsent, status.esim.state, status.ageCheck], ['given', 'ready', { state: 'done', triesLeft: 1 }]);
     const exported = (await h.app.inject({ method: 'GET', url: '/v1/me/export', headers: kid.auth })).json();
-    assert.equal(exported.member.parentalConsentRef, `order:${order.orderId}`, 'the payment is the record of consent');
+    assert.match(exported.member.parentalConsentRef, new RegExp(`^order:${order.orderId} bank:`), 'the payment and the bank check are the record of consent');
     assert.ok(exported.member.parentConsentAt);
+    assert.ok(exported.member.parentAgeCheckedAt);
+    assert.deepEqual(
+      exported.ageChecks.map((c: { purpose: string; outcome: string }) => [c.purpose, c.outcome]),
+      [['parent', 'not_adult'], ['parent', 'ok']],
+    );
 
     // A second consent, or a new link that would take the parent's away, is refused.
     assert.equal((await h.app.inject({ method: 'POST', url: '/v1/parent/consent', headers: parent })).json().error, 'consent_given');
@@ -55,10 +83,7 @@ describe('members under 16: a parent agrees first', () => {
   it("keeps the parent's link working for withdrawal until the child turns 16, and withdrawing deletes the account", async () => {
     const h = harness();
     const kid = await h.signup(15);
-    const { parent } = await parentLink(h, kid.auth);
-    await h.app.inject({ method: 'POST', url: '/v1/parent/consent', headers: parent });
-    const orderId = h.payments.oneOffs.at(-1)!.orderId;
-    await h.app.inject({ method: 'POST', url: '/internal/order-events', headers: INTERNAL, payload: { eventId: 'evt-w', orderId, type: 'order.paid' } });
+    const parent = await h.parentAgrees(kid.auth);
     const sim = (h.db.prepare('SELECT sim_id FROM members WHERE id = ?').get(kid.memberId) as { sim_id: string }).sim_id;
 
     // Past the link's usual 14 days: still works, since the parent needs it to withdraw.

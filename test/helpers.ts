@@ -12,6 +12,7 @@ import { FakeNetwork } from '../src/gateways/network.js';
 import { FakePayments } from '../src/gateways/payments.js';
 import { FakePush } from '../src/gateways/push.js';
 import { FakeSurveyNetwork } from '../src/gateways/surveys.js';
+import { TestAgeChecker } from '../src/gateways/age-check.js';
 import { buildApp } from '../src/http.js';
 import { Vault } from '../src/vault.js';
 import { StaticAdmobKeyStore } from '../src/verify/admob.js';
@@ -68,6 +69,7 @@ export function harness(overrides: Partial<Config> = {}, opts: { mollie?: boolea
   const payments = new FakePayments();
   const push = new FakePush();
   const surveys = new FakeSurveyNetwork();
+  const ageChecker = new TestAgeChecker(config.publicBaseUrl);
   const mollieMock = new MollieMock(clock.now);
   const mollie = opts.mollie
     ? new MolliePayments({
@@ -91,6 +93,7 @@ export function harness(overrides: Partial<Config> = {}, opts: { mollie?: boolea
     push,
     admobKeys: new StaticAdmobKeyStore({ '42': publicKey }),
     surveys,
+    ageChecker,
     now: clock.now,
   });
   const admin = new Admin({ db, config, bolt, payments: mollie ?? payments, vault, now: clock.now });
@@ -105,7 +108,15 @@ export function harness(overrides: Partial<Config> = {}, opts: { mollie?: boolea
     clock.now().toISOString(),
   );
   const log = opts.log;
-  const app = buildApp(bolt, config, { mollie, admin, campaigns, staffAccounts, privacy, logger: log ? { stream: { write: (line) => void log.push(line) } } : undefined });
+  const app = buildApp(bolt, config, {
+    mollie,
+    admin,
+    campaigns,
+    staffAccounts,
+    privacy,
+    testAgeChecker: ageChecker,
+    logger: log ? { stream: { write: (line) => void log.push(line) } } : undefined,
+  });
 
   // Priced high enough that each message pays for the full 50 MB whatever the margin (see src/free-plan.ts).
   bolt.addCampaign({ id: 'cmp_bikes', sponsor: 'Bike repair (example)', creativeUrl: 'https://cdn.example.invalid/a.mp4', durationSec: 15, category: 'retail', cpmCents: RICH_CPM });
@@ -140,25 +151,55 @@ export function harness(overrides: Partial<Config> = {}, opts: { mollie?: boolea
     return { orderId, res };
   }
 
-  /** A member with a paid, installed eSIM, whose phone gets notifications. */
-  /** Under 16: the member shares a parent link, and the parent agrees and pays the eSIM on the parent page. */
-  async function parentAgrees(auth: Record<string, string>) {
+  /**
+   * A bank check through the test stand-in: the bank's page (from startUrl) answers as given, and sends the person
+   * back to BOLT's callback. Returns that callback's response.
+   */
+  async function bankCheck(startUrl: string, answer: { birthDate?: string; adult?: boolean; person?: string }) {
+    const state = new URL(startUrl).searchParams.get('state') ?? '';
+    const back = new URL(ageChecker.answer(state, answer, bolt.ageCheckRedirectUri));
+    return app.inject({ method: 'GET', url: `${back.pathname}${back.search}`, remoteAddress: nextPhone() });
+  }
+
+  /** From 16, after paying: the member checks their age with their bank, which knows them as `person`. */
+  async function checkAge(auth: Record<string, string>, birthDate: string, person?: string) {
+    const start = await app.inject({ method: 'POST', url: '/v1/me/age-check', headers: auth, remoteAddress: nextPhone() });
+    if (start.statusCode !== 201) throw new Error(`age check refused: ${start.statusCode} ${start.body}`);
+    return bankCheck((start.json() as { url: string }).url, { birthDate, ...(person ? { person } : {}) });
+  }
+
+  /**
+   * Under 16: the member shares a parent link; on the parent page the parent agrees, pays the eSIM (unless it's
+   * paid already) and proves with their bank that they're 18 or over.
+   */
+  async function parentAgrees(auth: Record<string, string>, parentPerson = `parent-${randomBytes(6).toString('hex')}`) {
     const link = await app.inject({ method: 'POST', url: '/v1/me/parent-link', headers: auth });
     if (link.statusCode !== 201) throw new Error(`parent link refused: ${link.statusCode} ${link.body}`);
     const parent = { authorization: `Bearer ${new URL((link.json() as { url: string }).url).hash.slice(1)}` };
-    const consent = await app.inject({ method: 'POST', url: '/v1/parent/consent', headers: parent });
-    if (consent.statusCode !== 200) throw new Error(`parent consent refused: ${consent.statusCode} ${consent.body}`);
-    // A free eSIM (development) needs no payment.
-    if ((consent.json() as { checkoutUrl: string | null }).checkoutUrl === null) return parent;
-    const orderId = payments.oneOffs.at(-1)!.orderId;
-    await app.inject({ method: 'POST', url: '/internal/order-events', headers: INTERNAL, payload: { eventId: `evt-${orderId}-paid`, orderId, type: 'order.paid' } });
+    const agree = async () => {
+      const res = await app.inject({ method: 'POST', url: '/v1/parent/consent', headers: parent });
+      if (res.statusCode !== 200) throw new Error(`parent consent refused: ${res.statusCode} ${res.body}`);
+      return res.json() as { checkoutUrl: string | null; ageCheckUrl: string | null };
+    };
+    let next = await agree();
+    if (next.checkoutUrl) {
+      const orderId = payments.oneOffs.at(-1)!.orderId;
+      await app.inject({ method: 'POST', url: '/internal/order-events', headers: INTERNAL, payload: { eventId: `evt-${orderId}-paid`, orderId, type: 'order.paid' } });
+      next = await agree();
+    }
+    const back = await bankCheck(next.ageCheckUrl!, { adult: true, person: parentPerson });
+    if (back.headers.location !== '/parent?check=ok') throw new Error(`parent bank check: ${String(back.headers.location)}`);
     return parent;
   }
 
+  /** A member with a paid, installed eSIM, whose phone gets notifications. */
   async function join(age: number, extra: Record<string, string> = {}) {
     const m = await signup(age, extra);
     if (age < 16) await parentAgrees(m.auth);
-    else if (!m.esim) await payOrder(m.auth);
+    else {
+      if (config.esimPriceCents > 0) await payOrder(m.auth);
+      await checkAge(m.auth, extra.birthDate ?? bornYearsAgo(age));
+    }
     const esim = network.provisioned.get(m.memberId);
     if (!esim) throw new Error('eSIM was not created');
     const pushToken = `ExponentPushToken[phone-${m.memberId.replace(/[^A-Za-z0-9]/g, '')}]`;
@@ -197,5 +238,32 @@ export function harness(overrides: Partial<Config> = {}, opts: { mollie?: boolea
     });
   }
 
-  return { clock, config, db, vault, network, payments, push, surveys, mollieMock, bolt, privacy, campaigns, staffAccounts, app, privateKey, signup, payOrder, parentAgrees, join, payment, balance, mollieWebhook, adTicket };
+  return {
+    clock,
+    config,
+    db,
+    vault,
+    network,
+    payments,
+    push,
+    surveys,
+    ageChecker,
+    mollieMock,
+    bolt,
+    privacy,
+    campaigns,
+    staffAccounts,
+    app,
+    privateKey,
+    signup,
+    payOrder,
+    bankCheck,
+    checkAge,
+    parentAgrees,
+    join,
+    payment,
+    balance,
+    mollieWebhook,
+    adTicket,
+  };
 }

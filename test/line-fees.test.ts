@@ -19,17 +19,18 @@ describe('every line pays for itself', () => {
       await h.bolt.tick();
     };
 
-    // €5 is €4.13 without VAT: after the eSIM (€1) and its data, €3.05 is left, 49 days of a €1.85 monthly fee.
-    assert.deepEqual((await me()).line, { daysLeft: 49, warn: false });
+    // €5 is €4.13 without VAT: after the eSIM (€1), its data and the bank check of age (€0.50), €2.55 is left,
+    // 41 days of a €1.85 monthly fee.
+    assert.deepEqual((await me()).line, { daysLeft: 41, warn: false });
 
     // Charged once a day, however often the server ticks.
     await day();
     await h.bolt.tick();
     await h.bolt.tick();
-    assert.equal((await me()).line.daysLeft, 48);
+    assert.equal((await me()).line.daysLeft, 40);
 
     // Two weeks left: one warning, on the phone and in the app.
-    for (let i = 0; i < 34; i++) await day();
+    for (let i = 0; i < 26; i++) await day();
     const low = await me();
     assert.deepEqual(low.line, { daysLeft: 14, warn: true });
     const warned = noticeText({ kind: 'lineFundLow', days: 14 }, 'en');
@@ -73,7 +74,7 @@ describe('every line pays for itself', () => {
     assert.ok(!h.network.terminated.has(m.esim.simId));
     const me = (await h.app.inject({ method: 'GET', url: '/v1/me', headers: m.auth })).json();
     assert.equal(me.line, null);
-    assert.equal((h.db.prepare('SELECT line_fund_mc FROM members WHERE id = ?').get(m.memberId) as { line_fund_mc: number }).line_fund_mc, 304_750);
+    assert.equal((h.db.prepare('SELECT line_fund_mc FROM members WHERE id = ?').get(m.memberId) as { line_fund_mc: number }).line_fund_mc, 254_750);
   });
 
   it('does nothing when the network charges no fee per line', async () => {

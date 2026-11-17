@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, it } from 'node:test';
 import { openDatabase } from '../src/db.js';
-import { ADMOB_UNIT, harness, INTERNAL, signAdmobQuery, STAFF } from './helpers.js';
+import { ADMOB_UNIT, bornYearsAgo, harness, INTERNAL, signAdmobQuery, STAFF } from './helpers.js';
 
 describe('buying the eSIM', () => {
   it('publishes the prices', async () => {
@@ -51,8 +51,15 @@ describe('buying the eSIM', () => {
     assert.equal((await h.app.inject({ method: 'GET', url: '/v1/me', headers: m.auth })).json().esim.state, 'unpaid');
 
     await h.payOrder(m.auth);
+    // Paid: now the bank check of age, and only then the eSIM.
+    const paid = (await h.app.inject({ method: 'GET', url: '/v1/me', headers: m.auth })).json();
+    assert.equal(paid.esim.state, 'age_check');
+    assert.deepEqual(paid.ageCheck, { state: 'needed', triesLeft: 3 });
+    assert.equal(h.network.provisioned.size, 0);
+    await h.checkAge(m.auth, bornYearsAgo(17));
     const me = (await h.app.inject({ method: 'GET', url: '/v1/me', headers: m.auth })).json();
     assert.equal(me.esim.state, 'ready');
+    assert.deepEqual(me.ageCheck, { state: 'done', triesLeft: 2 });
     assert.match(me.esim.activationCode, /^LPA:1\$/);
     assert.equal(me.bucketMb, 50);
     assert.equal(me.profile, 'FREE_1M');
@@ -72,6 +79,7 @@ describe('buying the eSIM', () => {
     await paid(a.orderId, 'pa');
     assert.equal((await paid(a.orderId, 'pa')).json().duplicate, true);
     await paid(b.orderId, 'pb');
+    await h.checkAge(m.auth, bornYearsAgo(25));
 
     assert.equal(h.network.provisioned.size, 1);
     const statuses = h.db.prepare('SELECT id, status FROM esim_orders ORDER BY created_at, id').all() as { id: string; status: string }[];
@@ -79,11 +87,13 @@ describe('buying the eSIM', () => {
     assert.equal((await h.app.inject({ method: 'POST', url: '/v1/me/esim-order', headers: m.auth })).json().error, 'already_ordered');
   });
 
-  it('gives the eSIM away at sign-up when the price is set to 0', async () => {
+  it('gives the eSIM away after the bank check when the price is set to 0 (development only)', async () => {
     const h = harness({ esimPriceCents: 0 });
     const m = await h.signup(20);
-    assert.ok(m.esim);
+    assert.equal(m.esim, null, 'the age is checked first');
     assert.equal((await h.app.inject({ method: 'POST', url: '/v1/me/esim-order', headers: m.auth })).json().error, 'already_ordered');
+    await h.checkAge(m.auth, bornYearsAgo(20));
+    assert.ok(h.network.provisioned.get(m.memberId));
   });
 
   it('works end to end through Mollie, and an abandoned checkout leaves the order unpaid', async () => {
@@ -107,6 +117,8 @@ describe('buying the eSIM', () => {
     assert.equal((await me()).esim.state, 'unpaid');
     h.mollieMock.setStatus(second.id, 'paid');
     await h.mollieWebhook(second.id);
+    assert.equal((await me()).esim.state, 'age_check');
+    await h.checkAge(m.auth, bornYearsAgo(16));
     assert.equal((await me()).esim.state, 'ready');
     assert.equal(h.mollieMock.customers.size, 1);
   });

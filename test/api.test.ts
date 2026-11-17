@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { noticeText } from '../src/core/messages.js';
 import { PROFILES } from '../src/core/policy.js';
-import { ADMOB_UNIT, harness, HOUR, INTERNAL, signAdmobQuery, STAFF } from './helpers.js';
+import { ADMOB_UNIT, bornYearsAgo, harness, HOUR, INTERNAL, signAdmobQuery, STAFF } from './helpers.js';
 
 const DAY = 24 * HOUR;
 
@@ -289,9 +289,10 @@ describe('never cut off', () => {
     assert.equal(done.json().status.networkSynced, false);
     assert.equal(h.network.buckets.get(m.esim.simId), 50 + 5);
 
-    // Someone pays for an eSIM while the network is down: the payment is kept, the eSIM follows.
+    // Someone pays for an eSIM and checks their age while the network is down: the payment is kept, the eSIM follows.
     const late = await h.signup(30);
     await h.payOrder(late.auth);
+    await h.checkAge(late.auth, bornYearsAgo(30));
     assert.equal((await h.app.inject({ method: 'GET', url: '/v1/me', headers: late.auth })).json().esim.state, 'provisioning');
 
     h.network.down = false;

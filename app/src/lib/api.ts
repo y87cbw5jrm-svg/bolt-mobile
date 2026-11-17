@@ -7,11 +7,17 @@ export type Gender = 'female' | 'male' | 'other' | 'undisclosed';
 export interface MemberStatus {
   memberId: string;
   esim: {
-    /** unpaid: waiting for the one-time payment. provisioning: paid, being created. ready: can be installed. */
-    state: 'unpaid' | 'provisioning' | 'ready';
+    /**
+     * unpaid: waiting for the one-time payment. age_check: paid, waiting for the member's bank check of age.
+     * provisioning: being created. ready: can be installed. too_young: the bank showed the member is younger than
+     * BOLT allows; the payment is refunded.
+     */
+    state: 'unpaid' | 'age_check' | 'provisioning' | 'ready' | 'too_young';
     priceCents: number;
     activationCode: string | null;
   };
+  /** The bank check of age: needed (from 16), parent (under 16: a parent's check counts), done. */
+  ageCheck: { state: 'needed' | 'parent' | 'done'; triesLeft: number };
   /** Passkeys the member can log in with on another phone. */
   passkeys: number;
   /** Whether this phone gets notifications. */
@@ -244,6 +250,8 @@ export function createApi(
     signup: (birthDate: string, gender: Gender, country: string) => call<SignupResult>('POST', '/v1/members', { birthDate, gender, country }),
     updateGender: (gender: Gender) => call<MemberStatus>('PATCH', '/v1/me', { gender }),
     orderEsim: () => call<EsimOrder>('POST', '/v1/me/esim-order'),
+    /** From 16, after paying: the bank's page where the member shows their age (iDIN or itsme). */
+    startAgeCheck: () => call<{ url: string }>('POST', '/v1/me/age-check'),
     requestReplacement: () => call<ReplacementStart>('POST', '/v1/me/esim-replacement'),
     cancelReplacement: () => call<MemberStatus>('POST', '/v1/me/esim-replacement/cancel'),
     // Logging in without texts: a passkey, or the recovery code (which is then replaced by a new one).
