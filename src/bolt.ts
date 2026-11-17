@@ -858,6 +858,20 @@ export class Bolt {
     return 'ok';
   }
 
+  /**
+   * Keep a parent's flag only while it holds. A child's account that is deleted (or removed unpaid) no longer counts;
+   * a flag at or under the limit is deleted, so nothing about that parent stays behind. Called after an account is
+   * deleted and by the retention sweep. Returns how many flags went.
+   */
+  refreshParentFlags(): number {
+    this.db
+      .prepare(
+        'UPDATE parent_flags SET children = (SELECT COUNT(*) FROM members m WHERE m.parent_check_idx = parent_flags.parent_check_idx AND m.deleted_at IS NULL)',
+      )
+      .run();
+    return Number(this.db.prepare('DELETE FROM parent_flags WHERE children <= ?').run(this.config.parentFlagChildren).changes);
+  }
+
   /** One bank login agreeing for more than PARENT_FLAG_CHILDREN children is flagged for staff. Consent still counts. */
   private flagBusyParent(identity: string, memberId: string) {
     const { n } = this.db.prepare('SELECT COUNT(*) AS n FROM members WHERE parent_check_idx = ? AND deleted_at IS NULL').get(identity) as { n: number };

@@ -162,6 +162,8 @@ export class Privacy {
       this.db.prepare('DELETE FROM events WHERE member_id = ?').run(memberId);
       this.db.prepare('INSERT INTO events (member_id, type, detail, at) VALUES (?, ?, NULL, ?)').run(memberId, 'member.deleted', now);
     });
+    // A parent flagged for many children: this child no longer counts, and a flag that no longer holds goes.
+    this.deps.bolt.refreshParentFlags();
     // Best effort now; whatever fails is retried on the next tick.
     await this.deps.bolt.forgetSurveyIds();
     return { deleted: true };
@@ -198,6 +200,8 @@ export class Privacy {
         this.db.prepare('DELETE FROM views WHERE member_id = ?').run(id);
         this.db.prepare('DELETE FROM members WHERE id = ?').run(id);
       }
+      // Flags of parents with many children, only while they still hold.
+      this.deps.bolt.refreshParentFlags();
       return {
         challenges: Number(challenges),
         views: Number(views),

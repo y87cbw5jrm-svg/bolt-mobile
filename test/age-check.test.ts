@@ -407,6 +407,13 @@ describe('parents: the child\'s age, the parent\'s age, and parents of many', ()
     // Who looked is in the audit log.
     const audit = (await h.app.inject({ method: 'GET', url: '/admin/api/audit', headers: STAFF })).json();
     assert.ok(audit.some((e: { action: string }) => e.action === 'parent_flag.reviewed'));
+
+    // Nothing about the parent stays once it no longer holds: two children's accounts deleted leaves 10, and the flag goes.
+    for (const auth of [eleventh.auth, twelfth.auth]) {
+      assert.equal((await h.app.inject({ method: 'DELETE', url: '/v1/me', headers: auth, payload: { confirm: 'DELETE' } })).statusCode, 200);
+    }
+    assert.deepEqual(await flags(), []);
+    assert.equal(h.db.prepare('SELECT COUNT(*) AS n FROM parent_flags').get()!.n, 0);
   });
 
   it('never lets the age limit for parents go below 18', () => {
