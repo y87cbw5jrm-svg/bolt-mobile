@@ -55,34 +55,37 @@ const TEXT: Record<Lang, (n: Notice) => { title: string; body: string }> = {
       case 'bucketEmpty':
         return {
           title: 'Je data is op',
-          body: 'Je bent nog online met 32 kbit/s: berichten en meldingen komen door. Beantwoord een korte poll in BOLT voor nieuwe data.',
+          body: 'Je blijft online op 32 kbit/s: chatberichten en meldingen komen gewoon binnen. Vul een korte poll in BOLT in voor nieuwe data.',
         };
       case 'premiumDataUsed':
         return {
-          title: 'Je premium-data is op',
-          body: `Je hebt je ${n.gb} GB op volle snelheid gebruikt. Tot je volgende betaling zit je op BOLT free: 1 Mbit/s met de data die je hebt, en met polls en berichten krijg je meer.`,
+          title: 'Je premiumdata is op',
+          body: `Je hebt je ${n.gb} GB op volle snelheid gebruikt. Tot je volgende betaling zit je op BOLT free: 1 Mbit/s met de data die je nog hebt. Met polls en video's verdien je extra data.`,
         };
       case 'lineFundLow':
         return {
-          title: 'Houd je BOLT-lijn',
-          body: `Je lijn betaalt zichzelf met de polls en berichten die je doet. Er zijn nog ongeveer ${n.days} dagen over: beantwoord een poll of kijk een bericht om hem te houden.`,
+          title: 'Houd je BOLT-nummer',
+          body: `Je nummer blijft actief zolang je polls invult of video's bekijkt. Je hebt nog ongeveer ${n.days} dagen: vul een poll in of bekijk een video om je nummer te houden.`,
         };
       case 'lineClosed':
         return {
-          title: 'Je BOLT-lijn is gesloten',
-          body: 'Hij werd een tijd niet gebruikt, betaalde zichzelf niet meer en is gesloten. Je account is er nog: bestel een nieuwe eSIM in de app om terug te komen.',
+          title: 'Je BOLT-nummer is gestopt',
+          body: 'Je hebt het een tijd niet gebruikt. Je account bestaat nog: bestel in de app een nieuwe eSIM om weer mee te doen.',
         };
       case 'paymentFailed':
-        return { title: 'Je betaling is niet gelukt', body: 'Tot die binnen is zit je op BOLT free. Zonder extra kosten, en je blijft online.' };
+        return { title: 'Je betaling is mislukt', body: 'Tot we die ontvangen, zit je op BOLT free. Zonder extra kosten, en je blijft online.' };
       case 'paymentRecovered':
         return { title: 'Betaling ontvangen', body: 'BOLT premium staat weer aan.' };
       case 'replacementRequested':
         return {
           title: 'Nieuwe eSIM aangevraagd',
-          body: `Er is een nieuwe eSIM aangevraagd voor je BOLT-account. Deze eSIM stopt op ${n.when}. Was jij dit niet? Open BOLT, log in met je passkey of herstelcode en stop het.`,
+          body: `Er is een nieuwe eSIM aangevraagd voor je BOLT-account. Deze eSIM stopt op ${n.when}. Was jij dit niet? Open BOLT, log in met je passkey of herstelcode en stop de aanvraag.`,
         };
       case 'loggedInElsewhere':
-        return { title: 'BOLT is geopend op een andere telefoon', body: 'Er is ingelogd op je account op een andere telefoon. Was jij dit niet? Log opnieuw in met je passkey of herstelcode.' };
+        return {
+          title: 'Ingelogd op een andere telefoon',
+          body: 'Er is op een andere telefoon ingelogd op je BOLT-account. Was jij dit niet? Log opnieuw in met je passkey of herstelcode.',
+        };
     }
   },
 };

@@ -50,43 +50,43 @@
   var T = {
     nl: {
       other: 'English',
-      paid: 'Bedankt! De betaling is binnen. De eSIM wordt nu gemaakt: je kind kan de BOLT-app openen om hem te installeren.',
+      paid: 'Bedankt! De betaling is binnen. De eSIM wordt nu klaargezet: je kind kan hem in de BOLT-app installeren.',
       noLink: 'Deze link is niet compleet. Vraag je kind om de link opnieuw te sturen vanuit de BOLT-app.',
-      invalid: 'Deze link werkt niet meer. Vraag je kind om een nieuwe te sturen vanuit de BOLT-app.',
+      invalid: 'Deze link werkt niet meer. Vraag je kind om een nieuwe link te sturen vanuit de BOLT-app.',
       error: 'Er ging iets mis. Probeer het zo nog eens.',
       title: function (age) { return 'Je kind (' + age + ' jaar) wil BOLT mobile gebruiken'; },
-      why: 'Onder de 16 heeft je kind jouw toestemming nodig (AVG en Uitvoeringswet AVG, art. 5). BOLT start pas als je hieronder akkoord geeft.',
+      why: 'Omdat je kind jonger is dan 16, is jouw toestemming nodig (AVG en Uitvoeringswet AVG, art. 5). BOLT gaat pas van start als je hieronder toestemming geeft.',
       whatTitle: 'Wat BOLT is',
       what: function (esim, premium, gb) { return [
         'Een eSIM met gratis mobiele data, betaald door sponsors. Geen maandrekening.',
-        'Is de data op, dan blijft je kind online op lage snelheid (32 kbit/s), genoeg voor berichten. Nooit afgesloten.',
-        'De eSIM kost eenmalig ' + esim + '. Dat betaal jij hieronder met iDEAL.',
-        'Premium (' + gb + ' per maand op volle snelheid) kost ' + premium + ' per maand en wordt door een ouder betaald. Dat is niet nodig.'
+        'Is de data op, dan blijft je kind online op lage snelheid (32 kbit/s), genoeg voor chatberichten. Je kind wordt nooit afgesloten.',
+        esim ? 'De eSIM kost eenmalig ' + esim + '. Dat betaal je hieronder met iDEAL.' : 'De eSIM is gratis.',
+        'Premium (' + gb + ' per maand op volle snelheid) kost ' + premium + ' per maand en wordt door een ouder betaald. Dat is niet verplicht.'
       ]; },
       adsTitle: 'Reclame en polls voor je kind',
       ads: function (info) { return [
-        'Je kind kiest zelf of het een korte gesponsorde video kijkt of een poll invult, voor data. Video’s alleen op wifi.',
-        'Wat de wet aan volwassenen voorbehoudt, krijgt je kind niet: geen reclame voor alcohol, gokken en loterijen, leningen, tabak of vapes van BOLT’s sponsors, en geen reclame op basis van geslacht of gedrag.',
-        'Reclame van Google krijgt de strengste instelling (‘kind’): niet gepersonaliseerd, met Google’s bescherming voor kinderen.',
-        'Geen enquêtes van enquêtebedrijven onder de 16.',
+        'Je kind kiest zelf of het een korte gesponsorde video bekijkt of een poll invult, in ruil voor data. Video’s spelen alleen via wifi.',
+        'Wat de wet alleen voor volwassenen toestaat, krijgt je kind niet te zien: geen reclame voor alcohol, gokken en loterijen, leningen, tabak of vapes van de sponsors van BOLT, en geen reclame op basis van geslacht of gedrag.',
+        'Reclame van Google staat op de strengste instelling (‘kind’): niet gepersonaliseerd en met de kinderbescherming van Google.',
+        'Kinderen onder de 16 krijgen geen enquêtes van onderzoeksbureaus.',
         'Antwoorden op polls zijn anoniem: merken zien alleen totalen per leeftijdsgroep, geslacht en land.'
       ]; },
       dataTitle: 'Wat BOLT bewaart',
       data: [
-        'Geboortedatum, land, en geslacht als je kind dat opgeeft, versleuteld. Geen naam, adres of e-mail.',
-        'Het telefoonnummer van de eSIM (versleuteld) en hoeveel data er nog is.',
-        'Welke berichten je kind keek (90 dagen) en de geschiedenis van het account (400 dagen).',
-        'Jouw betaling loopt via Mollie. BOLT bewaart je bankgegevens niet; de betaling is het bewijs van je toestemming.'
+        'De geboortedatum, het land en (als je kind dat invult) het geslacht, versleuteld. Geen naam, adres of e-mailadres.',
+        'Het telefoonnummer van de eSIM (versleuteld) en hoeveel data er nog over is.',
+        'Welke video’s je kind heeft bekeken (90 dagen) en de geschiedenis van het account (400 dagen).',
+        'Je betaalt via Mollie. BOLT bewaart je bankgegevens niet; de betaling geldt als bewijs van je toestemming.'
       ],
-      withdrawNote: 'Je kunt je toestemming altijd intrekken met deze zelfde link, tot je kind 16 is. Het account wordt dan verwijderd en de lijn stopt. Bewaar de link dus.',
+      withdrawNote: 'Tot je kind 16 is, kun je je toestemming altijd intrekken via deze link. Het account wordt dan verwijderd en het nummer stopt. Bewaar deze link dus goed.',
       parent: 'Ik ben de ouder of voogd van dit kind.',
       agree: 'Ik geef toestemming dat mijn kind BOLT gebruikt, zoals hierboven beschreven.',
-      pay: function (esim) { return 'Akkoord en ' + esim + ' betalen met iDEAL'; },
-      agreeFree: 'Akkoord',
-      done: 'Bedankt. Je toestemming staat geregistreerd. Je kind kan de BOLT-app openen.',
-      given: function (date) { return 'Je gaf toestemming op ' + date + '.'; },
+      pay: function (esim) { return 'Toestemming geven en ' + esim + ' betalen met iDEAL'; },
+      agreeFree: 'Toestemming geven',
+      done: 'Bedankt. Je toestemming is vastgelegd. Je kind kan nu de BOLT-app openen.',
+      given: function (date) { return 'Je hebt op ' + date + ' toestemming gegeven.'; },
       withdrawTitle: 'Toestemming intrekken',
-      withdrawBody: 'Het account van je kind wordt verwijderd, de lijn stopt en persoonsgegevens worden gewist. Dit kan niet ongedaan worden gemaakt.',
+      withdrawBody: 'Het account van je kind wordt verwijderd, het nummer stopt en de persoonsgegevens worden gewist. Dit kun je niet ongedaan maken.',
       withdraw: 'Toestemming intrekken en account verwijderen',
       confirm: 'Weet je het zeker? Het account wordt verwijderd.',
       withdrawn: 'Je toestemming is ingetrokken en het account is verwijderd.'
@@ -103,7 +103,7 @@
       what: function (esim, premium, gb) { return [
         'An eSIM with free mobile data, paid for by sponsors. No monthly bill.',
         'When the data runs out your child stays online at low speed (32 kbit/s), enough for messages. Never cut off.',
-        'The eSIM costs ' + esim + ', once. You pay it below with iDEAL.',
+        esim ? 'The eSIM costs ' + esim + ', once. You pay it below with iDEAL.' : 'The eSIM is free.',
         'Premium (' + gb + ' a month at full speed) costs ' + premium + ' a month and is paid by a parent. It isn\'t needed.'
       ]; },
       adsTitle: 'Ads and polls for your child',
@@ -138,7 +138,8 @@
 
   function el(tag, text, cls) { var e = document.createElement(tag); if (text) e.textContent = text; if (cls) e.className = cls; return e; }
   function list(items) { var ul = el('ul'); items.forEach(function (i) { ul.appendChild(el('li', i)); }); return ul; }
-  function euros(c) { return '€' + (c / 100).toFixed(2).replace('.', lang === 'nl' ? ',' : '.'); }
+  // Like the app: "€5", "€7,50".
+  function euros(c) { return '€' + (c % 100 === 0 ? String(c / 100) : (c / 100).toFixed(2).replace('.', lang === 'nl' ? ',' : '.')); }
   function gb(mb) { return (mb / 1000) + ' GB'; }
   function show(nodes) { main.textContent = ''; nodes.forEach(function (n) { main.appendChild(n); }); }
   function notice(text, bad) { return el('p', text, 'notice' + (bad ? ' bad' : '')); }
@@ -181,7 +182,7 @@
       return show(nodes);
     }
     nodes.push(el('p', t.why));
-    var a = el('div', null, 'card'); a.appendChild(el('h2', t.whatTitle)); a.appendChild(list(t.what(euros(info.esimPriceCents), euros(info.premiumPriceCents), gb(info.premiumDataMb)))); nodes.push(a);
+    var a = el('div', null, 'card'); a.appendChild(el('h2', t.whatTitle)); a.appendChild(list(t.what(info.esimPriceCents > 0 ? euros(info.esimPriceCents) : null, euros(info.premiumPriceCents), gb(info.premiumDataMb)))); nodes.push(a);
     var b = el('div', null, 'card'); b.appendChild(el('h2', t.adsTitle)); b.appendChild(list(t.ads(info))); nodes.push(b);
     var c = el('div', null, 'card'); c.appendChild(el('h2', t.dataTitle)); c.appendChild(list(t.data)); nodes.push(c);
     nodes.push(el('p', t.withdrawNote, 'muted'));

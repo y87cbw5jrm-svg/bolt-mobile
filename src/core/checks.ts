@@ -73,7 +73,7 @@ function instruction(lang: Lang, pick: Pick): CheckQuestion {
   const target = words[pick(words.length)]!;
   return {
     kind: 'instruction',
-    text: lang === 'nl' ? `Laat zien dat je leest: kies "${target}".` : `To show you're reading, pick "${target}".`,
+    text: lang === 'nl' ? `Laat zien dat je de vragen leest en kies "${target}".` : `To show you're reading, pick "${target}".`,
     options: words,
     answer: words.indexOf(target),
   };
