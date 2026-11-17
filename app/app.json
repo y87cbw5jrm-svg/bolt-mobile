@@ -8,7 +8,7 @@
     "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": false,
-      "bundleIdentifier": "example.boltmobile.app",
+      "bundleIdentifier": "nl.boltmobile.app",
       "associatedDomains": [
         "webcredentials:boltmobile.example"
       ]
@@ -22,7 +22,7 @@
       },
       "predictiveBackGestureEnabled": false,
       "allowBackup": false,
-      "package": "example.boltmobile.app"
+      "package": "nl.boltmobile.app"
     },
     "web": {
       "favicon": "./assets/favicon.png",

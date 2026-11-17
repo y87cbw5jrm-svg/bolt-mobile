@@ -48,10 +48,19 @@ npx expo lint
 
 Passkeys, notifications and AdMob use native code, so they need a development build (`npx expo run:ios` / `run:android`, or EAS Build), not Expo Go. Before a real build:
 
-- **App ids**: set the iOS `bundleIdentifier` and Android `package` in `app.json` (placeholders now: `example.boltmobile.app`).
+- **App ids**: `nl.boltmobile.app` on both. It can still change until the first upload to Google Play or the App Store; after that it's fixed for good.
 - **Passkeys**: set `ios.associatedDomains` to `webcredentials:<your domain>`, and on the backend `PASSKEY_RP_ID`, `IOS_APP_IDS` and `ANDROID_PACKAGE` / `ANDROID_CERT_SHA256` so it serves the matching `/.well-known` files.
 - **Notifications**: link the app to an EAS project (`extra.eas.projectId`) and set `PUSH=expo` on the backend.
 - **AdMob**: replace the app ids in the `react-native-google-mobile-ads` plugin (Google's test ids now) with your own, and set `EXPO_PUBLIC_ADMOB_REWARDED_IOS` / `EXPO_PUBLIC_ADMOB_REWARDED_ANDROID` to your rewarded ad units. Development builds use Google's test ad. In AdMob, turn on server-side verification with the backend's `/v1/rewards/admob` as callback URL, set an eCPM floor equal to the backend's `ADMOB_FLOOR_ECPM_CENTS`, and add mediation networks (AppLovin, Unity, etc.) there for higher prices. Ads are non-personalised and limited to content rating T. In AdMob's blocking controls, block the gambling and betting category for BOLT's ad units: Dutch rules forbid gambling ads aimed at under-24s, and BOLT can't check which of Google's ads go to whom. 16–17-year-olds get Google's teen treatment (`ageRestrictedTreatment`); anyone under 16, the Dutch age of consent, would get child treatment, which also blocks outside ad vendors. Before each ad the app gets a one-time ticket from BOLT and gives Google that instead of the member id. On Android, Google's SDK can read the advertising ID; the home screen says so next to the ad button and links to Android's ad settings, where it can be deleted. Google's consent form shows where the law requires it.
+
+### Test builds
+
+`eas.json` has two profiles, both pointing at the test server (`https://bolt-test.onrender.com`, see the main README) and playing a stand-in for sponsors' videos:
+
+- `test`: an Android APK that anyone can install from a link. `npx eas-cli build --platform android --profile test`.
+- `testflight`: an iPhone build for TestFlight. Needs an Apple Developer membership. `npx eas-cli build --platform ios --profile testflight`, then `npx eas-cli submit --platform ios --profile testflight`.
+
+The eSIM codes on the test server are fake: testers see every screen, poll and survey, but don't get a working line until the network is connected. They log in again with their recovery code; passkeys need the real domain first.
 
 The web preview logs in with the browser's passkeys, gets no notifications, and plays only BOLT's own sponsored messages.
 

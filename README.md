@@ -332,6 +332,12 @@ The server refuses to start with `NODE_ENV=production` until a real MVNE adapter
 
 There are no database migrations yet because there's no production data. If the schema changes, the server refuses an old development database with a clear message: delete the file and start again.
 
+### Test server and test builds
+
+The test builds of the app (`app/eas.json`) talk to a test server on Render, described in `render.yaml`. To create it: in Render, choose *New* → *Blueprint*, connect this GitHub repository, and confirm. Render builds the `Dockerfile`, runs it in Frankfurt on the smallest plan that can keep a disk ($7 a month plus $0.25 per GB of disk, on Render's pricing page in November 2026), makes the encryption keys and internal token itself, and adds the example campaigns once. After that it updates itself when the checks on GitHub pass.
+
+It runs in development mode: a fake network (its eSIM codes don't work on a phone), no payments (the eSIM is free) and no survey companies or AdMob until their keys are set in Render. Never put real member data on it. For a staff login, open the service's *Shell* in Render and run `node dist/staff-cli.js add "Your name"`. `TRUST_PROXY` is `true` there because only Render's proxy can reach the service; on a production server, set it to the exact number of proxies in front of BOLT.
+
 ## Layout
 
 ```
@@ -345,6 +351,7 @@ src/
   http.ts      Fastify routes
   db.ts        SQLite schema
   server.ts    entry point and 30-second tick
+Dockerfile     the test server's container (render.yaml runs it on Render)
 test/          unit and end-to-end tests
 app/           the member app (Expo)
 ```
