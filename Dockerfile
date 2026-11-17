@@ -9,7 +9,7 @@ RUN npm run build && npm prune --omit=dev
 
 FROM node:22-slim
 WORKDIR /app
-# The database lives on the persistent disk mounted at /data.
+# On Render's free plan /data is wiped at every start; with a disk mounted there, the database would stay.
 ENV HOST=0.0.0.0 PORT=10000 DATABASE_PATH=/data/bolt.db
 COPY --from=build /app/package.json ./
 COPY --from=build /app/node_modules ./node_modules
@@ -17,4 +17,5 @@ COPY --from=build /app/dist ./dist
 RUN mkdir -p /data
 EXPOSE 10000
 # Render gives the service's own https address as RENDER_EXTERNAL_URL: that's where callbacks and parent links point.
-CMD ["sh", "-c", "PUBLIC_BASE_URL=\"${PUBLIC_BASE_URL:-$RENDER_EXTERNAL_URL}\" exec node --disable-warning=ExperimentalWarning dist/server.js"]
+# The example campaigns go in at every start (only the ones that are missing), so an empty database has them too.
+CMD ["sh", "-c", "export PUBLIC_BASE_URL=\"${PUBLIC_BASE_URL:-$RENDER_EXTERNAL_URL}\" && node --disable-warning=ExperimentalWarning dist/seed.js && exec node --disable-warning=ExperimentalWarning dist/server.js"]

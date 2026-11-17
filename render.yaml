@@ -1,22 +1,18 @@
-# The BOLT test server on Render, for test builds of the app (README: "Test server and test builds").
+# The BOLT test server on Render's free plan, for test builds of the app (README: "Test server and test builds").
 # Development mode: a fake network (its eSIM codes don't work on a phone), no real payments, free eSIMs and
 # example campaigns. Never put real member data on it.
+#
+# The free plan has no disk: the database starts empty each time the server starts, which is after every update
+# and after 15 minutes without use (it then takes about a minute to wake up). Testers sign up again then.
 services:
   - type: web
     name: bolt-test
     runtime: docker
     region: frankfurt
-    # The smallest plan that can keep a disk: the database has to survive restarts.
-    plan: 0.5c-512mb
+    plan: free
     healthCheckPath: /health
     # A new version goes up only when the checks on GitHub pass.
     autoDeployTrigger: checksPass
-    # Once, after the first deploy: the example campaigns (polls, messages, a sponsored week).
-    initialDeployHook: node --disable-warning=ExperimentalWarning dist/seed.js
-    disk:
-      name: data
-      mountPath: /data
-      sizeGB: 1
     envVars:
       # Random keys made by Render: they never pass through anyone's hands.
       - key: DATA_ENCRYPTION_KEY
