@@ -46,7 +46,8 @@ export function buildApp(
         .header('access-control-allow-origin', origin)
         .header('vary', 'origin')
         .header('access-control-allow-headers', 'authorization, content-type')
-        .header('access-control-allow-methods', 'GET, POST, DELETE, OPTIONS');
+        // Every method the app uses: PATCH changes the member's gender, PUT registers a phone for notifications.
+        .header('access-control-allow-methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
       if (req.method === 'OPTIONS') return reply.status(204).send();
     });
     app.options('/*', async (_req, reply) => reply.status(204).send());

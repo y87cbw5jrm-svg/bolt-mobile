@@ -403,6 +403,8 @@ describe('browser access', () => {
     const ok = await h.app.inject({ method: 'OPTIONS', url: '/v1/me', headers: { origin: 'http://localhost:8081' } });
     assert.equal(ok.statusCode, 204);
     assert.equal(ok.headers['access-control-allow-origin'], 'http://localhost:8081');
+    // Every method the app uses, including changing the gender (PATCH) and the push token (PUT).
+    for (const method of ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']) assert.match(String(ok.headers['access-control-allow-methods']), new RegExp(`\\b${method}\\b`));
     const other = await h.app.inject({ method: 'GET', url: '/health', headers: { origin: 'https://evil.example' } });
     assert.equal(other.headers['access-control-allow-origin'], undefined);
   });

@@ -27,3 +27,6 @@ services:
       # Requests reach the server through Render's proxy, which passes on the phone's address.
       - key: TRUST_PROXY
         value: "true"
+      # The web version of the app, on Expo's hosting (app/README.md), may call this server from the browser.
+      - key: CORS_ORIGINS
+        value: https://bolt-mobile-test.expo.app
