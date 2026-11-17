@@ -61,6 +61,12 @@
     "scheme": "boltmobile",
     "experiments": {
       "typedRoutes": false
-    }
+    },
+    "extra": {
+      "eas": {
+        "projectId": "12907afa-7ed4-4b0a-aff8-936881684e66"
+      }
+    },
+    "owner": "bolt-mobile"
   }
 }
