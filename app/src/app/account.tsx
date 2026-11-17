@@ -4,7 +4,7 @@ import { useCallback, useState } from 'react';
 import { Pressable, Share } from 'react-native';
 import { Button, Card, Chips, Notice, Row, Screen, Txt } from '../components/ui';
 import { ApiError, type Gender } from '../lib/api';
-import { formatDayTime, formatEuros, formatPhone } from '../lib/format';
+import { formatDayTime, formatEuros } from '../lib/format';
 import { createPasskey, passkeyCancelled, passkeysSupported } from '../lib/passkey';
 import { useSession } from '../lib/session';
 
@@ -131,17 +131,6 @@ export default function Account() {
           <Txt variant="label">{t.common.close}</Txt>
         </Pressable>
       </Row>
-
-      {status?.boltNumber ? (
-        <Card>
-          <Txt variant="label" tone="muted">
-            {t.account.boltNumber}
-          </Txt>
-          <Txt variant="title" selectable>
-            {formatPhone(status.boltNumber)}
-          </Txt>
-        </Card>
-      ) : null}
 
       <Card>
         <Txt variant="label" tone="muted">

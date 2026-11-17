@@ -22,13 +22,6 @@ export function formatEuros(cents: number, lang: Lang): string {
   return `€${lang === 'nl' ? value.replace('.', ',') : value}`;
 }
 
-/** "+31612345678" → "06 1234 5678". Other countries stay in international form. */
-export function formatPhone(e164: string): string {
-  if (/^\+316\d{8}$/.test(e164)) return `06 ${e164.slice(4, 8)} ${e164.slice(8)}`;
-  if (/^\+31\d{9}$/.test(e164)) return `0${e164.slice(3)}`;
-  return e164;
-}
-
 /** "11 December" in Amsterdam time. */
 export function formatDay(iso: string, lang: Lang): string {
   return new Intl.DateTimeFormat(lang === 'nl' ? 'nl-NL' : 'en-GB', { day: 'numeric', month: 'long', timeZone: TIME_ZONE }).format(

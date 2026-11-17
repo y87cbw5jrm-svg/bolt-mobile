@@ -65,7 +65,7 @@ describe('personal data at rest', () => {
 
     // ...while the member still sees their own data.
     const me = (await h.app.inject({ method: 'GET', url: '/v1/me', headers: auth })).json();
-    assert.equal(me.boltNumber, m.esim.msisdn);
+    assert.equal(me.boltNumber, undefined, 'the app gets no phone number');
     assert.equal(me.passkeys, 1);
     assert.equal(me.notifications, true);
   });

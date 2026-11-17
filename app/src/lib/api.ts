@@ -12,8 +12,6 @@ export interface MemberStatus {
     priceCents: number;
     activationCode: string | null;
   };
-  /** The member's BOLT number (E.164). They log in with it. */
-  boltNumber: string | null;
   /** Passkeys the member can log in with on another phone. */
   passkeys: number;
   /** Whether this phone gets notifications. */

@@ -144,13 +144,13 @@ describe('staff console: pilot dashboard', () => {
 });
 
 describe('staff console: support and refunds', () => {
-  it('finds a member by BOLT number and shows their history', async () => {
+  it('finds a member by eSIM number and shows their history', async () => {
     const h = harness();
     const m = await h.join(17);
     const found = (await h.app.inject({ method: 'GET', url: `/admin/api/members?q=${encodeURIComponent('0' + m.esim.msisdn.slice(3))}`, headers: STAFF })).json();
     assert.equal(found[0].memberId, m.memberId);
     const detail = (await h.app.inject({ method: 'GET', url: `/admin/api/members/${m.memberId}`, headers: STAFF })).json();
-    assert.equal(detail.status.boltNumber, m.esim.msisdn);
+    assert.equal(detail.esimNumber, m.esim.msisdn);
     assert.equal(detail.orders[0].status, 'paid');
     assert.ok(detail.events.some((e: { type: string }) => e.type === 'esim.provisioned'));
   });

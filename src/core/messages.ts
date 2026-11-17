@@ -64,13 +64,13 @@ const TEXT: Record<Lang, (n: Notice) => { title: string; body: string }> = {
         };
       case 'lineFundLow':
         return {
-          title: 'Houd je BOLT-nummer',
-          body: `Je nummer blijft actief zolang je polls invult of video's bekijkt. Je hebt nog ongeveer ${n.days} dagen: vul een poll in of bekijk een video om je nummer te houden.`,
+          title: 'Houd je BOLT-eSIM actief',
+          body: `Je eSIM blijft actief zolang je polls invult of video's bekijkt. Je hebt nog ongeveer ${n.days} dagen: vul een poll in of bekijk een video om hem actief te houden.`,
         };
       case 'lineClosed':
         return {
-          title: 'Je BOLT-nummer is gestopt',
-          body: 'Je hebt het een tijd niet gebruikt. Je account bestaat nog: bestel in de app een nieuwe eSIM om weer mee te doen.',
+          title: 'Je BOLT-eSIM is gestopt',
+          body: 'Je hebt hem een tijd niet gebruikt. Je account bestaat nog: bestel in de app een nieuwe eSIM om weer mee te doen.',
         };
       case 'paymentFailed':
         return { title: 'Je betaling is mislukt', body: 'Tot we die ontvangen, zit je op BOLT free. Zonder extra kosten, en je blijft online.' };

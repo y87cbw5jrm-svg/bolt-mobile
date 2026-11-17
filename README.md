@@ -163,7 +163,7 @@ Member app (header `Authorization: Bearer <token from signup>`):
 | `POST` | `/v1/members` | Sign up with `{ birthDate, gender?, country?, parentalConsentRef? }`. Returns the member token and status (and the eSIM, only if it's free) |
 | `PATCH` | `/v1/me` | `{ gender }`. Change what the member told us about their gender |
 | `POST` | `/v1/me/esim-order` | Start the one-time eSIM payment. Returns a checkout URL |
-| `GET` | `/v1/me` | Plan, speed profile, data left, data earned today, messages left today, BOLT number (if any), passkeys, notifications on or off, the survey companies the member may use |
+| `GET` | `/v1/me` | Plan, speed profile, data left, data earned today, messages left today, passkeys, notifications on or off, the survey companies the member may use |
 | `GET` | `/v1/me/export` | Everything BOLT holds about the member, as JSON |
 | `DELETE` | `/v1/me` | `{ confirm: "DELETE" }`. Deletes the account |
 | `POST` | `/v1/me/esim-replacement` | Ask for a new eSIM for the same number. Returns a checkout URL unless it's free |
@@ -304,7 +304,7 @@ npm run staff -- disable stf_...        # her token stops working at once
 - **Campaigns**: add a campaign of messages (price per 1,000 finished views, budget in views), a sponsored week (data and price per member, budget in members) or a poll (questions and price per answer, budget in answers), with dates, targeting (age range, countries, genders) and the sponsor login that may see it; pause and resume; record a sponsor's payment. A campaign stops by itself when it ends or its budget is used, and waits while its sponsor owes the limit.
 - **Report**: exactly what the sponsor sees: totals per day, and per age group, gender and country with small groups folded together, plus a CSV for the invoice. For a closed poll, the answers per choice, overall and per group.
 - **Sponsors**: create a login for an advertiser (the token is shown once) or disable one.
-- **Members**: find a member by BOLT number or id; see their plan, orders, passkeys, data earned and history.
+- **Members**: find a member by the eSIM's phone number or member id; see their plan, orders, passkeys, data earned and history.
 - **Refunds**: refund duplicate eSIM payments through the payment provider.
 - **Surveys**: deletion requests to forward. When a member turns surveys off or deletes their account, BitLabs is asked automatically; the other companies have no way to ask automatically, so the console lists the random id to send each company, and staff mark it as sent.
 - **Audit**: who on the staff searched or opened which member, refunded what, or changed which campaign or sponsor login. Searched phone numbers are not stored, only the members found.

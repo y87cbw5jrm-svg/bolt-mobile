@@ -34,7 +34,8 @@ describe('new eSIM after a lost phone', () => {
     assert.equal((await h.bolt.tick()).replacements, 1);
     const after = (await h.app.inject({ method: 'GET', url: '/v1/me', headers: m.auth })).json();
     assert.equal(after.replacement, null);
-    assert.equal(after.boltNumber, m.esim.msisdn, 'same number');
+    const row = h.db.prepare('SELECT msisdn_idx FROM members WHERE id = ?').get(m.memberId) as { msisdn_idx: string };
+    assert.equal(row.msisdn_idx, h.vault.index('msisdn', m.esim.msisdn), 'same line');
     assert.match(after.esim.activationCode, /NEW-/);
     assert.ok(h.network.terminated.has(oldSim));
     const newSim = h.network.replaced.get(oldSim)!.simId;

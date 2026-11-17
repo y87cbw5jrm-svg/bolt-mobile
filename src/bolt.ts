@@ -69,8 +69,6 @@ export interface MemberStatus {
     priceCents: number;
     activationCode: string | null;
   };
-  /** The eSIM's phone number (E.164), if the network gives one. Data-only eSIMs have none. */
-  boltNumber: string | null;
   /** Passkeys the member can log in with on another phone. */
   passkeys: number;
   /** Whether this phone gets notifications (data used up, payments, a new eSIM requested). */
@@ -696,7 +694,6 @@ export class Bolt {
         priceCents: this.config.esimPriceCents,
         activationCode: m.activation_code,
       },
-      boltNumber: m.msisdn,
       passkeys: this.access.passkeyCount(memberId),
       notifications: m.push_token !== null,
       gender: (m.gender as Gender | null) ?? 'undisclosed',

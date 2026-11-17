@@ -4,7 +4,7 @@ import { ApiError, createApi } from '../src/lib/api';
 import { readSavedStatus } from '../src/lib/saved-status';
 import { connectionOf } from '../src/lib/connection';
 import { COPY, langFor, type Copy } from '../src/lib/copy';
-import { formatEuros, formatList, formatMb, formatPhone, toIsoDate } from '../src/lib/format';
+import { formatEuros, formatList, formatMb, toIsoDate } from '../src/lib/format';
 import { appleEsimInstallUrl, parseLpa } from '../src/lib/lpa';
 
 describe('eSIM activation codes', () => {
@@ -58,13 +58,6 @@ describe('prices', () => {
   });
 });
 
-describe('phone numbers', () => {
-  it('shows Dutch mobile numbers the Dutch way', () => {
-    assert.equal(formatPhone('+31612345678'), '06 1234 5678');
-    assert.equal(formatPhone('+31201234567'), '0201234567');
-    assert.equal(formatPhone('+447700900123'), '+447700900123');
-  });
-});
 
 describe('copy', () => {
   it('picks Dutch for Dutch phones and English otherwise', () => {

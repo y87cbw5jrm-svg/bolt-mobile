@@ -99,7 +99,7 @@ export class Admin {
 
   // -------------------------------------------------------------- support
 
-  /** Find members by BOLT number (if the eSIM has one) or member id. */
+  /** Find members by the eSIM's phone number (if the network gave one) or member id. */
   searchMembers(query: string) {
     const q = query.trim();
     if (!q) return [];
@@ -136,7 +136,10 @@ export class Admin {
     const credits = this.db
       .prepare("SELECT source, COUNT(*) AS n, COALESCE(SUM(mb), 0) AS mb FROM credits WHERE member_id = ? AND outcome = 'credited' GROUP BY source")
       .all(memberId);
-    return { status, orders, credits, events: events.map((e) => ({ ...e, detail: e.detail ? (JSON.parse(e.detail) as unknown) : null })) };
+    // The eSIM's phone number, if the network gave one: for support only, the app doesn't show it.
+    const row = this.db.prepare('SELECT msisdn_enc FROM members WHERE id = ?').get(memberId) as { msisdn_enc: string | null } | undefined;
+    const esimNumber = this.deps.vault.open('msisdn', row?.msisdn_enc ?? null);
+    return { status, esimNumber, orders, credits, events: events.map((e) => ({ ...e, detail: e.detail ? (JSON.parse(e.detail) as unknown) : null })) };
   }
 
   refundsDue() {
