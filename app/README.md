@@ -55,7 +55,7 @@ Passkeys, notifications and AdMob use native code, so they need a development bu
 
 ### Test builds
 
-`eas.json` has two profiles, both pointing at the test server (`https://bolt-test.onrender.com`, see the main README) and playing a stand-in for sponsors' videos:
+`eas.json` has two profiles, both pointing at the test server (`https://bolt-test-ei51.onrender.com`, see the main README) and playing a stand-in for sponsors' videos:
 
 - `test`: an Android APK that anyone can install from a link. `npx eas-cli build --platform android --profile test`.
 - `testflight`: an iPhone build for TestFlight. Needs an Apple Developer membership. `npx eas-cli build --platform ios --profile testflight`, then `npx eas-cli submit --platform ios --profile testflight`.

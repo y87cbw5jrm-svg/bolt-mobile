@@ -10,7 +10,7 @@
         "buildType": "apk"
       },
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://bolt-test.onrender.com",
+        "EXPO_PUBLIC_API_URL": "https://bolt-test-ei51.onrender.com",
         "EXPO_PUBLIC_PLACEHOLDER_CREATIVES": "1"
       }
     },
