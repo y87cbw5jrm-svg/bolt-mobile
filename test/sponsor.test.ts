@@ -89,7 +89,7 @@ describe('sponsor portal', () => {
     // ...or any member's id, number or activation code.
     const everything = JSON.stringify([list.json(), r]) + (await h.app.inject({ method: 'GET', url: `/sponsor/api/campaigns/${mine}/report.csv`, headers: acme.auth })).body;
     for (const m of members) {
-      for (const secret of [m.memberId, m.esim.msisdn, m.esim.simId, m.esim.activationCode]) assert.ok(!everything.includes(secret), `leaked ${secret}`);
+      for (const secret of [m.memberId, m.esim.msisdn!, m.esim.simId, m.esim.activationCode]) assert.ok(!everything.includes(secret), `leaked ${secret}`);
     }
 
     // Someone else's campaign looks exactly like one that doesn't exist.

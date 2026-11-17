@@ -7,12 +7,14 @@ import type { Profile } from '../core/policy.js';
  */
 export interface NetworkGateway {
   /**
-   * Order a consumer eSIM profile (GSMA SGP.22) with a phone number. Returns the
-   * ICCID, the number (E.164) and the LPA activation code for the QR. Must be
-   * idempotent by `lineKey`: the member id for their first line, and a new key for
-   * a line after one was closed (BOLT adds when it was closed).
+   * Order a consumer eSIM profile (GSMA SGP.22). Returns the ICCID, the phone number
+   * (E.164) if the network gives the eSIM one, and the LPA activation code for the QR.
+   * BOLT is data only, so it has no use for a number: ask the MVNE for data-only
+   * profiles without one where it offers them (null here), and BOLT stores nothing.
+   * Must be idempotent by `lineKey`: the member id for their first line, and a new key
+   * for a line after one was closed (BOLT adds when it was closed).
    */
-  provisionEsim(lineKey: string): Promise<{ simId: string; msisdn: string; activationCode: string }>;
+  provisionEsim(lineKey: string): Promise<{ simId: string; msisdn: string | null; activationCode: string }>;
   /** Switch the SIM's speed profile. Must be idempotent. */
   setProfile(simId: string, profile: Profile): Promise<void>;
   /** Add data to the SIM's bucket. Must be idempotent by key: the same key never credits twice. */
@@ -34,7 +36,9 @@ export class FakeNetwork implements NetworkGateway {
   readonly profileHistory: { simId: string; profile: Profile }[] = [];
   /** Set to true to simulate an MVNE outage. */
   down = false;
-  readonly provisioned = new Map<string, { simId: string; msisdn: string; activationCode: string }>();
+  readonly provisioned = new Map<string, { simId: string; msisdn: string | null; activationCode: string }>();
+  /** Whether new eSIMs get a phone number. Off: data-only eSIMs without one. */
+  numbers = true;
   private readonly appliedKeys = new Set<string>();
   private seq: number;
 
@@ -52,7 +56,7 @@ export class FakeNetwork implements NetworkGateway {
     // 89 = telecom, 31 = Netherlands
     const esim = {
       simId: `8931${String(this.seq).padStart(15, '0')}`,
-      msisdn: `+3161${String(this.seq).padStart(7, '0')}`,
+      msisdn: this.numbers ? `+3161${String(this.seq).padStart(7, '0')}` : null,
       activationCode: `LPA:1$smdp.example.invalid$${memberId.toUpperCase()}`,
     };
     this.provisioned.set(lineKey, esim);

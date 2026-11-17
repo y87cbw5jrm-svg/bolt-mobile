@@ -2030,7 +2030,7 @@ export class Bolt {
   private async provisionEsim(memberId: string): Promise<boolean> {
     const current = this.member(memberId);
     if (current.sim_id) return true;
-    let esim: { simId: string; msisdn: string; activationCode: string };
+    let esim: { simId: string; msisdn: string | null; activationCode: string };
     try {
       // The network makes one line per key, so a retry never creates two. A line closed because it stopped paying
       // for itself is gone for good: the member's next eSIM is a new line, with a new key.

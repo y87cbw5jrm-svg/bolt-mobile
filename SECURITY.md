@@ -1,6 +1,6 @@
 # Security at BOLT
 
-BOLT serves teenagers and holds phone numbers, birth dates and payment records. This page says what protects them, against whom, what is still open, and what has to happen before launch.
+BOLT serves teenagers and holds birth dates, payment records and, if the network gives the eSIM one, a phone number. This page says what protects them, against whom, what is still open, and what has to happen before launch.
 
 No system is perfectly secure. The aim is that no single mistake or breach exposes members, and that advertisers never learn anything about an individual.
 

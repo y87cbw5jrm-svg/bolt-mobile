@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, it } from 'node:test';
 import { openDatabase } from '../src/db.js';
-import { ADMOB_UNIT, harness, INTERNAL, signAdmobQuery } from './helpers.js';
+import { ADMOB_UNIT, harness, INTERNAL, signAdmobQuery, STAFF } from './helpers.js';
 
 describe('buying the eSIM', () => {
   it('publishes the prices', async () => {
@@ -127,5 +127,28 @@ describe('database file', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('a data-only eSIM without a phone number', () => {
+  it('works the same, and BOLT stores no number', async () => {
+    const h = harness();
+    h.network.numbers = false;
+    const a = await h.join(17);
+    const b = await h.join(30); // many members without a number: none clash
+    assert.equal(a.esim.msisdn, null);
+
+    const me = (await h.app.inject({ method: 'GET', url: '/v1/me', headers: a.auth })).json();
+    assert.equal(me.esim.state, 'ready');
+    assert.ok(me.bucketMb > 0);
+    for (const m of [a, b]) {
+      const row = h.db.prepare('SELECT msisdn_enc, msisdn_idx FROM members WHERE id = ?').get(m.memberId) as { msisdn_enc: string | null; msisdn_idx: string | null };
+      assert.deepEqual({ ...row }, { msisdn_enc: null, msisdn_idx: null });
+    }
+
+    const detail = (await h.app.inject({ method: 'GET', url: `/admin/api/members/${a.memberId}`, headers: STAFF })).json();
+    assert.equal(detail.esimNumber, null);
+    const data = (await h.app.inject({ method: 'GET', url: '/v1/me/export', headers: a.auth })).json();
+    assert.equal(data.member.boltNumber, null);
   });
 });

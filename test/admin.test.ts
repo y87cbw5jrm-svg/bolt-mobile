@@ -147,7 +147,7 @@ describe('staff console: support and refunds', () => {
   it('finds a member by eSIM number and shows their history', async () => {
     const h = harness();
     const m = await h.join(17);
-    const found = (await h.app.inject({ method: 'GET', url: `/admin/api/members?q=${encodeURIComponent('0' + m.esim.msisdn.slice(3))}`, headers: STAFF })).json();
+    const found = (await h.app.inject({ method: 'GET', url: `/admin/api/members?q=${encodeURIComponent('0' + m.esim.msisdn!.slice(3))}`, headers: STAFF })).json();
     assert.equal(found[0].memberId, m.memberId);
     const detail = (await h.app.inject({ method: 'GET', url: `/admin/api/members/${m.memberId}`, headers: STAFF })).json();
     assert.equal(detail.esimNumber, m.esim.msisdn);
@@ -218,7 +218,7 @@ describe('staff console: access', () => {
     const m = await h.join(20);
     const alice = h.staffAccounts.create('Alice');
     const auth = { authorization: `Bearer ${alice.token}` };
-    await h.app.inject({ method: 'GET', url: `/admin/api/members?q=${encodeURIComponent(m.esim.msisdn)}`, headers: auth });
+    await h.app.inject({ method: 'GET', url: `/admin/api/members?q=${encodeURIComponent(m.esim.msisdn!)}`, headers: auth });
     await h.app.inject({ method: 'GET', url: `/admin/api/members/${m.memberId}`, headers: auth });
     await h.app.inject({ method: 'PATCH', url: '/admin/api/campaigns/cmp_bikes', headers: STAFF, payload: { active: false } });
 
@@ -231,6 +231,6 @@ describe('staff console: access', () => {
         ['Alice', 'members.searched', m.memberId],
       ],
     );
-    assert.ok(!JSON.stringify(log).includes(m.esim.msisdn.slice(3)), 'the number searched for is not in the log');
+    assert.ok(!JSON.stringify(log).includes(m.esim.msisdn!.slice(3)), 'the number searched for is not in the log');
   });
 });

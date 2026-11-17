@@ -66,7 +66,7 @@ describe('delete my account', () => {
     const events = h.db.prepare('SELECT type FROM events WHERE member_id = ?').all(m.memberId) as { type: string }[];
     assert.deepEqual(events.map((e) => e.type), ['member.deleted']);
 
-    const search = (await h.app.inject({ method: 'GET', url: `/admin/api/members?q=${encodeURIComponent(m.esim.msisdn)}`, headers: STAFF })).json();
+    const search = (await h.app.inject({ method: 'GET', url: `/admin/api/members?q=${encodeURIComponent(m.esim.msisdn!)}`, headers: STAFF })).json();
     assert.deepEqual(search, []);
     const dash = (await h.app.inject({ method: 'GET', url: '/admin/api/dashboard', headers: STAFF })).json();
     assert.equal(dash.members.total, 0);

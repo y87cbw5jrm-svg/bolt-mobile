@@ -60,7 +60,7 @@ describe('personal data at rest', () => {
     const tables = (h.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((t) => t.name);
     const everything = tables.map((t) => JSON.stringify(h.db.prepare(`SELECT * FROM ${t}`).all())).join('\n');
 
-    const secrets = [m.esim.msisdn, m.esim.msisdn.slice(3), birthDate, m.esim.activationCode, m.recoveryCode, relogin.recoveryCode, 'thisphoneonly123', m.token, relogin.token];
+    const secrets = [m.esim.msisdn!, m.esim.msisdn!.slice(3), birthDate, m.esim.activationCode, m.recoveryCode, relogin.recoveryCode, 'thisphoneonly123', m.token, relogin.token];
     for (const secret of secrets) assert.ok(!everything.includes(secret), `found ${secret} in clear`);
 
     // ...while the member still sees their own data.

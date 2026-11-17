@@ -360,7 +360,7 @@ app/           the member app (Expo)
 
 ## What's next
 
-- **MVNE adapter.** Implement `NetworkGateway` for the chosen MVNE: eSIM ordering, profile switching and bucket credits. Translate its usage notifications into `/internal/network-events`.
+- **MVNE adapter.** Implement `NetworkGateway` for the chosen MVNE: eSIM ordering, profile switching and bucket credits. Translate its usage notifications into `/internal/network-events`. Ask for data-only eSIMs without a phone number if the MVNE offers them: BOLT has no use for one (no calls, no texts, no login by number), and then stores none. If its eSIMs do come with a number, BOLT keeps it encrypted for support and doesn't show it in the app. The test server's fake network gives none.
 - **Refunds** for orders marked `refund_due` are manual for now.
 - **Mollie chargebacks.** A SEPA debit can be reversed weeks later. Mollie reports it as a chargeback on a paid payment; BOLT doesn't act on those yet.
 - **Device attestation** (Google Play Integrity, Apple App Attest) before crediting data for a message. It needs native code in the app (a development build) and credentials from Google and Apple.

@@ -59,6 +59,8 @@ const mollie = config.mollieApiKey
   : undefined;
 const payments = mollie ?? new FakePayments();
 const network = new FakeNetwork({ firstNumber: Math.floor(Math.random() * 9_000_000) });
+// Like the data-only eSIMs BOLT asks its network for: no phone number.
+network.numbers = false;
 const bolt = new Bolt({
   db,
   config,
