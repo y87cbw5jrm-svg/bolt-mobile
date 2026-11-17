@@ -1,7 +1,7 @@
 import { Redirect, router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Offer, PollList } from '../lib/api';
-import { Linking, Platform, Pressable, View } from 'react-native';
+import { Image, Linking, Platform, Pressable, View } from 'react-native';
 import { Button, Card, Logo, Meter, Notice, Row, Screen, Txt } from '../components/ui';
 import { adsAvailable, showRewardedAd } from '../lib/ads';
 import { formatDay, formatDayTime, formatEuros, formatMb } from '../lib/format';
@@ -149,7 +149,29 @@ export default function Home() {
       ) : null}
 
       {week ? (
-        <View style={{ backgroundColor: colors.volt, borderRadius: 20, padding: 18, gap: 4 }}>
+        // The sponsor's ad stays here for the whole week, marked as an ad. In low-data mode only its text: the image
+        // isn't worth the data then.
+        <View style={{ backgroundColor: colors.volt, borderRadius: 20, padding: 18, gap: 8 }}>
+          {week.banner ? (
+            <>
+              <Txt variant="label" tone="onVolt">
+                {t.home.adLabel}
+              </Txt>
+              {!lowData ? (
+                <Image
+                  source={{ uri: week.banner.url }}
+                  accessibilityLabel={t.home.weekAd(week.sponsor)}
+                  resizeMode="cover"
+                  style={{ width: '100%', aspectRatio: week.banner.width / week.banner.height, borderRadius: 12 }}
+                />
+              ) : null}
+              {week.banner.text ? (
+                <Txt variant="title" tone="onVolt">
+                  {week.banner.text}
+                </Txt>
+              ) : null}
+            </>
+          ) : null}
           <Txt variant="bodyStrong" tone="onVolt">
             {t.home.weekFrom(week.sponsor)}
           </Txt>

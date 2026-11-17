@@ -16,6 +16,7 @@ import {
   type PollQuestion,
 } from './core/campaigns.js';
 import { hashToken, newId, newToken } from './core/tokens.js';
+import { checkBanner } from './core/banner.js';
 
 /**
  * Campaigns, their reports, and sponsor logins. Used by the staff console
@@ -31,11 +32,38 @@ import { hashToken, newId, newToken } from './core/tokens.js';
  * per member, so the same counts and the same folding apply.
  */
 
+/** A sponsored week's banner, as the app and the consoles get it. `path` is on BOLT's own server. */
+export interface BannerSummary {
+  path: string;
+  width: number;
+  height: number;
+  text: string | null;
+}
+
+/**
+ * Store (or replace) a sponsored week's banner after checking it. Used by the staff console and the example data.
+ */
+export function storeBanner(db: DatabaseSync, campaignId: string, data: Buffer, text: string | null, now: Date): BannerSummary {
+  const checked = checkBanner(data, text);
+  if (!checked.ok) throw new BoltError('invalid_banner', 400, checked.problem);
+  const { contentType, width, height, hash } = checked.image;
+  db.prepare(
+    `INSERT INTO campaign_banners (campaign_id, content_type, data, width, height, hash, text, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(campaign_id) DO UPDATE SET content_type = excluded.content_type, data = excluded.data, width = excluded.width,
+       height = excluded.height, hash = excluded.hash, text = excluded.text, updated_at = excluded.updated_at`,
+  ).run(campaignId, contentType, data, width, height, hash, text, now.toISOString());
+  return { path: bannerPath(campaignId, hash), width, height, text };
+}
+
+export const bannerPath = (campaignId: string, hash: string) => `/banners/${encodeURIComponent(campaignId)}/${hash}`;
+
 export interface CampaignSummary {
   id: string;
   sponsor: string;
   sponsorAccountId: string | null;
   category: string;
+  /** Sponsored weeks: the ad that stays on the member's home screen for the week, if there is one. */
+  banner: BannerSummary | null;
   creativeUrl: string;
   durationSec: number;
   targeting: { minAge: number; maxAge: number | null; countries: string[] | null; genders: Gender[] | null };
@@ -147,6 +175,11 @@ export class Campaigns {
       ).map((r) => [r.campaign_id, r]),
     );
     const paid = this.deps.bolt.campaignPaidCents();
+    const banners = new Map(
+      (this.db.prepare('SELECT campaign_id, width, height, hash, text FROM campaign_banners').all() as { campaign_id: string; width: number; height: number; hash: string; text: string | null }[]).map(
+        (b) => [b.campaign_id, { path: bannerPath(b.campaign_id, b.hash), width: b.width, height: b.height, text: b.text }],
+      ),
+    );
     return rows.map((row) => {
       const c = toCampaign(row);
       const n = counts.get(c.id);
@@ -157,6 +190,7 @@ export class Campaigns {
         sponsor: c.sponsor,
         sponsorAccountId: c.sponsorAccountId,
         category: c.category,
+        banner: banners.get(c.id) ?? null,
         creativeUrl: c.creativeUrl,
         durationSec: c.durationSec,
         targeting: { minAge: c.minAge, maxAge: c.maxAge, countries: c.countries, genders: c.genders },
@@ -178,6 +212,28 @@ export class Campaigns {
         owedCents: unpaid.owedCents,
       };
     });
+  }
+
+  /** A sponsored week's banner: the sponsor's ad on the member's home screen for the week. Replaces any earlier one. */
+  setBanner(id: string, input: { dataBase64: string; text: string | null }): BannerSummary {
+    const c = this.get(id);
+    if (c.kind !== 'week') throw new BoltError('not_a_week', 409, 'Only a sponsored week has a banner.');
+    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(input.dataBase64)) throw new BoltError('invalid_banner', 400, 'The banner must be sent as base64.');
+    const text = input.text?.trim() || null;
+    return storeBanner(this.db, id, Buffer.from(input.dataBase64, 'base64'), text, this.now());
+  }
+
+  removeBanner(id: string) {
+    this.get(id);
+    this.db.prepare('DELETE FROM campaign_banners WHERE campaign_id = ?').run(id);
+  }
+
+  /** The banner's image, for BOLT to serve. Only for the current version (`hash`): an old link finds nothing. */
+  bannerImage(id: string, hash: string): { contentType: string; data: Buffer } | null {
+    const row = this.db.prepare('SELECT content_type, data FROM campaign_banners WHERE campaign_id = ? AND hash = ?').get(id, hash) as
+      | { content_type: string; data: Uint8Array }
+      | undefined;
+    return row ? { contentType: row.content_type, data: Buffer.from(row.data) } : null;
   }
 
   get(id: string, filter: { sponsorAccountId?: string } = {}): CampaignSummary {

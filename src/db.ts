@@ -183,6 +183,19 @@ CREATE TABLE IF NOT EXISTS age_checks (
 CREATE INDEX IF NOT EXISTS age_checks_member ON age_checks(member_id);
 CREATE INDEX IF NOT EXISTS members_parent_check ON members(parent_check_idx);
 
+-- A sponsored week's banner: the sponsor's ad that stays on the member's home screen for the week. Uploaded by staff,
+-- served by BOLT itself (the sponsor never sees who looks at it). PNG, JPEG or WebP, checked by its bytes (core/banner.ts).
+CREATE TABLE IF NOT EXISTS campaign_banners (
+  campaign_id  TEXT PRIMARY KEY REFERENCES campaigns(id),
+  content_type TEXT NOT NULL CHECK (content_type IN ('image/png', 'image/jpeg', 'image/webp')),
+  data         BLOB NOT NULL,
+  width        INTEGER NOT NULL,
+  height       INTEGER NOT NULL,
+  hash         TEXT NOT NULL,
+  text         TEXT,
+  updated_at   TEXT NOT NULL
+);
+
 -- A parent (one bank login, by its blind index) who agreed for more children than PARENT_FLAG_CHILDREN, for staff
 -- to look at. reviewed_at is cleared again when they agree for another child.
 CREATE TABLE IF NOT EXISTS parent_flags (
@@ -381,7 +394,7 @@ CREATE TABLE IF NOT EXISTS events (
 `;
 
 /** Bump when SCHEMA changes in a way CREATE TABLE IF NOT EXISTS can't apply to an existing file. */
-const SCHEMA_VERSION = 33;
+const SCHEMA_VERSION = 34;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);

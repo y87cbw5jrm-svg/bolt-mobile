@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { storeBanner } from './campaigns.js';
 import { loadConfig } from './config.js';
 import { openDatabase } from './db.js';
 
@@ -22,6 +24,10 @@ db.prepare(
   `INSERT OR IGNORE INTO campaigns (id, sponsor, creative_url, duration_sec, category, min_age, kind, week_mb, week_price_cents)
    VALUES (?, ?, ?, ?, ?, ?, 'week', ?, ?)`,
 ).run('cmp_example_week', 'Voorbeeld: snackmerk', 'https://cdn.example.invalid/week.mp4', 20, 'food', 0, 1000, 250);
+// Its banner: the sponsor's ad that stays on the home screen of members who joined, for the whole week.
+if (!db.prepare("SELECT 1 FROM campaign_banners WHERE campaign_id = 'cmp_example_week'").get()) {
+  storeBanner(db, 'cmp_example_week', readFileSync(new URL('./seed-assets/example-week-banner.jpg', import.meta.url)), 'Deze week trakteren wij op je data.', new Date());
+}
 // An example poll: two questions, €0.50 per answer (233 MB per answer at €1.50/GB and a 30% margin).
 db.prepare(
   `INSERT OR IGNORE INTO campaigns (id, sponsor, creative_url, duration_sec, category, min_age, kind, poll_price_cents, poll_questions)

@@ -135,7 +135,12 @@ export interface MemberStatus {
   /** A new eSIM waiting to take over after a lost phone. */
   replacement: { state: 'waiting'; effectiveAt: string } | null;
   /** A brand paying for this member's data for a week (at 1 Mbit/s, like all free data), until endsAt. */
-  sponsoredWeek: { sponsor: string; endsAt: string } | null;
+  sponsoredWeek: {
+    sponsor: string;
+    endsAt: string;
+    /** The sponsor's ad, which stays on the home screen for the week: an image on BOLT's own server, and a line of text. */
+    banner: { url: string; width: number; height: number; text: string | null } | null;
+  } | null;
   /**
    * Rewarded surveys, or null when the member can't have them (too young for every company, or none set up).
    * companies: the survey companies this member may use, by their age. off: 'reversals' after too many surveys
@@ -1032,7 +1037,7 @@ export class Bolt {
       renewalPending: paying && sub?.paidThrough != null && Date.parse(sub.paidThrough) <= this.now().getTime(),
       subscription: sub?.status ?? null,
       replacement: this.waitingReplacement(memberId),
-      sponsoredWeek: week ? { sponsor: week.sponsor, endsAt: week.endsAt } : null,
+      sponsoredWeek: week ? { sponsor: week.sponsor, endsAt: week.endsAt, banner: week.banner } : null,
       surveys: surveyCompanies.length > 0 ? { on: m.surveys_on_at !== null, off: m.surveys_off, owedMb: m.survey_owed_mb, companies: surveyCompanies } : null,
       isMinor: ageOn(m.birth_date, this.today()) < ADULT_AGE,
       parentConsent: this.needsParent(m) ? (m.parent_consent_at ? 'given' : 'needed') : null,
@@ -1302,14 +1307,27 @@ export class Bolt {
     return { ...result, status: this.status(memberId) };
   }
 
-  private activeSponsoredWeek(memberId: string): { sponsor: string; sponsorAccountId: string | null; endsAt: string } | null {
+  private activeSponsoredWeek(memberId: string): {
+    sponsor: string;
+    sponsorAccountId: string | null;
+    endsAt: string;
+    banner: { url: string; width: number; height: number; text: string | null } | null;
+  } | null {
     const row = this.db
       .prepare(
-        `SELECT c.sponsor, c.sponsor_account_id, s.ends_at FROM sponsored_weeks s JOIN campaigns c ON c.id = s.campaign_id
+        `SELECT c.id, c.sponsor, c.sponsor_account_id, s.ends_at, b.width, b.height, b.hash, b.text
+         FROM sponsored_weeks s JOIN campaigns c ON c.id = s.campaign_id LEFT JOIN campaign_banners b ON b.campaign_id = c.id
          WHERE s.member_id = ? AND s.ends_at > ? ORDER BY s.ends_at DESC LIMIT 1`,
       )
-      .get(memberId, this.now().toISOString()) as { sponsor: string; sponsor_account_id: string | null; ends_at: string } | undefined;
-    return row ? { sponsor: row.sponsor, sponsorAccountId: row.sponsor_account_id, endsAt: row.ends_at } : null;
+      .get(memberId, this.now().toISOString()) as
+      | { id: string; sponsor: string; sponsor_account_id: string | null; ends_at: string; width: number | null; height: number | null; hash: string | null; text: string | null }
+      | undefined;
+    if (!row) return null;
+    const banner =
+      row.hash && row.width && row.height
+        ? { url: `${this.config.publicBaseUrl}/banners/${encodeURIComponent(row.id)}/${row.hash}`, width: row.width, height: row.height, text: row.text }
+        : null;
+    return { sponsor: row.sponsor, sponsorAccountId: row.sponsor_account_id, endsAt: row.ends_at, banner };
   }
 
   /** Campaigns of a kind that may be shown to this member now. */

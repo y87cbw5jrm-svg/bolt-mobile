@@ -45,7 +45,12 @@ export interface MemberStatus {
   /** A new eSIM waiting to take over after a lost phone. */
   replacement: { state: 'waiting'; effectiveAt: string } | null;
   /** A brand paying for this member's data for a week, until endsAt. */
-  sponsoredWeek: { sponsor: string; endsAt: string } | null;
+  sponsoredWeek: {
+    sponsor: string;
+    endsAt: string;
+    /** The sponsor's ad, on the home screen for the whole week: an image on BOLT's own server, and a line of text. */
+    banner: { url: string; width: number; height: number; text: string | null } | null;
+  } | null;
   isMinor: boolean;
   /** Under 16: whether a parent has agreed yet. Until they have, BOLT doesn't start. null from 16. */
   parentConsent: 'needed' | 'given' | null;

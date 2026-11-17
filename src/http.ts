@@ -715,6 +715,39 @@ export function buildApp(
     );
 
     // A sponsor paid (part of) a campaign's invoice. A campaign waiting for payment runs again once it owes less than the limit.
+    // A sponsored week's banner: the sponsor's ad on members' home screens for the week. The image comes as base64
+    // in JSON, so this route takes more than the usual 64 kB.
+    app.put(
+      '/admin/api/campaigns/:id/banner',
+      {
+        bodyLimit: 256 * 1024,
+        schema: {
+          body: {
+            type: 'object',
+            required: ['dataBase64'],
+            additionalProperties: false,
+            properties: { dataBase64: { type: 'string', minLength: 1, maxLength: 210_000 }, text: { type: ['string', 'null'], maxLength: 200 } },
+          },
+        },
+      },
+      async (req) => {
+        const who = staff(req);
+        const { id } = req.params as { id: string };
+        const body = req.body as { dataBase64: string; text?: string | null };
+        const banner = campaigns.setBanner(id, { dataBase64: body.dataBase64, text: body.text ?? null });
+        staffAccounts.record(who, 'campaign.banner_set', id);
+        return banner;
+      },
+    );
+
+    app.delete('/admin/api/campaigns/:id/banner', async (req) => {
+      const who = staff(req);
+      const { id } = req.params as { id: string };
+      campaigns.removeBanner(id);
+      staffAccounts.record(who, 'campaign.banner_removed', id);
+      return { removed: true };
+    });
+
     app.post(
       '/admin/api/campaigns/:id/payments',
       {
@@ -847,6 +880,20 @@ export function buildApp(
   // Advertisers see their own campaigns' totals by age group, gender and country. Nothing else
   // is reachable with a sponsor token: no member data, no other sponsors, no staff tools.
   if (campaigns) {
+    // Sponsored week banners, served by BOLT itself: the sponsor never sees who looks at them. The hash in the path
+    // changes with the image, so it can be cached for good. Only an image: nothing in it can run.
+    app.get('/banners/:id/:hash', async (req, reply) => {
+      const { id, hash } = req.params as { id: string; hash: string };
+      const image = campaigns.bannerImage(id, hash);
+      if (!image) return reply.status(404).send({ error: 'unknown_banner', message: 'No such banner.' });
+      return reply
+        .type(image.contentType)
+        .header('cache-control', 'public, max-age=31536000, immutable')
+        .header('content-security-policy', "default-src 'none'; sandbox")
+        .header('content-disposition', 'inline')
+        .send(image.data);
+    });
+
     const sponsor = (req: FastifyRequest) => {
       const token = bearer(req);
       const account = token ? campaigns.authenticateSponsor(token) : null;

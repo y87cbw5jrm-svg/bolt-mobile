@@ -62,7 +62,7 @@ describe('sponsored weeks', () => {
     assert.equal(done.mb, 2000);
     assert.equal(done.status.profile, 'FREE_1M', 'not full speed: 2 GB would be gone in an evening');
     assert.equal(done.status.bucketMb, before.bucketMb + 2000);
-    assert.deepEqual(done.status.sponsoredWeek, { sponsor: 'Snack brand (example)', endsAt: new Date(h.clock.now().getTime() + 7 * DAY).toISOString() });
+    assert.deepEqual(done.status.sponsoredWeek, { sponsor: 'Snack brand (example)', endsAt: new Date(h.clock.now().getTime() + 7 * DAY).toISOString(), banner: null });
     assert.equal(h.network.profiles.get(m.esim.simId), 'FREE_1M');
     assert.equal(h.network.buckets.get(m.esim.simId), before.bucketMb + 5 + 2000); // what they saw, the hidden reserve, and the week
 

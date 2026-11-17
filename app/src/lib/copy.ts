@@ -158,6 +158,8 @@ const en = {
     } satisfies Record<Profile, { speed: string; note: string }>,
     weekFrom: (sponsor: string) => `This week's data is from ${sponsor}`,
     weekUntil: (date: string) => `Your data is on them until ${date}. Data you have left after that stays yours.`,
+    adLabel: 'Ad',
+    weekAd: (sponsor: string) => `Ad from ${sponsor}`,
     offerTitle: (sponsor: string) => `${sponsor} pays for your week`,
     offerBody: (data: string, days: number, seconds: number) =>
       `${data} for ${days} days. Watch one ${seconds}-second message to join. Their messages come first that week; polls stay open.`,
@@ -444,6 +446,8 @@ const nl: Copy = {
     },
     weekFrom: (sponsor: string) => `Deze week krijg je data van ${sponsor}`,
     weekUntil: (date: string) => `Tot ${date}. Wat je daarna overhoudt, blijft van jou.`,
+    adLabel: 'Advertentie',
+    weekAd: (sponsor: string) => `Advertentie van ${sponsor}`,
     offerTitle: (sponsor: string) => `${sponsor} betaalt een week lang je data`,
     offerBody: (data: string, days: number, seconds: number) =>
       `${data} voor ${days} dagen. Bekijk één video van ${seconds} seconden en je doet mee. Die week zie je eerst hun video's; polls kun je gewoon blijven doen.`,

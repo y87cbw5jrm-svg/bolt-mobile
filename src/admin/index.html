@@ -256,6 +256,35 @@
       (t.genders ? t.genders.map(function (g) { return GENDER[g] || g; }).join(', ') + ' (18+)' : 'all genders');
   }
 
+  // A sponsored week's banner: the sponsor's ad that stays on the home screen of members who joined, for the week.
+  function bannerEditor(c) {
+    var box = document.getElementById('banner-editor');
+    box.innerHTML =
+      '<div class="card"><h3>Banner for ' + esc(c.sponsor) + '</h3>' +
+      '<p class="muted">The sponsor\'s ad, on the home screen of everyone who joined, for the whole week, marked as an ad. A PNG, JPEG or WebP of at most 150 kB, 2 to 4 times as wide as high (1200 × 400 works best), and a line of text. BOLT shows it from its own server, so the sponsor never sees who looks at it. In low-data mode the app shows only the text.</p>' +
+      (c.banner ? '<p><img alt="Current banner" src="' + esc(c.banner.path) + '" style="max-width:100%;border-radius:8px"></p><p>' + esc(c.banner.text || '') + '</p>' : '<p>No banner yet: the app shows only the sponsor\'s name.</p>') +
+      '<form class="grid" id="banner-form"><label>Image<input type="file" name="file" accept="image/png,image/jpeg,image/webp" required></label>' +
+      '<label>Text (one line, up to 90 characters)<input name="text" maxlength="90" value="' + esc((c.banner && c.banner.text) || '') + '"></label>' +
+      '<div class="row"><button class="btn volt" type="submit">Save banner</button>' + (c.banner ? '<button class="btn ghost" type="button" id="banner-remove">Remove banner</button>' : '') + '</div></form></div>';
+    box.scrollIntoView();
+    document.getElementById('banner-form').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var f = new FormData(e.target);
+      var file = f.get('file');
+      var reader = new FileReader();
+      reader.onload = function () {
+        api('/admin/api/campaigns/' + encodeURIComponent(c.id) + '/banner', { method: 'PUT', body: {
+          dataBase64: String(reader.result).split(',')[1] || '', text: String(f.get('text') || '').trim() || null,
+        } }).then(campaigns).catch(fail);
+      };
+      reader.readAsDataURL(file);
+    });
+    var remove = document.getElementById('banner-remove');
+    if (remove) remove.addEventListener('click', function () {
+      api('/admin/api/campaigns/' + encodeURIComponent(c.id) + '/banner', { method: 'DELETE' }).then(campaigns).catch(fail);
+    });
+  }
+
   function campaigns() {
     Promise.all([api('/admin/api/campaigns'), api('/admin/api/sponsors'), api('/admin/api/free-plan')]).then(function (res) {
       var list = res[0], sponsors = res[1], minimum = res[2].minimumPrices;
@@ -275,9 +304,10 @@
             '<td>' + day(c.startsAt) + ' → ' + day(c.endsAt) + '</td>' +
             '<td class="row"><button class="btn ghost" data-toggle="' + esc(c.id) + '" data-active="' + c.active + '">' + (c.active ? 'Pause' : 'Resume') + '</button>' +
             '<button class="btn ghost" data-report="' + esc(c.id) + '">Report</button>' +
+            (c.kind === 'week' ? '<button class="btn ghost" data-banner="' + esc(c.id) + '">' + (c.banner ? 'Banner' : 'Add banner') + '</button>' : '') +
             (c.owedCents > 0 ? '<button class="btn ghost" data-paid="' + esc(c.id) + '">Payment received</button>' : '') + '</td></tr>';
         }).join('') : '<tr><td colspan="11" class="muted">No campaigns yet. Add the first one below.</td></tr>') +
-        '</tbody></table></div>' +
+        '</tbody></table></div><div id="banner-editor"></div>' +
         '<h3>New campaign</h3><form class="grid" id="new">' +
         '<label>Kind<select name="kind" id="kind"><option value="views">Messages (per 1,000 views)</option>' +
         '<option value="week">Sponsored week (per member)</option><option value="poll">Poll (per answer)</option></select></label>' +
@@ -334,6 +364,11 @@
       });
       main.querySelectorAll('[data-report]').forEach(function (b) {
         b.addEventListener('click', function () { report(b.dataset.report); });
+      });
+      main.querySelectorAll('[data-banner]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          bannerEditor(list.filter(function (c) { return c.id === b.dataset.banner; })[0]);
+        });
       });
       document.getElementById('new').addEventListener('submit', function (e) {
         e.preventDefault();
