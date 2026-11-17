@@ -9,8 +9,8 @@ export interface NetworkGateway {
   /**
    * Order a consumer eSIM profile (GSMA SGP.22). Returns the ICCID, the phone number
    * (E.164) if the network gives the eSIM one, and the LPA activation code for the QR.
-   * BOLT is data only, so it has no use for a number: ask the MVNE for data-only
-   * profiles without one where it offers them (null here), and BOLT stores nothing.
+   * Whether eSIMs have a number is up to the deal with the MVNE: BOLT works either
+   * way. Without one (null here) BOLT stores nothing about a number.
    * Must be idempotent by `lineKey`: the member id for their first line, and a new key
    * for a line after one was closed (BOLT adds when it was closed).
    */
