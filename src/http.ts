@@ -18,6 +18,7 @@ import { pageCsp, registerSecurityHeaders } from './security-headers.js';
 import type { TestAgeChecker } from './gateways/age-check.js';
 import type { TestPayments } from './gateways/payments.js';
 import { addOneMonth } from './gateways/mollie.js';
+import { VIDEO_MAX_BYTES } from './core/video.js';
 import { AGE_CHECK_PAGE_CSP, langOf, memberDonePage, testCheckPage } from './age-check/pages.js';
 import { testPaymentDonePage, testPaymentPage } from './age-check/test-payment-pages.js';
 
@@ -61,6 +62,9 @@ export function buildApp(
     });
     app.options('/*', async (_req, reply) => reply.status(204).send());
   }
+
+  // Staff upload a sponsor's video as the raw MP4 file (PUT /admin/api/campaigns/:id/video).
+  app.addContentTypeParser('video/mp4', { parseAs: 'buffer', bodyLimit: VIDEO_MAX_BYTES }, (_req, body, done) => done(null, body));
 
   // Mollie posts webhooks as form fields.
   app.addContentTypeParser('application/x-www-form-urlencoded', { parseAs: 'string' }, (_req, body, done) => {
@@ -696,7 +700,7 @@ export function buildApp(
       { schema: { body: { type: 'object', required: ['sponsor', 'category'], additionalProperties: false, properties: campaignProps } } },
       async (req, reply) => {
         const who = staff(req);
-        const created = campaigns.create(req.body as Parameters<Campaigns['create']>[0]);
+        const created = await campaigns.create(req.body as Parameters<Campaigns['create']>[0]);
         staffAccounts.record(who, 'campaign.created', created.id);
         return reply.status(201).send(created);
       },
@@ -708,7 +712,7 @@ export function buildApp(
       async (req) => {
         const who = staff(req);
         const { id } = req.params as { id: string };
-        const updated = campaigns.update(id, req.body as CampaignPatch);
+        const updated = await campaigns.update(id, req.body as CampaignPatch);
         staffAccounts.record(who, 'campaign.updated', id);
         return updated;
       },
@@ -739,6 +743,16 @@ export function buildApp(
         return banner;
       },
     );
+
+    // A sponsor's video, uploaded as the MP4 file itself. BOLT serves its own copy, never the sponsor's link.
+    app.put('/admin/api/campaigns/:id/video', { bodyLimit: VIDEO_MAX_BYTES }, async (req) => {
+      const who = staff(req);
+      const { id } = req.params as { id: string };
+      if (!Buffer.isBuffer(req.body)) throw new BoltError('invalid_video', 400, 'Send the MP4 file itself, as video/mp4.');
+      const video = campaigns.uploadVideo(id, req.body);
+      staffAccounts.record(who, 'campaign.video_uploaded', id);
+      return video;
+    });
 
     app.delete('/admin/api/campaigns/:id/banner', async (req) => {
       const who = staff(req);
@@ -882,6 +896,41 @@ export function buildApp(
   if (campaigns) {
     // Sponsored week banners, served by BOLT itself: the sponsor never sees who looks at them. The hash in the path
     // changes with the image, so it can be cached for good. Only an image: nothing in it can run.
+    // Sponsor videos, served by BOLT itself: a phone never contacts a sponsor's server, so no sponsor sees who watched
+    // or when. Phones fetch videos in parts (HTTP ranges), which this answers from the stored copy.
+    app.get('/videos/:id/:hash', async (req, reply) => {
+      const { id, hash } = req.params as { id: string; hash: string };
+      const file = campaigns.videoFile(id, hash);
+      if (!file) return reply.status(404).send({ error: 'unknown_video', message: 'No such video.' });
+      reply
+        .type(file.contentType)
+        .header('accept-ranges', 'bytes')
+        .header('cache-control', 'public, max-age=31536000, immutable')
+        .header('content-security-policy', "default-src 'none'; sandbox");
+      const range = req.headers.range;
+      if (!range) return reply.header('content-length', file.size).send(campaigns.videoBytes(id, 0, file.size));
+      const m = /^bytes=(\d*)-(\d*)$/.exec(range.trim());
+      let start = -1;
+      let end = -1;
+      if (m && (m[1] !== '' || m[2] !== '')) {
+        if (m[1] === '') {
+          start = Math.max(0, file.size - Number(m[2]));
+          end = file.size - 1;
+        } else {
+          start = Number(m[1]);
+          end = m[2] === '' ? file.size - 1 : Math.min(Number(m[2]), file.size - 1);
+        }
+      }
+      if (start < 0 || start > end || start >= file.size) {
+        return reply.status(416).header('content-range', `bytes */${file.size}`).send();
+      }
+      return reply
+        .status(206)
+        .header('content-range', `bytes ${start}-${end}/${file.size}`)
+        .header('content-length', end - start + 1)
+        .send(campaigns.videoBytes(id, start, end - start + 1));
+    });
+
     app.get('/banners/:id/:hash', async (req, reply) => {
       const { id, hash } = req.params as { id: string; hash: string };
       const image = campaigns.bannerImage(id, hash);

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { categoryMinAge, eligibleFor, type Campaign } from '../src/core/campaigns.js';
-import { harness, RICH_CPM, STAFF } from './helpers.js';
+import { storeVideo } from '../src/campaigns.js';
+import { harness, RICH_CPM, STAFF, TEST_VIDEO } from './helpers.js';
 
 const campaign = (category: string, extra: Partial<Campaign> = {}): Campaign => ({
   id: 'cmp_test',
@@ -66,8 +67,9 @@ describe('every ad and poll is age-appropriate, for members of every age', () =>
 
   it('serves a 17-year-old and a 30-year-old only what fits their age', async () => {
     const h = harness();
-    h.db.exec('DELETE FROM campaigns');
+    h.db.exec('DELETE FROM campaign_videos; DELETE FROM campaigns');
     h.bolt.addCampaign({ id: 'cmp_bet', sponsor: 'Bookmaker (example)', creativeUrl: 'https://cdn.example.invalid/b.mp4', durationSec: 15, category: 'gambling', minAge: 18, cpmCents: RICH_CPM });
+    storeVideo(h.db, 'cmp_bet', TEST_VIDEO, 'upload', h.clock.now());
     const teen = await h.join(17);
     const adult = await h.join(30);
     const start = async (auth: Record<string, string>) => (await h.app.inject({ method: 'POST', url: '/v1/me/views', headers: auth })).statusCode;
@@ -91,6 +93,7 @@ describe('age changes only what a law or binding rule requires', () => {
   it('offers sponsored weeks at every age', async () => {
     const h = harness();
     h.bolt.addCampaign({ id: 'cmp_week', sponsor: 'Snack brand (example)', creativeUrl: 'https://cdn.example.invalid/w.mp4', durationSec: 15, category: 'food', kind: 'week', weekMb: 1000, weekPriceCents: 250 });
+    storeVideo(h.db, 'cmp_week', TEST_VIDEO, 'upload', h.clock.now());
     const offers = async (age: number) => {
       const m = await h.join(age);
       return (await h.app.inject({ method: 'GET', url: '/v1/me/offers', headers: m.auth })).json().length;

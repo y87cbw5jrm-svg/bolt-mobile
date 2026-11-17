@@ -1,7 +1,8 @@
 import { generateKeyPairSync, randomBytes, sign, type KeyObject } from 'node:crypto';
 import { Admin } from '../src/admin.js';
 import { Privacy } from '../src/privacy.js';
-import { Campaigns } from '../src/campaigns.js';
+import { Campaigns, storeVideo } from '../src/campaigns.js';
+import { VideoFetchError } from '../src/gateways/video-fetch.js';
 import { hashToken } from '../src/core/tokens.js';
 import { StaffAccounts } from '../src/staff.js';
 import { Bolt } from '../src/bolt.js';
@@ -26,6 +27,9 @@ export const HOUR = 3_600_000;
 export const RICH_CPM = 200_000;
 
 /** A birth date that makes someone `age` years old on `today`. */
+/** The smallest thing that passes as an MP4: a file-type box. Real videos are checked the same way, by these bytes. */
+export const TEST_VIDEO = Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from('ftypisom', 'latin1'), Buffer.from([0, 0, 2, 0]), Buffer.from('isomiso2', 'latin1'), Buffer.alloc(64, 7)]);
+
 export function bornYearsAgo(age: number, today = '2026-11-11'): string {
   const [y, m, d] = today.split('-');
   return `${Number(y) - age}-${m}-${d}`;
@@ -99,7 +103,14 @@ export function harness(overrides: Partial<Config> = {}, opts: { mollie?: boolea
   });
   const admin = new Admin({ db, config, bolt, payments: mollie ?? payments, vault, now: clock.now });
   const privacy = new Privacy({ db, bolt, network, payments: mollie ?? payments, vault, now: clock.now });
-  const campaigns = new Campaigns({ db, bolt, now: clock.now });
+  // Sponsor videos: a fake download that returns a small MP4 for links on the example host, and fails for others.
+  const videoDownloads: string[] = [];
+  const fetchVideo = async (url: string) => {
+    videoDownloads.push(url);
+    if (new URL(url).hostname !== 'cdn.example.invalid') throw new VideoFetchError('the host could not be found');
+    return TEST_VIDEO;
+  };
+  const campaigns = new Campaigns({ db, bolt, fetchVideo, now: clock.now });
   const staffAccounts = new StaffAccounts({ db, now: clock.now });
   // A staff member whose token every test knows (STAFF).
   db.prepare('INSERT INTO staff_accounts (id, name, token_hash, created_at) VALUES (?, ?, ?, ?)').run(
@@ -123,6 +134,8 @@ export function harness(overrides: Partial<Config> = {}, opts: { mollie?: boolea
   // Priced high enough that each message pays for the full 50 MB whatever the margin (see src/free-plan.ts).
   bolt.addCampaign({ id: 'cmp_bikes', sponsor: 'Bike repair (example)', creativeUrl: 'https://cdn.example.invalid/a.mp4', durationSec: 15, category: 'retail', cpmCents: RICH_CPM });
   bolt.addCampaign({ id: 'cmp_beer', sponsor: 'Brewery (example)', creativeUrl: 'https://cdn.example.invalid/b.mp4', durationSec: 15, category: 'alcohol', minAge: 18, cpmCents: RICH_CPM });
+  // BOLT's own copies of their videos: without one a campaign isn't shown.
+  for (const id of ['cmp_bikes', 'cmp_beer']) storeVideo(db, id, TEST_VIDEO, 'upload', clock.now());
 
   // Each test member signs up from their own phone, so per-sender limits don't pile up across them.
   let phones = 0;
@@ -267,6 +280,7 @@ export function harness(overrides: Partial<Config> = {}, opts: { mollie?: boolea
     push,
     surveys,
     ageChecker,
+    videoDownloads,
     mollieMock,
     bolt,
     privacy,

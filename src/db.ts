@@ -183,6 +183,18 @@ CREATE TABLE IF NOT EXISTS age_checks (
 CREATE INDEX IF NOT EXISTS age_checks_member ON age_checks(member_id);
 CREATE INDEX IF NOT EXISTS members_parent_check ON members(parent_check_idx);
 
+-- BOLT's own copy of each sponsor video (messages and sponsored weeks), served from BOLT's server so no sponsor sees
+-- who watched. MP4, checked by its bytes (core/video.ts). source_url: the link it was downloaded from, or 'upload'.
+-- A campaign without a video here is never shown.
+CREATE TABLE IF NOT EXISTS campaign_videos (
+  campaign_id  TEXT PRIMARY KEY REFERENCES campaigns(id),
+  content_type TEXT NOT NULL CHECK (content_type IN ('video/mp4')),
+  data         BLOB NOT NULL,
+  hash         TEXT NOT NULL,
+  source_url   TEXT NOT NULL,
+  stored_at    TEXT NOT NULL
+);
+
 -- A sponsored week's banner: the sponsor's ad that stays on the member's home screen for the week. Uploaded by staff,
 -- served by BOLT itself (the sponsor never sees who looks at it). PNG, JPEG or WebP, checked by its bytes (core/banner.ts).
 CREATE TABLE IF NOT EXISTS campaign_banners (
@@ -394,7 +406,7 @@ CREATE TABLE IF NOT EXISTS events (
 `;
 
 /** Bump when SCHEMA changes in a way CREATE TABLE IF NOT EXISTS can't apply to an existing file. */
-const SCHEMA_VERSION = 34;
+const SCHEMA_VERSION = 35;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);

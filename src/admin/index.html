@@ -256,6 +256,28 @@
       (t.genders ? t.genders.map(function (g) { return GENDER[g] || g; }).join(', ') + ' (18+)' : 'all genders');
   }
 
+  // A campaign's video. BOLT keeps its own copy and plays that, so the sponsor never sees who watched or when.
+  function videoEditor(c) {
+    var box = document.getElementById('banner-editor');
+    box.innerHTML =
+      '<div class="card"><h3>Video for ' + esc(c.sponsor) + '</h3>' +
+      '<p class="muted">BOLT keeps its own copy of the video and plays that from its own server: members\' phones never contact the sponsor, so the sponsor never sees who watched or when. An MP4 of at most 25 MB. Without a video the campaign isn\'t shown.</p>' +
+      (c.video ? '<p><video controls preload="metadata" src="' + esc(c.video.path) + '" style="max-width:100%;border-radius:8px"></video></p><p class="muted">' +
+        (c.video.source === 'upload' ? 'Uploaded' : 'Downloaded from the video link') + ' ' + day(c.video.storedAt) + ', ' + num(Math.round(c.video.sizeBytes / 1000)) + ' kB.</p>' : '<p>No video yet: the campaign isn\'t shown.</p>') +
+      '<form class="grid" id="video-form"><label>MP4 file<input type="file" name="file" accept="video/mp4" required></label>' +
+      '<div class="row"><button class="btn volt" type="submit">Upload video</button></div></form></div>';
+    box.scrollIntoView();
+    document.getElementById('video-form').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var file = new FormData(e.target).get('file');
+      fetch('/admin/api/campaigns/' + encodeURIComponent(c.id) + '/video', {
+        method: 'PUT', headers: { authorization: 'Bearer ' + token, 'content-type': 'video/mp4' }, body: file,
+      }).then(function (res) {
+        return res.json().then(function (data) { if (!res.ok) throw new Error(data.message || ('HTTP ' + res.status)); });
+      }).then(campaigns).catch(fail);
+    });
+  }
+
   // A sponsored week's banner: the sponsor's ad that stays on the home screen of members who joined, for the week.
   function bannerEditor(c) {
     var box = document.getElementById('banner-editor');
@@ -297,13 +319,15 @@
         (list.length ? list.map(function (c) {
           return '<tr><td>' + esc(c.sponsor) + (c.kind === 'week' ? ' <span class="chip">sponsored week</span>' : c.kind === 'poll' ? ' <span class="chip">poll</span>' : '') + '<br><span class="muted mono">' + esc(c.id) + '</span></td>' +
             '<td>' + esc(sponsorName[c.sponsorAccountId] || '–') + '</td><td>' + esc(c.category) + '</td>' +
-            '<td>' + esc(targeting(c.targeting)) + '</td><td><span class="chip ' + esc(c.state) + '">' + esc(c.state.replace('_', ' ')) + '</span></td>' +
+            '<td>' + esc(targeting(c.targeting)) + '</td><td><span class="chip ' + esc(c.state) + '">' + esc(c.state.replace('_', ' ')) + '</span>' +
+            (c.kind !== 'poll' && !c.video ? '<br><span class="muted">no video yet: not shown</span>' : '') + '</td>' +
             '<td class="num">' + esc(price(c)) + '</td><td class="num">' + num(c.finished) + '</td>' +
             '<td class="num">' + (c.maxViews == null ? 'no cap' : num(c.maxViews) + ' ' + units(c.kind).unit) + '</td>' +
             '<td class="num">' + euros(c.owedCents) + '<br><span class="muted">of ' + euros(c.revenueCents) + '</span></td>' +
             '<td>' + day(c.startsAt) + ' → ' + day(c.endsAt) + '</td>' +
             '<td class="row"><button class="btn ghost" data-toggle="' + esc(c.id) + '" data-active="' + c.active + '">' + (c.active ? 'Pause' : 'Resume') + '</button>' +
             '<button class="btn ghost" data-report="' + esc(c.id) + '">Report</button>' +
+            (c.kind !== 'poll' ? '<button class="btn ghost" data-video="' + esc(c.id) + '">' + (c.video ? 'Video' : 'Upload video') + '</button>' : '') +
             (c.kind === 'week' ? '<button class="btn ghost" data-banner="' + esc(c.id) + '">' + (c.banner ? 'Banner' : 'Add banner') + '</button>' : '') +
             (c.owedCents > 0 ? '<button class="btn ghost" data-paid="' + esc(c.id) + '">Payment received</button>' : '') + '</td></tr>';
         }).join('') : '<tr><td colspan="11" class="muted">No campaigns yet. Add the first one below.</td></tr>') +
@@ -314,7 +338,7 @@
         '<label>Campaign name<input name="sponsor" required maxlength="120"></label>' +
         '<label>Sponsor login<select name="sponsorAccountId"><option value="">None</option>' +
         sponsors.filter(function (a) { return !a.disabled; }).map(function (a) { return '<option value="' + esc(a.id) + '">' + esc(a.name) + '</option>'; }).join('') + '</select></label>' +
-        '<label data-kind="views week">Video URL<input name="creativeUrl" required data-req="1" type="url"></label>' +
+        '<label data-kind="views week">Video link (MP4, https; BOLT downloads it and plays its own copy, so the sponsor never sees who watched. Or leave empty and upload the file after saving)<input name="creativeUrl" type="url"></label>' +
         '<label data-kind="views week">Length (seconds)<input name="durationSec" type="number" min="1" max="120" value="15" required data-req="1"></label>' +
         '<label>Category<select name="category" required>' + CATEGORIES.map(function (c) { return '<option value="' + c[0] + '">' + c[0] + (c[1] ? ' (' + c[1] + '+ only)' : '') + '</option>'; }).join('') + '</select></label>' +
         '<label>Minimum age<input name="minAge" type="number" min="0" max="99" value="0"></label>' +
@@ -365,6 +389,11 @@
       main.querySelectorAll('[data-report]').forEach(function (b) {
         b.addEventListener('click', function () { report(b.dataset.report); });
       });
+      main.querySelectorAll('[data-video]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          videoEditor(list.filter(function (c) { return c.id === b.dataset.video; })[0]);
+        });
+      });
       main.querySelectorAll('[data-banner]').forEach(function (b) {
         b.addEventListener('click', function () {
           bannerEditor(list.filter(function (c) { return c.id === b.dataset.banner; })[0]);
@@ -395,7 +424,7 @@
           cpmCents: chosen === 'views' ? Math.round(Number(f.get('cpm') || 0) * 100) : 0,
           startsAt: dateOrNull(f.get('startsAt'), false), endsAt: dateOrNull(f.get('endsAt'), true),
           maxViews: f.get('maxViews') ? Number(f.get('maxViews')) : null,
-        }, poll ? {} : { creativeUrl: f.get('creativeUrl'), durationSec: Number(f.get('durationSec')) }) }).then(campaigns).catch(fail);
+        }, poll ? {} : Object.assign({ durationSec: Number(f.get('durationSec')) }, f.get('creativeUrl') ? { creativeUrl: f.get('creativeUrl') } : {})) }).then(campaigns).catch(fail);
       });
     }).catch(fail);
   }

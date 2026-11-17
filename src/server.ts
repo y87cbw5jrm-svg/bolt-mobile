@@ -8,6 +8,8 @@ import { openDatabase } from './db.js';
 import { MolliePayments } from './gateways/mollie.js';
 import { FakeNetwork } from './gateways/network.js';
 import { SignicatAgeChecker, TestAgeChecker } from './gateways/age-check.js';
+import { safeVideoFetcher } from './gateways/video-fetch.js';
+import { VIDEO_MAX_BYTES } from './core/video.js';
 import { BitLabsApi, FakeSurveyNetwork } from './gateways/surveys.js';
 import { TestPayments } from './gateways/payments.js';
 import { ExpoPush, FakePush } from './gateways/push.js';
@@ -88,7 +90,8 @@ const bolt = new Bolt({
 });
 const admin = new Admin({ db, config, bolt, payments, vault });
 const privacy = new Privacy({ db, bolt, network, payments, vault });
-const campaigns = new Campaigns({ db, bolt });
+// Sponsor videos are downloaded once, from staff's links, and served by BOLT itself (src/gateways/video-fetch.ts).
+const campaigns = new Campaigns({ db, bolt, fetchVideo: safeVideoFetcher({ maxBytes: VIDEO_MAX_BYTES }) });
 const staffAccounts = new StaffAccounts({ db });
 const app = buildApp(bolt, config, {
   logger: true,

@@ -134,14 +134,17 @@ export default function Message() {
               onProgress={setElapsed}
               onFinished={() => void finish(phase.view)}
             />
-          ) : (
+          ) : phase.view.campaign.videoUrl ? (
+            // BOLT's own copy of the video: the phone never contacts the sponsor's server.
             <SponsorVideo
-              url={phase.view.campaign.creativeUrl}
+              url={phase.view.campaign.videoUrl}
               durationSec={phase.view.campaign.durationSec}
               onProgress={setElapsed}
               onFinished={() => void finish(phase.view)}
               onFailed={() => setPhase({ kind: 'error', text: t.message.failedToLoad })}
             />
+          ) : (
+            <Txt style={{ color: PAPER, textAlign: 'center' }}>{t.message.failedToLoad}</Txt>
           )
         ) : null}
 

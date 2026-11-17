@@ -17,6 +17,8 @@ import {
 } from './core/campaigns.js';
 import { hashToken, newId, newToken } from './core/tokens.js';
 import { checkBanner } from './core/banner.js';
+import { checkVideo } from './core/video.js';
+import { VideoFetchError, type VideoFetcher } from './gateways/video-fetch.js';
 
 /**
  * Campaigns, their reports, and sponsor logins. Used by the staff console
@@ -57,6 +59,29 @@ export function storeBanner(db: DatabaseSync, campaignId: string, data: Buffer, 
 
 export const bannerPath = (campaignId: string, hash: string) => `/banners/${encodeURIComponent(campaignId)}/${hash}`;
 
+/** BOLT's own copy of a campaign's video, as the console gets it. `path` is on BOLT's own server. */
+export interface VideoSummary {
+  path: string;
+  sizeBytes: number;
+  /** Downloaded from the campaign's video link, or uploaded by staff. */
+  source: 'link' | 'upload';
+  storedAt: string;
+}
+
+export const videoPath = (campaignId: string, hash: string) => `/videos/${encodeURIComponent(campaignId)}/${hash}`;
+
+/** Store (or replace) BOLT's own copy of a campaign's video after checking it. `source` is the link, or 'upload'. */
+export function storeVideo(db: DatabaseSync, campaignId: string, data: Buffer, source: string, now: Date): VideoSummary {
+  const checked = checkVideo(data);
+  if (!checked.ok) throw new BoltError('invalid_video', 400, checked.problem);
+  db.prepare(
+    `INSERT INTO campaign_videos (campaign_id, content_type, data, hash, source_url, stored_at) VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT(campaign_id) DO UPDATE SET content_type = excluded.content_type, data = excluded.data, hash = excluded.hash,
+       source_url = excluded.source_url, stored_at = excluded.stored_at`,
+  ).run(campaignId, checked.contentType, data, checked.hash, source, now.toISOString());
+  return { path: videoPath(campaignId, checked.hash), sizeBytes: data.length, source: source === 'upload' ? 'upload' : 'link', storedAt: now.toISOString() };
+}
+
 export interface CampaignSummary {
   id: string;
   sponsor: string;
@@ -64,6 +89,8 @@ export interface CampaignSummary {
   category: string;
   /** Sponsored weeks: the ad that stays on the member's home screen for the week, if there is one. */
   banner: BannerSummary | null;
+  /** Messages and sponsored weeks: BOLT's own copy of the video. Without one the campaign isn't shown. */
+  video: VideoSummary | null;
   creativeUrl: string;
   durationSec: number;
   targeting: { minAge: number; maxAge: number | null; countries: string[] | null; genders: Gender[] | null };
@@ -153,7 +180,15 @@ interface KindFields {
 }
 
 export class Campaigns {
-  constructor(private readonly deps: { db: DatabaseSync; bolt: Bolt; now?: () => Date }) {}
+  constructor(
+    private readonly deps: {
+      db: DatabaseSync;
+      bolt: Bolt;
+      /** Downloads a sponsor's video once, so BOLT can serve its own copy (gateways/video-fetch.ts). */
+      fetchVideo?: VideoFetcher;
+      now?: () => Date;
+    },
+  ) {}
 
   private get db() {
     return this.deps.db;
@@ -180,6 +215,20 @@ export class Campaigns {
         (b) => [b.campaign_id, { path: bannerPath(b.campaign_id, b.hash), width: b.width, height: b.height, text: b.text }],
       ),
     );
+    const videos = new Map(
+      (
+        this.db.prepare('SELECT campaign_id, hash, length(data) AS size, source_url, stored_at FROM campaign_videos').all() as {
+          campaign_id: string;
+          hash: string;
+          size: number;
+          source_url: string;
+          stored_at: string;
+        }[]
+      ).map((v) => [
+        v.campaign_id,
+        { path: videoPath(v.campaign_id, v.hash), sizeBytes: v.size, source: v.source_url === 'upload' ? ('upload' as const) : ('link' as const), storedAt: v.stored_at },
+      ]),
+    );
     return rows.map((row) => {
       const c = toCampaign(row);
       const n = counts.get(c.id);
@@ -191,6 +240,7 @@ export class Campaigns {
         sponsorAccountId: c.sponsorAccountId,
         category: c.category,
         banner: banners.get(c.id) ?? null,
+        video: videos.get(c.id) ?? null,
         creativeUrl: c.creativeUrl,
         durationSec: c.durationSec,
         targeting: { minAge: c.minAge, maxAge: c.maxAge, countries: c.countries, genders: c.genders },
@@ -243,7 +293,7 @@ export class Campaigns {
     return c;
   }
 
-  create(input: Omit<CampaignInput, 'creativeUrl' | 'durationSec'> & { creativeUrl?: string; durationSec?: number }) {
+  async create(input: Omit<CampaignInput, 'creativeUrl' | 'durationSec'> & { creativeUrl?: string; durationSec?: number }) {
     const kind = input.kind ?? 'views';
     this.checkInput(input.startsAt ?? null, input.endsAt ?? null, input.minAge ?? 0, input.maxAge ?? null, input.sponsorAccountId ?? null, input.category.toLowerCase());
     const fields = {
@@ -260,12 +310,55 @@ export class Campaigns {
       const questions = (input.pollQuestions ?? []).map(cleanQuestion);
       return this.deps.bolt.addCampaign({ ...input, creativeUrl: '', durationSec: pollMinSeconds(questions.length), pollQuestions: questions });
     }
-    if (!input.creativeUrl || !input.durationSec) throw new BoltError('creative_required', 400, 'A message needs a video URL and a length.');
-    checkVideoUrl(input.creativeUrl);
-    return this.deps.bolt.addCampaign({ ...input, creativeUrl: input.creativeUrl, durationSec: input.durationSec });
+    if (!input.durationSec) throw new BoltError('creative_required', 400, 'A message needs its length in seconds.');
+    // BOLT downloads the video now and keeps its own copy, so members' phones never contact the sponsor's server. Without
+    // a link, staff upload the file afterwards; until then the campaign isn't shown.
+    let video: Buffer | null = null;
+    if (input.creativeUrl) {
+      checkVideoUrl(input.creativeUrl);
+      video = await this.download(input.creativeUrl);
+    }
+    const created = this.deps.bolt.addCampaign({ ...input, creativeUrl: input.creativeUrl ?? '', durationSec: input.durationSec });
+    if (video && input.creativeUrl) storeVideo(this.db, created.id, video, input.creativeUrl, this.now());
+    return created;
   }
 
-  update(id: string, patch: CampaignPatch) {
+  /** Staff upload a campaign's video file. Replaces any earlier one. */
+  uploadVideo(id: string, data: Buffer): VideoSummary {
+    const c = this.get(id);
+    if (c.kind === 'poll') throw new BoltError('no_video', 409, 'A poll has no video.');
+    return storeVideo(this.db, id, data, 'upload', this.now());
+  }
+
+  /** BOLT's copy of a video, for serving. Only the current version (`hash`): an old link finds nothing. */
+  videoFile(id: string, hash: string): { contentType: string; size: number } | null {
+    const row = this.db.prepare('SELECT content_type, length(data) AS size FROM campaign_videos WHERE campaign_id = ? AND hash = ?').get(id, hash) as
+      | { content_type: string; size: number }
+      | undefined;
+    return row ? { contentType: row.content_type, size: row.size } : null;
+  }
+
+  /** Part of a stored video, for range requests (phones fetch videos in parts). */
+  videoBytes(id: string, start: number, length: number): Buffer {
+    const row = this.db.prepare('SELECT substr(data, ?, ?) AS part FROM campaign_videos WHERE campaign_id = ?').get(start + 1, length, id) as { part: Uint8Array } | undefined;
+    return Buffer.from(row?.part ?? new Uint8Array());
+  }
+
+  private async download(url: string): Promise<Buffer> {
+    if (!this.deps.fetchVideo) throw new BoltError('video_unavailable', 400, 'This server cannot download videos. Upload the file instead.');
+    let data: Buffer;
+    try {
+      data = await this.deps.fetchVideo(url);
+    } catch (err) {
+      const why = err instanceof VideoFetchError ? err.message : 'the download failed';
+      throw new BoltError('video_unavailable', 400, `BOLT couldn't download the video (${why}). Check the link, or upload the file.`);
+    }
+    const checked = checkVideo(data);
+    if (!checked.ok) throw new BoltError('invalid_video', 400, checked.problem);
+    return data;
+  }
+
+  async update(id: string, patch: CampaignPatch) {
     const current = this.db.prepare('SELECT * FROM campaigns WHERE id = ?').get(id) as unknown as CampaignRow | undefined;
     if (!current) throw new BoltError('unknown_campaign', 404, 'Campaign not found.');
     // The kind is fixed: switching would change what members were promised and what the sponsor was billed for.
@@ -276,7 +369,12 @@ export class Campaigns {
     if (patch.pollQuestions !== undefined && current.kind === 'poll' && this.get(id).finished > 0) {
       throw new BoltError('poll_answered', 409, 'People have already answered this poll, so its questions can no longer change. Create a new poll.');
     }
-    if (patch.creativeUrl !== undefined && current.kind !== 'poll') checkVideoUrl(patch.creativeUrl);
+    // A new video link: BOLT downloads it first, so a link that fails changes nothing.
+    let video: Buffer | null = null;
+    if (patch.creativeUrl !== undefined && current.kind !== 'poll' && patch.creativeUrl !== current.creative_url) {
+      checkVideoUrl(patch.creativeUrl);
+      video = await this.download(patch.creativeUrl);
+    }
     const pick = <T>(value: T | undefined, fallback: T): T => (value !== undefined ? value : fallback);
     const next = {
       sponsor: pick(patch.sponsor, current.sponsor),
@@ -346,6 +444,7 @@ export class Campaigns {
         next.poll_questions,
         id,
       );
+    if (video && patch.creativeUrl) storeVideo(this.db, id, video, patch.creativeUrl, this.now());
     return this.get(id);
   }
 

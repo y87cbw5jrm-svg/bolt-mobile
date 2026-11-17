@@ -19,7 +19,7 @@ async function watch(h: H, auth: Record<string, string>) {
 /** A harness with one sponsor campaign set up through the staff console instead of the two test defaults. */
 async function withCampaign(body: Record<string, unknown>) {
   const h = harness();
-  h.db.exec('DELETE FROM campaigns');
+  h.db.exec('DELETE FROM campaign_videos; DELETE FROM campaigns');
   const res = await h.app.inject({ method: 'POST', url: '/admin/api/campaigns', headers: STAFF, payload: body });
   assert.equal(res.statusCode, 201, res.body);
   return { h, id: res.json().id as string };

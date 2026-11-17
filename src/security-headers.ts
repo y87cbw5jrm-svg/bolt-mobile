@@ -22,6 +22,8 @@ export function pageCsp(html: string): string {
     "style-src 'unsafe-inline'",
     "connect-src 'self'",
     "img-src 'self' data: blob:",
+    // The staff console previews sponsor videos from this server.
+    "media-src 'self'",
     "base-uri 'none'",
     "form-action 'none'",
     "frame-ancestors 'none'",

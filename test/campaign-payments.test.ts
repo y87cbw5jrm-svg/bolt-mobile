@@ -17,7 +17,7 @@ describe('money sponsors owe BOLT', () => {
   it("pauses a campaign whose sponsor owes the limit, and runs it again once they've paid", async () => {
     // The most a sponsor may owe: €3. The test campaign pays €2 per finished message (€2,000 per 1,000).
     const h = harness({ unpaidCampaignLimitCents: 300 });
-    h.db.exec("DELETE FROM campaigns WHERE id = 'cmp_beer'");
+    h.db.exec("DELETE FROM campaign_videos WHERE campaign_id = 'cmp_beer'; DELETE FROM campaigns WHERE id = 'cmp_beer'");
     const m = await h.join(20);
     const bikes = () => h.campaigns.get('cmp_bikes');
 
@@ -50,7 +50,7 @@ describe('money sponsors owe BOLT', () => {
 
   it('shows the sponsor what they still owe, and why their campaign waits', async () => {
     const h = harness({ unpaidCampaignLimitCents: 300 });
-    h.db.exec("DELETE FROM campaigns WHERE id = 'cmp_beer'");
+    h.db.exec("DELETE FROM campaign_videos WHERE campaign_id = 'cmp_beer'; DELETE FROM campaigns WHERE id = 'cmp_beer'");
     const acme = (await h.app.inject({ method: 'POST', url: '/admin/api/sponsors', headers: STAFF, payload: { name: 'Bike repair' } })).json();
     h.db.prepare("UPDATE campaigns SET sponsor_account_id = ? WHERE id = 'cmp_bikes'").run(acme.id);
     const m = await h.join(20);

@@ -31,7 +31,7 @@ const SPONSOR_FIELDS = new Set([
 
 async function setup() {
   const h = harness();
-  h.db.exec('DELETE FROM campaigns');
+  h.db.exec('DELETE FROM campaign_videos; DELETE FROM campaigns');
   const acme = (await h.app.inject({ method: 'POST', url: '/admin/api/sponsors', headers: STAFF, payload: { name: 'Acme Bikes' } })).json();
   const other = (await h.app.inject({ method: 'POST', url: '/admin/api/sponsors', headers: STAFF, payload: { name: 'Other Co' } })).json();
   const mine = (

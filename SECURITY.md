@@ -8,6 +8,7 @@ No system is perfectly secure. The aim is that no single mistake or breach expos
 
 Only **age group, gender and country**, and only **as totals**.
 
+- Sponsor videos and sponsored week banners are served by BOLT itself, never from a sponsor's server, so a sponsor can't see who watched or saw them, or when.
 - Watching a sponsored message adds to a counter per campaign, day, age group, gender and country. No member id goes into those counters, and no per-viewer record keeps those details. The link between a member and the messages they watched exists only to check completions, and is deleted after 90 days.
 - Before a sponsor sees a report, every group with fewer than **10** finished views is folded into "other groups", so a small group can't point at one person.
 - Each sponsor has their own login and sees only their own campaigns. Someone else's campaign answers exactly like one that doesn't exist.
@@ -34,7 +35,8 @@ Only **age group, gender and country**, and only **as totals**.
 | A survey company's secret key is stolen | The thief could sign callbacks, so BOLT caps what they can do: no callback pays more than $20, and no member is credited more than `SURVEY_DAILY_CAP_USD` ($30) of surveys in 24 hours, over all companies. Past that the callback is refused and nothing is recorded; the refusals show in the company's dashboard and BOLT's logs. Rotate the key in the company's dashboard and BOLT's settings. | `src/bolt.ts` |
 | Someone lies about their age | The typed age only picks the route. From 16 the member's bank gives the date of birth that counts; under 16 the parent gives it, and shows with their bank that they're at least 25. One bank login verifies one account, and never a child it agreed for. The ID token's signature, issuer, audience, nonce and expiry are checked; PKCE ties the answer to the check that started it; each check finishes once; sandbox tokens are refused in production. | `src/gateways/age-check.ts`, `test/age-check.test.ts` |
 | A child gets ads or surveys before a parent agreed | Under 16 nothing starts before consent: no eSIM order, no ad ticket, no video, no poll, no survey, no premium. The server refuses each, not only the app. | `test/loopholes.test.ts`, `test/parent-consent.test.ts` |
-| A sponsor's video is swapped or isn't a video link at all | Video links must start with `https://`; anything else is refused when the campaign is saved. | `src/campaigns.ts` |
+| A sponsor learns who watched their video, or when | Phones never contact a sponsor's server: BOLT downloads each video once when the campaign is saved (or staff upload it), keeps its own copy and serves that. The app only gets BOLT's address; a campaign without a stored video isn't shown. | `src/core/video.ts`, `test/video.test.ts` |
+| A video link is used to reach BOLT's own network (SSRF) | Staff's video links are fetched only over https on port 443, from host names (no IP addresses or local names) whose every address is on the public internet, checked again on each of at most three redirects; at most 25 MB, and only MP4, checked by its bytes. | `src/gateways/video-fetch.ts` |
 | A sponsored week's banner carries a script, or tells the sponsor who saw it | Only PNG, JPEG or WebP, recognised by their bytes (never SVG), at most 150 kB, uploaded by staff. BOLT serves it from its own server with `nosniff` and a sandboxing Content Security Policy, so the sponsor's servers are never contacted for it. | `src/core/banner.ts`, `test/banner.test.ts` |
 | Browser attacks on the consoles | Strict Content Security Policy: only each page's own script, identified by hash. No framing, no third-party requests, and nothing personal cached. | `src/security-headers.ts` |
 | A lost or stolen phone | The token sits in the phone's secure keychain or keystore, this device only and readable only while unlocked. It is never in iCloud Keychain or Android backups. | `app/src/lib/storage.ts` |
@@ -59,7 +61,6 @@ The EU Digital Identity Wallet (the Dutch NL Wallet is delayed to 2027) and the 
 
 ## Known limits
 
-- **Sponsor videos load from the link staff enter.** If that link is on the sponsor's own server, the sponsor sees the phone's IP address and when the video played. Banners for sponsored weeks are already served by BOLT; until videos are too, staff should only enter video links on a host BOLT controls, never the sponsor's.
 - **A running server can read the data it works with.** Encryption protects data at rest: a stolen disk or backup. Someone who fully controls the running server and its keys can read what it reads. This is why keys belong in a secrets manager, access to production must be narrow, and the audit log exists.
 - **Phone numbers have few possible values.** If the index key leaked along with the database, phone numbers could be found by trying them all. Keep the two keys apart from the database and from each other.
 - **A recovery code is only as safe as where it's kept.** Anyone with it can log in. It's shown once, used up on use, and the owner's phone is told about any new login. Members with a passkey can ignore it.

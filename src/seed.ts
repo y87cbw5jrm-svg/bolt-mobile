@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { storeBanner } from './campaigns.js';
+import { storeBanner, storeVideo } from './campaigns.js';
 import { loadConfig } from './config.js';
 import { openDatabase } from './db.js';
 
@@ -8,7 +8,7 @@ import { openDatabase } from './db.js';
 // its price per 1,000 views pays for (see src/free-plan.ts): at €1.50/GB and a 30% margin, €20 gives 9 MB.
 const EXAMPLES = [
   { id: 'cmp_example_bikes', sponsor: 'Voorbeeld: fietsenmaker', creative_url: 'https://cdn.example.invalid/bikes.mp4', duration_sec: 15, category: 'retail', min_age: 0, cpm_cents: 2000 },
-  { id: 'cmp_example_study', sponsor: 'Voorbeeld: studie-app', creative_url: 'https://cdn.example.invalid/study.mp4', duration_sec: 20, category: 'education', min_age: 0, cpm_cents: 3000 },
+  { id: 'cmp_example_study', sponsor: 'Voorbeeld: studie-app', creative_url: 'https://cdn.example.invalid/study.mp4', duration_sec: 15, category: 'education', min_age: 0, cpm_cents: 3000 },
   { id: 'cmp_example_beer', sponsor: 'Voorbeeld: brouwerij (18+)', creative_url: 'https://cdn.example.invalid/beer.mp4', duration_sec: 15, category: 'alcohol', min_age: 18, cpm_cents: 2500 },
 ];
 
@@ -23,7 +23,12 @@ for (const c of EXAMPLES) insert.run(c.id, c.sponsor, c.creative_url, c.duration
 db.prepare(
   `INSERT OR IGNORE INTO campaigns (id, sponsor, creative_url, duration_sec, category, min_age, kind, week_mb, week_price_cents)
    VALUES (?, ?, ?, ?, ?, ?, 'week', ?, ?)`,
-).run('cmp_example_week', 'Voorbeeld: snackmerk', 'https://cdn.example.invalid/week.mp4', 20, 'food', 0, 1000, 250);
+).run('cmp_example_week', 'Voorbeeld: snackmerk', 'https://cdn.example.invalid/week.mp4', 15, 'food', 0, 1000, 250);
+// BOLT's own copy of each example's video (a 15-second sample): the app plays it from BOLT's server, never a sponsor's.
+const sample = readFileSync(new URL('./seed-assets/example-video.mp4', import.meta.url));
+for (const id of [...EXAMPLES.map((c) => c.id), 'cmp_example_week']) {
+  if (!db.prepare('SELECT 1 FROM campaign_videos WHERE campaign_id = ?').get(id)) storeVideo(db, id, sample, 'upload', new Date());
+}
 // Its banner: the sponsor's ad that stays on the home screen of members who joined, for the whole week.
 if (!db.prepare("SELECT 1 FROM campaign_banners WHERE campaign_id = 'cmp_example_week'").get()) {
   storeBanner(db, 'cmp_example_week', readFileSync(new URL('./seed-assets/example-week-banner.jpg', import.meta.url)), 'Deze week trakteren wij op je data.', new Date());

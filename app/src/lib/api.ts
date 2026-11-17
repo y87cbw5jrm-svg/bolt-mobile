@@ -128,7 +128,8 @@ export interface EsimOrder {
 export interface ViewStart {
   viewId: string;
   viewToken: string;
-  campaign: { id: string; sponsor: string; creativeUrl: string; durationSec: number };
+  /** videoUrl: BOLT's own copy of the sponsor's video (never the sponsor's link). null for a poll. */
+  campaign: { id: string; sponsor: string; videoUrl: string | null; durationSec: number };
   rewardMb: number;
   expiresAt: string;
 }

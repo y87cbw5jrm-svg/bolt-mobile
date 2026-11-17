@@ -1330,13 +1330,23 @@ export class Bolt {
     return { sponsor: row.sponsor, sponsorAccountId: row.sponsor_account_id, endsAt: row.ends_at, banner };
   }
 
+  private videoUrlOf(campaignId: string): string | null {
+    const row = this.db.prepare('SELECT hash FROM campaign_videos WHERE campaign_id = ?').get(campaignId) as { hash: string } | undefined;
+    return row ? `${this.config.publicBaseUrl}/videos/${encodeURIComponent(campaignId)}/${row.hash}` : null;
+  }
+
   /** Campaigns of a kind that may be shown to this member now. */
   private runningCampaignsFor(m: MemberRow, kind: CampaignKind): Campaign[] {
     const viewer = this.viewer(m);
     const finished = this.finishedViewsByCampaign();
     const paid = this.campaignPaidCents();
     const now = this.now();
-    return (this.db.prepare('SELECT * FROM campaigns WHERE active = 1 AND kind = ? ORDER BY id').all(kind) as unknown as CampaignRow[])
+    // Messages and sponsored weeks only once BOLT holds their video: phones never fetch one from a sponsor's server.
+    const sql =
+      kind === 'poll'
+        ? 'SELECT * FROM campaigns WHERE active = 1 AND kind = ? ORDER BY id'
+        : 'SELECT * FROM campaigns c WHERE active = 1 AND kind = ? AND EXISTS (SELECT 1 FROM campaign_videos v WHERE v.campaign_id = c.id) ORDER BY id';
+    return (this.db.prepare(sql).all(kind) as unknown as CampaignRow[])
       .map(toCampaign)
       .filter((c) => {
         const done = finished.get(c.id) ?? 0;
@@ -1417,7 +1427,8 @@ export class Bolt {
     return {
       viewId,
       viewToken,
-      campaign: { id: campaign.id, sponsor: campaign.sponsor, creativeUrl: campaign.creativeUrl, durationSec: campaign.durationSec },
+      // BOLT's own copy of the video (null for a poll). Never the sponsor's link: the phone would contact their server.
+      campaign: { id: campaign.id, sponsor: campaign.sponsor, videoUrl: this.videoUrlOf(campaign.id), durationSec: campaign.durationSec },
       rewardMb,
       expiresAt: new Date(now.getTime() + this.config.viewTokenTtlSec * 1000).toISOString(),
     };
