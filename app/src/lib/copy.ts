@@ -11,8 +11,9 @@ const en = {
   },
   welcome: {
     title: 'Free mobile data.\nNever cut off.',
-    points: (esimPrice: string, premiumPrice: string, premiumData: string) => [
-      `Your eSIM costs ${esimPrice}, once. No monthly bill.`,
+    /** `esimPrice` null: the eSIM is free. */
+    points: (esimPrice: string | null, premiumPrice: string, premiumData: string) => [
+      esimPrice ? `Your eSIM costs ${esimPrice}, once. No monthly bill.` : 'Your eSIM is free. No monthly bill.',
       'Answer a quick poll or watch a short sponsored message: get data.',
       'Data run out? You stay online at 32 kbit/s for chats and notifications.',
       `Want ${premiumData} a month at full speed, without messages? Premium is ${premiumPrice} a month.`,
@@ -54,6 +55,8 @@ const en = {
   },
   account: {
     title: 'Account',
+    languageTitle: 'Language',
+    languagePhone: 'Same as phone',
     boltNumber: 'Your BOLT number',
     newPhoneTitle: 'Logging in on a new phone',
     passkeyNone: "Add a passkey: then you log in on a new phone with Face ID, your fingerprint or your PIN. It's kept by Apple or Google, not by BOLT.",
@@ -283,8 +286,8 @@ const nl: Copy = {
   },
   welcome: {
     title: 'Gratis mobiele data.\nNooit afgesloten.',
-    points: (esimPrice: string, premiumPrice: string, premiumData: string) => [
-      `Je eSIM kost eenmalig ${esimPrice}. Geen maandrekening.`,
+    points: (esimPrice: string | null, premiumPrice: string, premiumData: string) => [
+      esimPrice ? `Je eSIM kost eenmalig ${esimPrice}. Geen maandrekening.` : 'Je eSIM is gratis. Geen maandrekening.',
       'Beantwoord een korte poll of kijk een kort gesponsord bericht en krijg data.',
       'Data op? Je blijft online met 32 kbit/s voor chats en meldingen.',
       `Liever ${premiumData} per maand op volle snelheid, zonder berichten? Premium kost ${premiumPrice} per maand.`,
@@ -326,6 +329,8 @@ const nl: Copy = {
   },
   account: {
     title: 'Account',
+    languageTitle: 'Taal',
+    languagePhone: 'Zoals je telefoon',
     boltNumber: 'Je BOLT-nummer',
     newPhoneTitle: 'Inloggen op een nieuwe telefoon',
     passkeyNone: 'Voeg een passkey toe: dan log je op een nieuwe telefoon in met Face ID, je vingerafdruk of je pincode. Apple of Google bewaart hem, niet BOLT.',

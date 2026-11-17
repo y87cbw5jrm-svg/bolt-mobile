@@ -10,7 +10,7 @@ import { useSession } from '../lib/session';
 
 /** How the member gets back in on a new phone (passkey, recovery code), notifications, and their data. */
 export default function Account() {
-  const { t, lang, api, session, status, pricing, setStatus, forget, refresh, showRecoveryCode, enableNotifications } = useSession();
+  const { t, lang, api, session, status, pricing, setStatus, forget, refresh, showRecoveryCode, enableNotifications, languageChoice, setLanguage } = useSession();
   useFocusEffect(
     useCallback(() => {
       void refresh();
@@ -167,6 +167,23 @@ export default function Account() {
         {status && !status.notifications ? (
           <Button label={t.account.turnOnNotifications} kind="ghost" onPress={turnOnNotifications} loading={busy === 'notify'} disabled={busy !== null} />
         ) : null}
+      </Card>
+
+      <Card>
+        <Txt variant="label" tone="muted">
+          {t.account.languageTitle}
+        </Txt>
+        {/* Each language is named in itself, so it can be found whatever language the app is in now. */}
+        <Chips
+          label={t.account.languageTitle}
+          options={[
+            { value: 'phone', label: t.account.languagePhone },
+            { value: 'en', label: 'English' },
+            { value: 'nl', label: 'Nederlands' },
+          ]}
+          value={languageChoice ?? 'phone'}
+          onChange={(v: 'phone' | 'en' | 'nl') => void setLanguage(v === 'phone' ? null : v)}
+        />
       </Card>
 
       {status ? (

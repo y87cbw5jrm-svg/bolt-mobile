@@ -9,6 +9,8 @@ import { readSavedStatus } from './saved-status';
 import { load, remove, save } from './storage';
 
 const STORAGE_KEY = 'bolt.session.v1';
+/** The language the member chose in the app; when absent, the app follows the phone's language. */
+const LANG_KEY = 'bolt.lang.v1';
 /**
  * The last status the server sent, kept on the phone so the home screen has numbers the moment the app opens:
  * on a slow line (32 kbit/s) or with no connection, asking the server takes a while or fails. Bump the version
@@ -74,6 +76,9 @@ interface SessionValue {
   clearRecoveryCode(): void;
   /** Ask for notifications on this phone and register it. Returns whether they're on. */
   enableNotifications(): Promise<boolean>;
+  /** The language the member chose in the app, or null to follow the phone. */
+  languageChoice: Lang | null;
+  setLanguage(choice: Lang | null): Promise<void>;
 }
 
 const SessionContext = createContext<SessionValue | null>(null);
@@ -87,7 +92,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [offline, setOffline] = useState(false);
   const [signedOut, setSignedOut] = useState(false);
   const [locale] = useLocales();
-  const lang = langFor(locale?.languageCode);
+  const [languageChoice, setLanguageChoice] = useState<Lang | null>(null);
+  const lang = languageChoice ?? langFor(locale?.languageCode);
 
   // Keep the latest status on the phone (see STATUS_KEY). Only written when it changed.
   const lastSaved = useRef<string | null>(null);
@@ -127,6 +133,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     void (async () => {
+      const chosen = await load(LANG_KEY).catch(() => null);
+      if (chosen === 'en' || chosen === 'nl') setLanguageChoice(chosen);
       const raw = await load(STORAGE_KEY);
       if (raw) {
         try {
@@ -150,6 +158,15 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         // Offline: keep the defaults. The checkout page always shows the real amount.
       });
   }, []);
+
+  // Once the saved login is loaded: check it still works and get fresh numbers, whichever screen the app opens on.
+  // (A login that no longer works signs this phone out; see onUnauthorized below.)
+  const checkedAtStart = useRef(false);
+  useEffect(() => {
+    if (!ready || checkedAtStart.current) return;
+    checkedAtStart.current = true;
+    void refresh();
+  }, [ready, refresh]);
 
   // Coming back to the app (after data ran out, or after paying in the browser) shows fresh numbers.
   // Screens also refresh when they come into focus.
@@ -210,16 +227,30 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     if (session) await persist({ ...session, esimInstalled: true });
   }, [session, persist]);
 
-  const enableNotifications = useCallback(async () => {
-    try {
-      const token = await pushToken();
-      if (!token) return false;
-      setStatus(await api.setPushToken(token, lang));
-      return true;
-    } catch {
-      return false;
-    }
-  }, [lang]);
+  const enableNotifications = useCallback(
+    async (inLang: Lang = lang) => {
+      try {
+        const token = await pushToken();
+        if (!token) return false;
+        setStatus(await api.setPushToken(token, inLang));
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [lang],
+  );
+
+  const setLanguage = useCallback(
+    async (choice: Lang | null) => {
+      setLanguageChoice(choice);
+      if (choice) await save(LANG_KEY, choice).catch(() => undefined);
+      else await remove(LANG_KEY).catch(() => undefined);
+      // Notifications come in the app's language: tell BOLT about the new one.
+      if (status?.notifications) void enableNotifications(choice ?? langFor(locale?.languageCode));
+    },
+    [status?.notifications, enableNotifications, locale?.languageCode],
+  );
 
   const value: SessionValue = {
     ready,
@@ -240,7 +271,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     recoveryCode,
     showRecoveryCode: setRecoveryCode,
     clearRecoveryCode: () => setRecoveryCode(null),
-    enableNotifications,
+    enableNotifications: () => enableNotifications(),
+    languageChoice,
+    setLanguage,
   };
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }

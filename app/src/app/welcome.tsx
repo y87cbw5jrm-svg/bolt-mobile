@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useEffect, useRef, useState, type ComponentRef } from 'react';
-import { StyleSheet, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { Button, Chips, Logo, Notice, Row, Screen, Txt } from '../components/ui';
 import { ApiError, type Gender } from '../lib/api';
 import { formatEuros, formatMb, toIsoDate } from '../lib/format';
@@ -8,7 +8,7 @@ import { useSession } from '../lib/session';
 import { fonts, usePalette } from '../lib/theme';
 
 export default function Welcome() {
-  const { t, lang, api, pricing, signup, signedOut } = useSession();
+  const { t, lang, api, pricing, signup, signedOut, setLanguage } = useSession();
   const [gender, setGender] = useState<Gender>('undisclosed');
   const [countries, setCountries] = useState<string[]>(['NL']);
   const [country, setCountry] = useState('NL');
@@ -70,9 +70,13 @@ export default function Welcome() {
 
   return (
     <Screen>
-      <View style={{ paddingTop: 12 }}>
+      <Row style={{ paddingTop: 12, justifyContent: 'space-between', alignItems: 'flex-start' }}>
         <Logo width={120} />
-      </View>
+        {/* The other language, named in itself. Later it's under Account. */}
+        <Pressable accessibilityRole="button" hitSlop={12} onPress={() => void setLanguage(lang === 'nl' ? 'en' : 'nl')}>
+          <Txt variant="label">{lang === 'nl' ? 'English' : 'Nederlands'}</Txt>
+        </Pressable>
+      </Row>
       {signedOut ? (
         <Notice>
           <Txt variant="small">{t.welcome.signedOut}</Txt>
@@ -81,7 +85,7 @@ export default function Welcome() {
       ) : null}
       <Txt variant="display">{t.welcome.title}</Txt>
       <View style={{ gap: 10 }}>
-        {t.welcome.points(formatEuros(pricing.esimPriceCents, lang), formatEuros(pricing.premiumPriceCents, lang), formatMb(pricing.premiumDataMb, lang)).map((point) => (
+        {t.welcome.points(pricing.esimPriceCents > 0 ? formatEuros(pricing.esimPriceCents, lang) : null, formatEuros(pricing.premiumPriceCents, lang), formatMb(pricing.premiumDataMb, lang)).map((point) => (
           <Row key={point} style={{ alignItems: 'flex-start' }}>
             <View style={[styles.dot, { backgroundColor: colors.volt }]} />
             <Txt style={{ flex: 1 }}>{point}</Txt>

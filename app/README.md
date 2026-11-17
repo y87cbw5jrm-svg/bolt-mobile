@@ -17,7 +17,7 @@ The iPhone and Android app for BOLT members, built with Expo (SDK 58) and Expo R
 | Account | Adds a passkey, gets a new recovery code, turns on notifications, gets a new eSIM after losing their phone (or stops one they didn't ask for), gets a copy of their data, deletes their account. |
 | Premium | Starts premium (€20 a month) through the payment page, or, under 18, sends the payment link to a parent. Cancels premium. |
 
-English and Dutch follow the phone's language. Light and dark mode follow the phone's setting.
+English or Dutch follows the phone's language until the member picks one: on the welcome screen (a link at the top) or under Account (Same as phone, English, Nederlands). The choice stays on the phone, and notifications follow it. Light and dark mode follow the phone's setting.
 
 ## Run it
 
