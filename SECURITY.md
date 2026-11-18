@@ -1,8 +1,30 @@
 # Security at BOLT
 
-BOLT serves teenagers and holds birth dates, payment records and, if the network gives the eSIM one, a phone number. This page says what protects them, against whom, what is still open, and what has to happen before launch.
+BOLT serves teenagers. The only facts it keeps about who a member is are their age (birth date), gender and country; everything else it keeps is what the service, the law or fraud prevention needs, listed below. This page says what protects it, against whom, what is still open, and what has to happen before launch.
 
 No system is perfectly secure. The aim is that no single mistake or breach exposes members, and that advertisers never learn anything about an individual.
+
+## What BOLT keeps about a member
+
+**About the person: only age, gender and country.** Birth date (from the member's bank, or the parent's word under 16), gender (or "rather not say") and country, encrypted.
+
+**Never kept:** name, address, email, phone number (not even the eSIM's), IP address (not in the database, not in the logs), location, contacts, what the member does online. Nothing links siblings to each other.
+
+**Kept because the service, the law or fraud prevention needs it** (none of it says who someone is):
+
+| What | Why | How long |
+| --- | --- | --- |
+| A random member id (shown in the app as the support code) | To find the account, for support | While the account exists |
+| Login: a hashed session token and recovery code; passkey public keys | Logging in, without a password or phone number | While the account exists |
+| The eSIM's id and setup code (encrypted) | The network knows the eSIM by its id; the code installs it | While the line exists |
+| Data left, data owed at 32 kbit/s, premium data left | Running the line | While the account exists |
+| What the member earned, from what, by day; which videos and polls they did; which brand sponsored their week | Daily limits, each poll answered once, completing videos | 90 days |
+| Wrong poll check answers (a count), survey take-backs (a count) | Stopping people who game the rewards | While the account exists |
+| Bank check of age: when, and an unreadable code of the bank login (for a parent: different for each child) | One bank login per account; the record of a parent's consent | While the account exists |
+| A notification token (encrypted) and language | Notifications, only if the member turned them on | Until turned off |
+| A random id per survey company the member opened | Paying for surveys, and asking the company to delete its profile | Until surveys are turned off, plus 400 days for late take-backs |
+| eSIM and premium payments | Dutch tax rules | 7 years, under the anonymous id once the account is deleted |
+| A support history (what happened to the account, no personal details) | Support | 90 days |
 
 ## What advertisers can see
 
@@ -24,7 +46,7 @@ Only **age group, gender and country**, and only **as totals**.
 
 | Threat | Protection | Where |
 | --- | --- | --- |
-| A copy of the database leaks (stolen backup, misconfigured disk) | The database file is readable only by the account the server runs as. Birth dates, phone numbers, push tokens, eSIM activation codes, gender and country are encrypted per field with AES-256-GCM. Each value is bound to its column, so ciphertexts can't be swapped around. Phone numbers are looked up through keyed blind indexes (HMAC-SHA256), so the database never holds them readable. Session tokens, recovery codes and ad tickets are stored only as hashes; passkeys only as public keys. A test fills every table through real use and checks that none of these values appears readable anywhere. | `src/vault.ts` |
+| A copy of the database leaks (stolen backup, misconfigured disk) | The database file is readable only by the account the server runs as. Birth dates, push tokens, eSIM activation codes, gender and country are encrypted per field with AES-256-GCM. Each value is bound to its column, so ciphertexts can't be swapped around. Bank logins are kept only as keyed blind indexes (HMAC-SHA256). There's no phone number to leak: BOLT doesn't keep one. Session tokens, recovery codes and ad tickets are stored only as hashes; passkeys only as public keys. A test fills every table through real use and checks that none of these values appears readable anywhere. | `src/vault.ts` |
 | An advertiser tries to learn about individuals | Totals only, small groups folded, own campaigns only, fixed list of fields. Poll answers only after the poll closes, never linked to a member or to each other. | `src/campaigns.ts` |
 | Someone guesses or steals a member's login | No texted codes to intercept or SIM-swap. Passkeys can't be phished: the phone signs only for BOLT's own domain or app, after Face ID, fingerprint or PIN, and each challenge works once for five minutes. Recovery codes have 100 random bits, are used up on use, and are rate-limited per sender. Session tokens are 256-bit, stored hashed. A new login logs out the old phone and tells it. A passkey's user handle is random, so Apple's or Google's passkey store never holds the member id. | `src/access.ts`, `src/rate-limit.ts` |
 | Account takeover to move the line to a new eSIM | A new eSIM waits 24 hours. The real owner's phone was told the moment someone logged in elsewhere; logging back in with their passkey or recovery code logs the other phone out, and they can stop the new eSIM. | `Bolt.requestReplacement`, `Bolt.startSession` |
@@ -41,8 +63,8 @@ Only **age group, gender and country**, and only **as totals**.
 | Browser attacks on the consoles | Strict Content Security Policy: only each page's own script, identified by hash. No framing, no third-party requests, and nothing personal cached. | `src/security-headers.ts` |
 | A lost or stolen phone | The token sits in the phone's secure keychain or keystore, this device only and readable only while unlocked. It is never in iCloud Keychain or Android backups. | `app/src/lib/storage.ts` |
 | Eavesdropping | Release builds of the app on phones refuse plain HTTP. HSTS on every response. TLS itself is set up at the load balancer. | `app/src/lib/session.tsx` |
-| Personal data in server logs | Request logs keep the method, path and sender, never the query string (a staff search can be a phone number; callbacks carry tickets and signatures). Tokens travel in headers, which aren't logged. A test checks the log for numbers, tokens, tickets and member ids. | `src/http.ts` |
-| Keeping data longer than needed | Codes and unpaid sign-ups: 30 days. Who watched what: 90 days. Support history: 400 days. Staff audit: 2 years. Payment records: 7 years, as Dutch tax rules require, under an anonymous id once an account is deleted. | `src/privacy.ts` |
+| Personal data in server logs | Request logs keep only the method and path: never the query string (callbacks carry tickets and signatures) and never the sender's IP address (rate limits work from memory). Tokens travel in headers, which aren't logged. A test checks the log for IP addresses, numbers, tokens, tickets and member ids. | `src/http.ts` |
+| Keeping data longer than needed | Codes and unpaid sign-ups: 30 days. Who watched what, and what a member earned by day: 90 days. Support history: 90 days. Staff audit: 2 years. Payment records: 7 years, as Dutch tax rules require, under an anonymous id once an account is deleted. | `src/privacy.ts` |
 | Vulnerable dependencies | CI fails on known vulnerabilities: moderate or worse for the server, high or worse for the app. Both had none on 16 November 2026 (the app pins one dependency of two build tools to its fixed version in `app/package.json`). | `.github/workflows/ci.yml` |
 
 ## Where zero-knowledge proofs fit
@@ -62,7 +84,6 @@ The EU Digital Identity Wallet (the Dutch NL Wallet is delayed to 2027) and the 
 ## Known limits
 
 - **A running server can read the data it works with.** Encryption protects data at rest: a stolen disk or backup. Someone who fully controls the running server and its keys can read what it reads. This is why keys belong in a secrets manager, access to production must be narrow, and the audit log exists.
-- **Phone numbers have few possible values.** If the index key leaked along with the database, phone numbers could be found by trying them all. Keep the two keys apart from the database and from each other.
 - **A recovery code is only as safe as where it's kept.** Anyone with it can log in. It's shown once, used up on use, and the owner's phone is told about any new login. Members with a passkey can ignore it.
 - **Passkeys follow the member's Apple or Google account.** Whoever controls that account can use the passkey. That's the protection Apple and Google give (with their own two-factor), not BOLT's.
 - **A bank check proves an age, not who holds the phone.** Someone who lends their bank login lends their age. One bank login can verify only one account (and never a child it agreed for as a parent), which stops one adult from unlocking many accounts, but not a single lent login.

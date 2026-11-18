@@ -9,19 +9,19 @@ const vault = new Vault({ encryption: randomBytes(32), index: randomBytes(32) })
 
 describe('vault', () => {
   it('seals and opens, with a fresh nonce every time', () => {
-    const a = vault.seal('msisdn', '+31612345678');
-    const b = vault.seal('msisdn', '+31612345678');
+    const a = vault.seal('push_token', 'ExponentPushToken[abc]');
+    const b = vault.seal('push_token', 'ExponentPushToken[abc]');
     assert.notEqual(a, b);
     assert.match(a, /^v1\./);
-    assert.equal(vault.open('msisdn', a), '+31612345678');
-    assert.equal(vault.seal('msisdn', null), null);
+    assert.equal(vault.open('push_token', a), 'ExponentPushToken[abc]');
+    assert.equal(vault.seal('push_token', null), null);
   });
 
   it('refuses a changed ciphertext, or one moved to another column', () => {
     const sealed = vault.seal('birth_date', '2009-05-04');
     const flipped = sealed.slice(0, -2) + (sealed.endsWith('A') ? 'B' : 'A') + sealed.slice(-1);
     assert.throws(() => vault.open('birth_date', flipped));
-    assert.throws(() => vault.open('msisdn', sealed), 'bound to its column');
+    assert.throws(() => vault.open('gender', sealed), 'bound to its column');
   });
 
   it('cannot be opened with other keys', () => {
@@ -30,10 +30,10 @@ describe('vault', () => {
   });
 
   it('gives stable blind indexes that differ per column and per key', () => {
-    assert.equal(vault.index('msisdn', '+31612345678'), vault.index('msisdn', '+31612345678'));
-    assert.notEqual(vault.index('msisdn', '+31612345678'), vault.index('push_token', '+31612345678'));
+    assert.equal(vault.index('bank_identity', 'idin:abc'), vault.index('bank_identity', 'idin:abc'));
+    assert.notEqual(vault.index('bank_identity', 'idin:abc'), vault.index('parent_bank_identity', 'idin:abc'));
     const other = new Vault({ encryption: randomBytes(32), index: randomBytes(32) });
-    assert.notEqual(vault.index('msisdn', '+31612345678'), other.index('msisdn', '+31612345678'));
+    assert.notEqual(vault.index('bank_identity', 'idin:abc'), other.index('bank_identity', 'idin:abc'));
   });
 
   it('refuses short keys, or the same key for both jobs', () => {

@@ -26,7 +26,12 @@ export const RETENTION = {
    */
   viewDays: 90,
   /** The per-member history used for support. */
-  eventDays: 400,
+  eventDays: 90,
+  /**
+   * What a member earned, from what, by day (the data credits). Days that matter for limits are recent; older ones
+   * only told what someone did. The free plan keeps its own totals, with no members in them.
+   */
+  creditDays: 90,
   /**
    * What the survey network paid per survey, and the ids it knew a member by after it deleted its profile: kept
    * so a late take-back (BitLabs can reverse a survey at any time, 95% within 30 days) still finds its payment.
@@ -60,7 +65,7 @@ export class Privacy {
     const all = (sql: string) => this.db.prepare(sql).all(memberId);
     const row = this.db
       .prepare(
-        'SELECT id, birth_date_enc, consent_ref_enc, parent_consent_at, age_checked_at, parent_checked_at, gender_enc, country_enc, msisdn_enc, push_token_enc, sim_id, created_at FROM members WHERE id = ?',
+        'SELECT id, birth_date_enc, consent_ref_enc, parent_consent_at, age_checked_at, parent_checked_at, gender_enc, country_enc, push_token_enc, sim_id, created_at FROM members WHERE id = ?',
       )
       .get(memberId) as Record<string, string | null>;
     const v = this.deps.vault;
@@ -74,7 +79,6 @@ export class Privacy {
       parentAgeCheckedAt: row.parent_checked_at ?? null,
       gender: v.open('gender', row.gender_enc ?? null),
       country: v.open('country', row.country_enc ?? null),
-      boltNumber: v.open('msisdn', row.msisdn_enc ?? null),
       notificationToken: v.open('push_token', row.push_token_enc ?? null),
       simId: row.sim_id,
       createdAt: row.created_at,
@@ -139,7 +143,7 @@ export class Privacy {
       this.db
         .prepare(
           `UPDATE members SET birth_date_enc = NULL, consent_ref_enc = NULL, gender_enc = NULL, country_enc = NULL, token_hash = ?,
-             sim_id = NULL, msisdn_enc = NULL, msisdn_idx = NULL, activation_code_enc = NULL, recovery_code_hash = NULL, push_token_enc = NULL,
+             sim_id = NULL, activation_code_enc = NULL, recovery_code_hash = NULL, push_token_enc = NULL,
              bucket_mb = 0, applied_profile = NULL, surveys_on_at = NULL, survey_owed_mb = 0, parent_token_hash = NULL, parent_token_expires = NULL,
              age_check_idx = NULL, parent_check_idx = NULL,
              deleted_at = ? WHERE id = ?`,
@@ -178,6 +182,8 @@ export class Privacy {
       const views = this.db.prepare('DELETE FROM views WHERE started_at < ?').run(before(RETENTION.viewDays)).changes;
       const weeks = this.db.prepare('DELETE FROM sponsored_weeks WHERE ends_at < ?').run(before(RETENTION.viewDays)).changes;
       const events = this.db.prepare('DELETE FROM events WHERE at < ?').run(before(RETENTION.eventDays)).changes;
+      // Credits already on the line; one not yet pushed to the network is kept until it is.
+      this.db.prepare('DELETE FROM credits WHERE created_at < ? AND pushed_at IS NOT NULL').run(before(RETENTION.creditDays));
       this.db.prepare('DELETE FROM staff_audit WHERE at < ?').run(before(RETENTION.staffAuditDays));
       this.db.prepare('DELETE FROM survey_payments WHERE created_at < ?').run(before(RETENTION.surveyDays));
       this.db.prepare('DELETE FROM survey_ids WHERE forgotten_at < ?').run(before(RETENTION.surveyDays));

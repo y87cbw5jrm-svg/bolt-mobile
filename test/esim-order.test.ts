@@ -142,8 +142,21 @@ describe('database file', () => {
   });
 });
 
-describe('a data-only eSIM without a phone number', () => {
-  it('works the same, and BOLT stores no number', async () => {
+describe('the eSIM\'s phone number', () => {
+  it('is never stored, whether or not the network gives the eSIM one', async () => {
+    const h = harness();
+    const m = await h.join(20);
+    assert.ok(m.esim.msisdn, 'this network gives eSIMs a number');
+    const columns = (h.db.prepare("SELECT name FROM pragma_table_info('members')").all() as { name: string }[]).map((c) => c.name);
+    assert.ok(!columns.some((c) => c.includes('msisdn')), 'no column for it');
+    const tables = (h.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((t) => t.name);
+    const everything = tables.map((t) => JSON.stringify(h.db.prepare(`SELECT * FROM ${t}`).all())).join('\n');
+    for (const form of [m.esim.msisdn!, m.esim.msisdn!.slice(3)]) assert.ok(!everything.includes(form), form);
+    const data = (await h.app.inject({ method: 'GET', url: '/v1/me/export', headers: m.auth })).json();
+    assert.ok(!JSON.stringify(data).includes(m.esim.msisdn!.slice(3)));
+  });
+
+  it('works the same for a data-only eSIM without one', async () => {
     const h = harness();
     h.network.numbers = false;
     const a = await h.join(17);
@@ -153,14 +166,8 @@ describe('a data-only eSIM without a phone number', () => {
     const me = (await h.app.inject({ method: 'GET', url: '/v1/me', headers: a.auth })).json();
     assert.equal(me.esim.state, 'ready');
     assert.ok(me.bucketMb > 0);
-    for (const m of [a, b]) {
-      const row = h.db.prepare('SELECT msisdn_enc, msisdn_idx FROM members WHERE id = ?').get(m.memberId) as { msisdn_enc: string | null; msisdn_idx: string | null };
-      assert.deepEqual({ ...row }, { msisdn_enc: null, msisdn_idx: null });
-    }
-
+    assert.equal((await h.app.inject({ method: 'GET', url: '/v1/me', headers: b.auth })).json().esim.state, 'ready');
     const detail = (await h.app.inject({ method: 'GET', url: `/admin/api/members/${a.memberId}`, headers: STAFF })).json();
-    assert.equal(detail.esimNumber, null);
-    const data = (await h.app.inject({ method: 'GET', url: '/v1/me/export', headers: a.auth })).json();
-    assert.equal(data.member.boltNumber, null);
+    assert.equal(detail.status.memberId, a.memberId);
   });
 });

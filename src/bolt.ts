@@ -179,7 +179,6 @@ interface StoredMember {
   country_enc: string | null;
   token_hash: string;
   sim_id: string | null;
-  msisdn_enc: string | null;
   activation_code_enc: string | null;
   push_token_enc: string | null;
   push_lang: string | null;
@@ -215,7 +214,6 @@ interface MemberRow {
   country: string | null;
   token_hash: string;
   sim_id: string | null;
-  msisdn: string | null;
   activation_code: string | null;
   push_token: string | null;
   push_lang: Lang;
@@ -2280,7 +2278,7 @@ export class Bolt {
     transaction(this.db, () => {
       this.db
         .prepare(
-          `UPDATE members SET sim_id = NULL, msisdn_enc = NULL, msisdn_idx = NULL, activation_code_enc = NULL, bucket_mb = 0, premium_mb_left = 0,
+          `UPDATE members SET sim_id = NULL, activation_code_enc = NULL, bucket_mb = 0, premium_mb_left = 0,
              floor_owed_kb = 0, applied_profile = NULL, line_fund_mc = 0, line_warned_at = NULL, line_closed_at = ?, bucket_updated_at = ? WHERE id = ?`,
         )
         .run(now, now, m.id);
@@ -2391,13 +2389,12 @@ export class Bolt {
     transaction(this.db, () => {
       const set = this.db
         .prepare(
-          `UPDATE members SET sim_id = ?, msisdn_enc = ?, msisdn_idx = ?, activation_code_enc = ?, bucket_mb = bucket_mb + ?, bucket_updated_at = ?
+          `UPDATE members SET sim_id = ?, activation_code_enc = ?, bucket_mb = bucket_mb + ?, bucket_updated_at = ?
            WHERE id = ? AND sim_id IS NULL`,
         )
         .run(
           esim.simId,
-          this.vault.seal('msisdn', esim.msisdn),
-          this.vault.index('msisdn', esim.msisdn),
+          // Not the phone number, if the network gave the eSIM one: BOLT has no use for it, so it keeps none.
           this.vault.seal('activation_code', esim.activationCode),
           // The welcome data, plus the hidden reserve for 32 kbit/s use: both paid by the eSIM fee.
           this.config.welcomeBucketMb + this.config.floorReserveMb,
@@ -2546,7 +2543,6 @@ export class Bolt {
       country: v.open('country', row.country_enc),
       token_hash: row.token_hash,
       sim_id: row.sim_id,
-      msisdn: v.open('msisdn', row.msisdn_enc),
       activation_code: v.open('activation_code', row.activation_code_enc),
       push_token: v.open('push_token', row.push_token_enc),
       push_lang: row.push_lang === 'nl' ? 'nl' : 'en',

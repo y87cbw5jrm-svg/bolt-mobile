@@ -3,7 +3,6 @@ import { BoltError, type Bolt } from './bolt.js';
 import type { Config } from './config.js';
 import { localDate } from './core/age.js';
 import { campaignRevenueCents, type CampaignKind } from './core/campaigns.js';
-import { normalizePhone } from './core/phone.js';
 import { premiumEndsAt, type SubscriptionStatus } from './core/subscription.js';
 import type { PaymentProvider } from './gateways/payments.js';
 import type { Vault } from './vault.js';
@@ -99,30 +98,19 @@ export class Admin {
 
   // -------------------------------------------------------------- support
 
-  /** Find members by the eSIM's phone number (if the network gave one) or member id. */
+  /**
+   * Find a member by their support code (the member id, shown in the app's Account screen). BOLT keeps nothing else
+   * to search by: no name, phone number or email.
+   */
   searchMembers(query: string) {
     const q = query.trim();
     if (!q) return [];
-    const phone = normalizePhone(q);
-    const v = this.deps.vault;
-    // Phone numbers are matched by blind index: the database never holds them in clear.
-    const rows = this.db
-      .prepare(
-        `SELECT id, msisdn_enc, created_at, sim_id FROM members
-         WHERE deleted_at IS NULL AND (id = ? OR (? IS NOT NULL AND msisdn_idx = ?)) ORDER BY created_at DESC LIMIT 50`,
-      )
-      .all(q, phone, phone ? v.index('msisdn', phone) : null) as {
+    const rows = this.db.prepare('SELECT id, created_at, sim_id FROM members WHERE deleted_at IS NULL AND id = ?').all(q) as {
       id: string;
-      msisdn_enc: string | null;
       created_at: string;
       sim_id: string | null;
     }[];
-    return rows.map((r) => ({
-      memberId: r.id,
-      boltNumber: v.open('msisdn', r.msisdn_enc),
-      hasEsim: r.sim_id !== null,
-      createdAt: r.created_at,
-    }));
+    return rows.map((r) => ({ memberId: r.id, hasEsim: r.sim_id !== null, createdAt: r.created_at }));
   }
 
   memberDetail(memberId: string) {
@@ -136,10 +124,7 @@ export class Admin {
     const credits = this.db
       .prepare("SELECT source, COUNT(*) AS n, COALESCE(SUM(mb), 0) AS mb FROM credits WHERE member_id = ? AND outcome = 'credited' GROUP BY source")
       .all(memberId);
-    // The eSIM's phone number, if the network gave one: for support only, the app doesn't show it.
-    const row = this.db.prepare('SELECT msisdn_enc FROM members WHERE id = ?').get(memberId) as { msisdn_enc: string | null } | undefined;
-    const esimNumber = this.deps.vault.open('msisdn', row?.msisdn_enc ?? null);
-    return { status, esimNumber, orders, credits, events: events.map((e) => ({ ...e, detail: e.detail ? (JSON.parse(e.detail) as unknown) : null })) };
+    return { status, orders, credits, events: events.map((e) => ({ ...e, detail: e.detail ? (JSON.parse(e.detail) as unknown) : null })) };
   }
 
   refundsDue() {

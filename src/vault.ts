@@ -15,7 +15,6 @@ import { createCipheriv, createDecipheriv, createHmac, randomBytes } from 'node:
 export type Field =
   | 'birth_date'
   | 'consent_ref'
-  | 'msisdn'
   | 'activation_code'
   | 'push_token'
   | 'gender'

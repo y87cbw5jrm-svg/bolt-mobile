@@ -381,10 +381,11 @@ describe('premium', () => {
 });
 
 describe('server logs', () => {
-  it('log the path of each request, never its query string or tokens', async () => {
+  it('log the path of each request, never its query string, tokens or the sender\'s IP address', async () => {
     const log: string[] = [];
     const h = harness({}, { log });
     const m = await h.join(20);
+    await h.app.inject({ method: 'GET', url: '/v1/me', headers: m.auth, remoteAddress: '203.0.113.77' });
     await h.app.inject({ method: 'GET', url: '/admin/api/members?q=0612345678', headers: STAFF });
     const ticket = await h.adTicket(m.auth);
     await h.app.inject({ method: 'GET', url: `/v1/rewards/admob?${signAdmobQuery({ ad_unit: ADMOB_UNIT, transaction_id: 'tx-log', user_id: ticket }, h.privateKey)}` });
@@ -392,7 +393,7 @@ describe('server logs', () => {
     const text = log.join('');
     assert.match(text, /"path":"\/admin\/api\/members"/);
     assert.match(text, /"path":"\/v1\/rewards\/admob"/);
-    for (const secret of ['0612345678', ticket, m.token, 'admin-test-token', 'signature=', m.memberId]) {
+    for (const secret of ['0612345678', ticket, m.token, 'admin-test-token', 'signature=', m.memberId, '203.0.113.77', 'remoteAddress']) {
       assert.ok(!text.includes(secret), `the log must not contain ${secret}`);
     }
   });

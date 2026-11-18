@@ -823,7 +823,7 @@ export function buildApp(
     app.get('/admin/api/members', { schema: { querystring: { type: 'object', required: ['q'], properties: { q: { type: 'string', maxLength: 60 } } } } }, async (req) => {
       const who = staff(req);
       const found = admin.searchMembers((req.query as { q: string }).q);
-      // The search itself may be a phone number: record which members it found, not what was typed.
+      // Record which members it found.
       staffAccounts.record(who, 'members.searched', found.map((m) => m.memberId).join(',') || null);
       return found;
     });
@@ -967,8 +967,12 @@ export function buildApp(
  * Request logs carry the path but never the query string: a staff search can be a phone number, and
  * callbacks carry tickets and signatures. Tokens are in headers, which aren't logged at all.
  */
-export function logRequest(req: { method?: string; url?: string; ip?: string }) {
-  return { method: req.method, path: (req.url ?? '').split('?')[0], remoteAddress: req.ip };
+/**
+ * What the request log keeps: the method and the path, never the query string (it can hold tokens or signatures)
+ * and never the sender's IP address (personal data BOLT doesn't need to keep: rate limits work from memory).
+ */
+export function logRequest(req: { method?: string; url?: string }) {
+  return { method: req.method, path: (req.url ?? '').split('?')[0] };
 }
 
 function loggerOptions(logger: boolean | { stream: { write(line: string): void } } | undefined) {

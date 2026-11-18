@@ -56,6 +56,8 @@ const en = {
   account: {
     title: 'Account',
     languageTitle: 'Language',
+    supportTitle: 'Need help?',
+    supportHint: "Give BOLT this code. It's all we need to find your account: BOLT has no name, phone number or email of yours.",
     languagePhone: 'Same as phone',
     newPhoneTitle: 'Logging in on a new phone',
     passkeyNone: "Add a passkey: then you log in on a new phone with Face ID, your fingerprint or your PIN. It's kept by Apple or Google, not by BOLT.",
@@ -341,6 +343,8 @@ const nl: Copy = {
   account: {
     title: 'Account',
     languageTitle: 'Taal',
+    supportTitle: 'Hulp nodig?',
+    supportHint: 'Geef BOLT deze code. Meer hebben we niet nodig om je account te vinden: BOLT heeft geen naam, telefoonnummer of e-mailadres van je.',
     languagePhone: 'Taal van je telefoon',
     newPhoneTitle: 'Inloggen op een nieuwe telefoon',
     passkeyNone:

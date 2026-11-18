@@ -21,7 +21,7 @@ describe('download my data', () => {
     assert.match(String(res.headers['content-disposition']), /bolt-my-data\.json/);
     const data = res.json();
     assert.equal(data.member.id, m.memberId);
-    assert.equal(data.member.boltNumber, m.esim.msisdn);
+    assert.equal(data.member.boltNumber, undefined, 'BOLT keeps no phone number');
     assert.match(data.member.birthDate, /^\d{4}-\d{2}-\d{2}$/);
     assert.equal(data.esimOrders[0].status, 'paid');
     assert.equal(data.sponsoredMessages.length, 1);
@@ -46,11 +46,9 @@ describe('delete my account', () => {
     assert.equal((await h.app.inject({ method: 'GET', url: '/v1/me', headers: m.auth })).statusCode, 401);
 
     const row = h.db
-      .prepare('SELECT birth_date_enc, msisdn_enc, msisdn_idx, sim_id, recovery_code_hash, push_token_enc, deleted_at FROM members WHERE id = ?')
+      .prepare('SELECT birth_date_enc, sim_id, recovery_code_hash, push_token_enc, deleted_at FROM members WHERE id = ?')
       .get(m.memberId) as Record<string, unknown>;
     assert.equal(row.birth_date_enc, null);
-    assert.equal(row.msisdn_enc, null);
-    assert.equal(row.msisdn_idx, null);
     assert.equal(row.sim_id, null);
     assert.equal(row.recovery_code_hash, null, 'the recovery code no longer logs in');
     assert.equal(row.push_token_enc, null);
@@ -66,7 +64,7 @@ describe('delete my account', () => {
     const events = h.db.prepare('SELECT type FROM events WHERE member_id = ?').all(m.memberId) as { type: string }[];
     assert.deepEqual(events.map((e) => e.type), ['member.deleted']);
 
-    const search = (await h.app.inject({ method: 'GET', url: `/admin/api/members?q=${encodeURIComponent(m.esim.msisdn!)}`, headers: STAFF })).json();
+    const search = (await h.app.inject({ method: 'GET', url: `/admin/api/members?q=${encodeURIComponent(m.memberId)}`, headers: STAFF })).json();
     assert.deepEqual(search, []);
     const dash = (await h.app.inject({ method: 'GET', url: '/admin/api/dashboard', headers: STAFF })).json();
     assert.equal(dash.members.total, 0);
@@ -102,11 +100,13 @@ describe('retention', () => {
     assert.equal((await h.app.inject({ method: 'GET', url: '/v1/me', headers: paid.auth })).statusCode, 200);
 
     h.clock.advance(60 * DAY);
-    assert.equal(h.privacy.runRetention().views, 1);
+    const later = h.privacy.runRetention();
+    assert.equal(later.views, 1);
+    assert.ok(later.events > 0, 'the member history goes after 90 days too');
+    // So does what they earned, and from what, by day.
+    assert.equal((h.db.prepare('SELECT COUNT(*) AS n FROM credits WHERE member_id = ?').get(paid.memberId) as { n: number }).n, 0);
     const [campaign] = (await h.app.inject({ method: 'GET', url: '/admin/api/campaigns', headers: STAFF })).json();
     assert.equal(campaign.finished, 1, 'sponsor counts survive');
-
-    h.clock.advance(320 * DAY);
-    assert.ok(h.privacy.runRetention().events > 0);
+    assert.equal((await h.app.inject({ method: 'GET', url: '/v1/me', headers: paid.auth })).json().esim.state, 'ready', 'the member keeps their data and line');
   });
 });

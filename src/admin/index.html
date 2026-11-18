@@ -497,7 +497,7 @@
   // ---------------------------------------------------------------- members
   function members(q) {
     main.innerHTML =
-      '<h2>Members</h2><form class="row" id="search"><input name="q" placeholder="eSIM number or member id" style="flex:1;min-width:240px" value="' + esc(q || '') + '">' +
+      '<h2>Members</h2><form class="row" id="search"><input name="q" placeholder="Support code (shown in the member's app)" style="flex:1;min-width:240px" value="' + esc(q || '') + '">' +
       '<button class="btn" type="submit">Find</button></form><div id="results"></div>';
     document.getElementById('search').addEventListener('submit', function (e) {
       e.preventDefault();
@@ -506,10 +506,9 @@
     if (!q) return;
     api('/admin/api/members?q=' + encodeURIComponent(q)).then(function (list) {
       document.getElementById('results').innerHTML = list.length
-        ? '<table><thead><tr><th>Member</th><th>eSIM number</th><th>eSIM</th><th>Joined</th></tr></thead><tbody>' +
+        ? '<table><thead><tr><th>Member</th><th>eSIM</th><th>Joined</th></tr></thead><tbody>' +
           list.map(function (m) {
-            return '<tr><td><button class="btn ghost" data-member="' + esc(m.memberId) + '">' + esc(m.memberId) + '</button></td><td class="mono">' + esc(m.boltNumber || '–') +
-              '</td><td>' + (m.hasEsim ? 'yes' : 'not paid') + '</td><td>' + day(m.createdAt) + '</td></tr>';
+            return '<tr><td><button class="btn ghost" data-member="' + esc(m.memberId) + '">' + esc(m.memberId) + '</button></td><td>' + (m.hasEsim ? 'yes' : 'not paid') + '</td><td>' + day(m.createdAt) + '</td></tr>';
           }).join('') + '</tbody></table>'
         : '<p class="muted">No member found.</p>';
       main.querySelectorAll('[data-member]').forEach(function (b) { b.addEventListener('click', function () { member(b.dataset.member); }); });
@@ -524,7 +523,6 @@
         '<div class="card"><dl>' +
         '<dt>Plan</dt><dd>' + esc(s.plan) + ' (' + esc(s.profile) + ')</dd>' +
         '<dt>eSIM</dt><dd>' + esc(s.esim.state) + '</dd>' +
-        '<dt>eSIM number</dt><dd>' + esc(d.esimNumber || '–') + '</dd>' +
         '<dt>Passkeys</dt><dd>' + num(s.passkeys) + '</dd>' +
         '<dt>Notifications</dt><dd>' + (s.notifications ? 'on' : 'off') + '</dd>' +
         '<dt>Data left</dt><dd>' + num(s.bucketMb) + ' MB</dd>' +
@@ -606,7 +604,7 @@
   function audit() {
     api('/admin/api/audit').then(function (list) {
       main.innerHTML =
-        '<h2>Audit</h2><p class="muted">What each staff member did with member data or money, latest first. Looked-up phone numbers are never stored, only the members found.</p>' +
+        '<h2>Audit</h2><p class="muted">What each staff member did with member data or money, latest first. Only the members a search found are stored.</p>' +
         '<div class="scroll"><table><thead><tr><th>When</th><th>Who</th><th>What</th><th>On</th></tr></thead><tbody>' +
         (list.length ? list.map(function (e) {
           return '<tr><td class="mono">' + esc(String(e.at).replace('T', ' ').slice(0, 19)) + '</td><td>' + esc(e.staff) + '</td><td>' + esc(e.action) + '</td><td class="mono">' + esc(e.target || '') + '</td></tr>';

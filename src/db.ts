@@ -4,16 +4,14 @@ import { DatabaseSync } from 'node:sqlite';
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS members (
   id                   TEXT PRIMARY KEY,
-  -- Personal fields are sealed by the Vault (src/vault.ts): *_enc is AES-256-GCM ciphertext,
-  -- *_idx is a keyed blind index used to look a member up by phone number.
+  -- Personal fields are sealed by the Vault (src/vault.ts): *_enc is AES-256-GCM ciphertext, *_idx a keyed blind
+  -- index. BOLT keeps no phone number: the network knows the eSIM by sim_id.
   birth_date_enc       TEXT,
   consent_ref_enc      TEXT,
   gender_enc           TEXT,
   country_enc          TEXT,
   token_hash           TEXT NOT NULL UNIQUE,
   sim_id               TEXT UNIQUE,
-  msisdn_enc           TEXT,
-  msisdn_idx           TEXT UNIQUE,
   activation_code_enc  TEXT,
   -- Hash of the member's recovery code (shown to them once). See src/access.ts.
   recovery_code_hash   TEXT UNIQUE,
@@ -395,7 +393,7 @@ CREATE TABLE IF NOT EXISTS events (
 `;
 
 /** Bump when SCHEMA changes in a way CREATE TABLE IF NOT EXISTS can't apply to an existing file. */
-const SCHEMA_VERSION = 36;
+const SCHEMA_VERSION = 37;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);

@@ -100,7 +100,7 @@ There is no "barred" profile in the code. `decideProfile` in `src/core/policy.ts
 **Privacy** (`src/privacy.ts`)
 - A member can download everything BOLT holds about them (`GET /v1/me/export`).
 - A member can delete their account (`DELETE /v1/me`). Premium is cancelled and the line is ended at the network first; if either fails, nothing is deleted. Then birth date, numbers, eSIM details and history are erased. Payment records stay under the now-anonymous id for the 7 years Dutch tax rules require. Sponsor counts stay, without the link to the member.
-- Retention runs at start-up and every six hours: passkey challenges after a day, sign-ups that never paid after 30 days, the link between a member and the messages they watched after 90 days (and which brand sponsored their month, 90 days after the month ends), support history after 400 days. The periods are in `RETENTION`.
+- Retention runs at start-up and every six hours: passkey challenges after a day, sign-ups that never paid after 30 days, the link between a member and the messages they watched after 90 days (and which brand sponsored their week, 90 days after it ends), what a member earned by day and their support history after 90 days. The periods are in `RETENTION`.
 
 **Limits per sender** (`src/rate-limit.ts`)
 - Per IP address, per hour: 10 sign-ups, 10 login-code requests, 30 code guesses, 10 recovery-number codes, 20 eSIM orders. Over the limit the answer is `429 rate_limited` with `Retry-After`.
@@ -317,10 +317,10 @@ npm run staff -- disable stf_...        # her token stops working at once
 - **Campaigns**: add a campaign of messages (price per 1,000 finished views, budget in views), a sponsored week (data and price per member, budget in members) or a poll (questions and price per answer, budget in answers), with dates, targeting (age range, countries, genders) and the sponsor login that may see it; pause and resume; record a sponsor's payment; upload a campaign's video or a sponsored week's banner. A campaign stops by itself when it ends or its budget is used, and waits while its sponsor owes the limit.
 - **Report**: exactly what the sponsor sees: totals per day, and per age group, gender and country with small groups folded together, plus a CSV for the invoice. For a closed poll, the answers per choice, overall and per group.
 - **Sponsors**: create a login for an advertiser (the token is shown once) or disable one.
-- **Members**: find a member by the eSIM's phone number or member id; see their plan, orders, passkeys, data earned and history.
+- **Members**: find a member by the support code their app shows (their member id: BOLT has no name, phone number or email to search by); see their plan, orders, passkeys, data earned and history.
 - **Refunds**: refund duplicate eSIM payments, and payments of members a bank check showed are too young, through the payment provider.
 - **Surveys**: deletion requests to forward. When a member turns surveys off or deletes their account, BitLabs is asked automatically; the other companies have no way to ask automatically, so the console lists the random id to send each company, and staff mark it as sent.
-- **Audit**: who on the staff searched or opened which member, refunded what, or changed which campaign or sponsor login. Searched phone numbers are not stored, only the members found.
+- **Audit**: who on the staff searched or opened which member, refunded what, or changed which campaign or sponsor login. Only the members a search found are stored.
 
 The console calls `/admin/api/*` with the same token: `me`, `audit`, `dashboard`, `free-plan`, `campaigns` (GET, POST, PATCH), `campaigns/:id/report` and `report.csv`, `campaigns/:id/payments` (POST), `sponsors` (GET, POST, `:id/disable`), `members?q=`, `members/:id`, `refunds`, `orders/:id/refund`, `survey-deletions` (GET, `:uid/sent`).
 
@@ -378,7 +378,7 @@ app/           the member app (Expo)
 
 ## What's next
 
-- **MVNE adapter.** Implement `NetworkGateway` for the chosen MVNE: eSIM ordering, profile switching and bucket credits. Translate its usage notifications into `/internal/network-events`. Whether BOLT's eSIMs have a phone number is still open, to be settled in the deal with the MVNE (Firsty). BOLT works either way: without a number it stores none; with one it keeps it encrypted for support, and the app doesn't show it. The test server's fake network gives none.
+- **MVNE adapter.** Implement `NetworkGateway` for the chosen MVNE: eSIM ordering, profile switching and bucket credits. Translate its usage notifications into `/internal/network-events`. Whether BOLT's eSIMs have a phone number is still open, to be settled in the deal with the MVNE (Firsty). BOLT works either way, and never stores the number. The test server's fake network gives none.
 - **Bank check of age in production.** A Signicat contract (iDIN age verification and identification, later itsme), its price in `AGE_CHECK_COST_CENTS`, and the production redirect URI. Move `AGE_CHECK_IDP` to `itsme` before iDIN closes on 31 December 2027. A member who paid but can't do the check (no Dutch bank login) needs support for now: refund, or a parent who checks with their bank.
 - **Refunds** for orders marked `refund_due` are manual for now.
 - **Mollie chargebacks.** A SEPA debit can be reversed weeks later. Mollie reports it as a chargeback on a paid payment; BOLT doesn't act on those yet.

@@ -158,6 +158,20 @@ export default function Account() {
         ) : null}
       </Card>
 
+      {status ? (
+        <Card>
+          <Txt variant="label" tone="muted">
+            {t.account.supportTitle}
+          </Txt>
+          <Txt variant="mono" selectable>
+            {status.memberId}
+          </Txt>
+          <Txt variant="small" tone="muted">
+            {t.account.supportHint}
+          </Txt>
+        </Card>
+      ) : null}
+
       <Card>
         <Txt variant="label" tone="muted">
           {t.account.languageTitle}
