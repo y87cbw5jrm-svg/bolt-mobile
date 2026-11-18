@@ -50,7 +50,8 @@ CREATE TABLE IF NOT EXISTS members (
   -- The bank check of age (iDIN, becoming itsme; src/gateways/age-check.ts). age_checked_at: when the member's own
   -- check passed (their verified date of birth then replaced the one they typed). age_check_idx: a keyed blind
   -- index of the bank identity that did it, so one bank identity verifies one account. parent_checked_at and
-  -- parent_check_idx: the same for the parent who agreed (under 16), kept as part of the consent record.
+  -- parent_check_idx: the same for the parent who agreed (under 16), kept as part of the consent record. The parent's
+  -- index is keyed with this child's id, so it differs for every child: nothing here shows who are siblings.
   age_checked_at       TEXT,
   age_check_idx        TEXT UNIQUE,
   parent_checked_at    TEXT,
@@ -181,7 +182,6 @@ CREATE TABLE IF NOT EXISTS age_checks (
   outcome           TEXT
 );
 CREATE INDEX IF NOT EXISTS age_checks_member ON age_checks(member_id);
-CREATE INDEX IF NOT EXISTS members_parent_check ON members(parent_check_idx);
 
 -- BOLT's own copy of each sponsor video (messages and sponsored weeks), served from BOLT's server so no sponsor sees
 -- who watched. MP4, checked by its bytes (core/video.ts). source_url: the link it was downloaded from, or 'upload'.
@@ -206,17 +206,6 @@ CREATE TABLE IF NOT EXISTS campaign_banners (
   hash         TEXT NOT NULL,
   text         TEXT,
   updated_at   TEXT NOT NULL
-);
-
--- A parent (one bank login, by its blind index) who agreed for more children than PARENT_FLAG_CHILDREN, for staff
--- to look at. reviewed_at is cleared again when they agree for another child.
-CREATE TABLE IF NOT EXISTS parent_flags (
-  parent_check_idx TEXT PRIMARY KEY,
-  children         INTEGER NOT NULL,
-  flagged_at       TEXT NOT NULL,
-  updated_at       TEXT NOT NULL,
-  reviewed_at      TEXT,
-  reviewed_by      TEXT
 );
 
 -- A new eSIM for the same number after a lost phone. It waits before taking effect,
@@ -406,7 +395,7 @@ CREATE TABLE IF NOT EXISTS events (
 `;
 
 /** Bump when SCHEMA changes in a way CREATE TABLE IF NOT EXISTS can't apply to an existing file. */
-const SCHEMA_VERSION = 35;
+const SCHEMA_VERSION = 36;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);

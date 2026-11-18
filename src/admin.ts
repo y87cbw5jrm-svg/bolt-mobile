@@ -74,7 +74,6 @@ export class Admin {
       .prepare("SELECT COUNT(*) AS n, COALESCE(SUM(amount_cents), 0) AS cents FROM esim_orders WHERE status = 'paid' AND paid_at >= ?")
       .get(sinceIso) as { n: number; cents: number };
     const refundsDue = count("SELECT COUNT(*) AS n FROM esim_orders WHERE status = 'refund_due'");
-    const parentFlags = count('SELECT COUNT(*) AS n FROM parent_flags WHERE reviewed_at IS NULL');
     const premiumPayments = count("SELECT COUNT(*) AS n FROM payment_events WHERE type = 'payment.succeeded' AND received_at >= ?", sinceIso);
 
     const perMonth = (value: number) => (free > 0 ? Math.round(((value / free) * 30) / days) : null);
@@ -95,7 +94,6 @@ export class Admin {
       data: { mbGiven, mbPerFreeMemberPerMonth: perMonth(mbGiven) },
       premium: { share: withEsim > 0 ? premium / withEsim : null, paymentsReceived: premiumPayments },
       esim: { ordersPaid: esimPaid.n, revenueCents: esimPaid.cents, refundsDue },
-      parentFlags,
     };
   }
 
@@ -142,38 +140,6 @@ export class Admin {
     const row = this.db.prepare('SELECT msisdn_enc FROM members WHERE id = ?').get(memberId) as { msisdn_enc: string | null } | undefined;
     const esimNumber = this.deps.vault.open('msisdn', row?.msisdn_enc ?? null);
     return { status, esimNumber, orders, credits, events: events.map((e) => ({ ...e, detail: e.detail ? (JSON.parse(e.detail) as unknown) : null })) };
-  }
-
-  /**
-   * Parents (one bank login each) who agreed for more children than PARENT_FLAG_CHILDREN, newest first. The bank
-   * login is known to BOLT only as a blind index: `ref` is the start of it, to tell flags apart. The children's
-   * member ids lead to their accounts.
-   */
-  parentFlags() {
-    const rows = this.db
-      .prepare('SELECT parent_check_idx, children, flagged_at, updated_at, reviewed_at, reviewed_by FROM parent_flags ORDER BY reviewed_at IS NOT NULL, updated_at DESC')
-      .all() as { parent_check_idx: string; children: number; flagged_at: string; updated_at: string; reviewed_at: string | null; reviewed_by: string | null }[];
-    return rows.map((r) => ({
-      ref: r.parent_check_idx.slice(0, 12),
-      children: r.children,
-      flaggedAt: r.flagged_at,
-      updatedAt: r.updated_at,
-      reviewedAt: r.reviewed_at,
-      reviewedBy: r.reviewed_by,
-      memberIds: (
-        this.db.prepare('SELECT id FROM members WHERE parent_check_idx = ? AND deleted_at IS NULL ORDER BY parent_consent_at').all(r.parent_check_idx) as { id: string }[]
-      ).map((m) => m.id),
-    }));
-  }
-
-  /** Staff looked at a flagged parent. A new child for the same parent flags them again. */
-  reviewParentFlag(ref: string, staffName: string) {
-    if (!/^[A-Za-z0-9_-]{12}$/.test(ref)) throw new BoltError('unknown_flag', 404, 'No such flag.');
-    const changed = this.db
-      .prepare("UPDATE parent_flags SET reviewed_at = ?, reviewed_by = ? WHERE substr(parent_check_idx, 1, 12) = ? AND reviewed_at IS NULL")
-      .run(this.now().toISOString(), staffName, ref).changes;
-    if (Number(changed) === 0) throw new BoltError('unknown_flag', 404, 'No such flag, or it was already reviewed.');
-    return this.parentFlags();
   }
 
   refundsDue() {

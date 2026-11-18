@@ -372,48 +372,27 @@ describe('parents: the child\'s age, the parent\'s age, and parents of many', ()
     assert.equal((await me(h, kid.auth)).esim.state, 'ready');
   });
 
-  it('flags a parent who agreed for more than 10 children, for staff to look at', async () => {
+  it('keeps nothing that shows which children have the same parent', async () => {
     const h = harness();
-    const kids = [];
-    for (let i = 0; i < 10; i++) {
-      const kid = await h.signup(14);
-      await h.parentAgrees(kid.auth, { person: 'busy' });
-      kids.push(kid.memberId);
-    }
-    const flags = async () => (await h.app.inject({ method: 'GET', url: '/admin/api/parent-flags', headers: STAFF })).json();
-    assert.deepEqual(await flags(), [], 'ten is allowed');
+    const a = await h.signup(13);
+    const b = await h.signup(14);
+    const c = await h.signup(15);
+    // The same parent (one bank login) agrees for all three.
+    for (const kid of [a, b, c]) await h.parentAgrees(kid.auth, { person: 'same-parent' });
+    for (const kid of [a, b, c]) assert.equal((await me(h, kid.auth)).parentConsent, 'given');
 
-    const eleventh = await h.signup(13);
-    await h.parentAgrees(eleventh.auth, { person: 'busy' });
-    assert.equal((await me(h, eleventh.auth)).parentConsent, 'given', 'consent still counts: staff look at it');
-    let list = await flags();
-    assert.equal(list.length, 1);
-    assert.deepEqual([list[0].children, list[0].reviewedAt, list[0].memberIds.length], [11, null, 11]);
-    assert.ok(list[0].memberIds.includes(eleventh.memberId));
-    assert.match(list[0].ref, /^[A-Za-z0-9_-]{12}$/, 'a code for the bank login, never a name');
-    assert.equal((await h.app.inject({ method: 'GET', url: '/admin/api/dashboard', headers: STAFF })).json().parentFlags, 1);
-
-    // Looked at; a twelfth child flags the parent again.
-    const reviewed = await h.app.inject({ method: 'POST', url: `/admin/api/parent-flags/${list[0].ref}/reviewed`, headers: STAFF });
-    assert.equal(reviewed.json()[0].reviewedBy, 'Test Staff');
-    assert.equal((await h.app.inject({ method: 'GET', url: '/admin/api/dashboard', headers: STAFF })).json().parentFlags, 0);
-    const twelfth = await h.signup(15);
-    await h.parentAgrees(twelfth.auth, { person: 'busy' });
-    list = await flags();
-    assert.deepEqual([list[0].children, list[0].reviewedAt], [12, null]);
-    // Another parent with two children isn't flagged.
-    for (let i = 0; i < 2; i++) await h.parentAgrees((await h.signup(14)).auth, { person: 'calm' });
-    assert.equal((await flags()).length, 1);
-    // Who looked is in the audit log.
-    const audit = (await h.app.inject({ method: 'GET', url: '/admin/api/audit', headers: STAFF })).json();
-    assert.ok(audit.some((e: { action: string }) => e.action === 'parent_flag.reviewed'));
-
-    // Nothing about the parent stays once it no longer holds: two children's accounts deleted leaves 10, and the flag goes.
-    for (const auth of [eleventh.auth, twelfth.auth]) {
-      assert.equal((await h.app.inject({ method: 'DELETE', url: '/v1/me', headers: auth, payload: { confirm: 'DELETE' } })).statusCode, 200);
-    }
-    assert.deepEqual(await flags(), []);
-    assert.equal(h.db.prepare('SELECT COUNT(*) AS n FROM parent_flags').get()!.n, 0);
+    // Every child's record of their parent's bank login is different: no record links them.
+    const kept = (h.db.prepare('SELECT parent_check_idx FROM members WHERE id IN (?, ?, ?)').all(a.memberId, b.memberId, c.memberId) as { parent_check_idx: string }[]).map(
+      (r) => r.parent_check_idx,
+    );
+    assert.equal(kept.length, 3);
+    assert.ok(kept.every(Boolean));
+    assert.equal(new Set(kept).size, 3, 'no shared value to group siblings by');
+    // No table counts children per parent, and the staff console has no such view.
+    assert.equal(h.db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name = 'parent_flags'").get()!.n, 0);
+    assert.equal((await h.app.inject({ method: 'GET', url: '/admin/api/parent-flags', headers: STAFF })).statusCode, 404);
+    const dashboard = (await h.app.inject({ method: 'GET', url: '/admin/api/dashboard', headers: STAFF })).json();
+    assert.equal(dashboard.parentFlags, undefined);
   });
 
   it('never lets the age limit for parents go below 18', () => {

@@ -797,7 +797,7 @@ export class Bolt {
     if (!this.needsAgeCheck(m)) return m.age_checked_at ? 'ok' : 'unknown';
     // One bank identity verifies one BOLT account, and never the account of a child it agreed for as a parent:
     // otherwise one adult could make any number of accounts look adult.
-    if (identity === m.parent_check_idx || this.db.prepare('SELECT 1 FROM members WHERE age_check_idx = ? AND id != ?').get(identity, m.id)) {
+    if (this.parentIdentity(m.id, result.subject) === m.parent_check_idx || this.db.prepare('SELECT 1 FROM members WHERE age_check_idx = ? AND id != ?').get(identity, m.id)) {
       return 'in_use';
     }
     const birthDate = result.birthDate;
@@ -852,38 +852,20 @@ export class Bolt {
     }
     // 16 or over: the child decides, and proves their age with their own bank.
     if (childAge >= DIGITAL_CONSENT_AGE) return 'child_decides';
-    this.db.prepare('UPDATE members SET parent_checked_at = ?, parent_check_idx = ? WHERE id = ?').run(this.now().toISOString(), identity, m.id);
-    this.flagBusyParent(identity, m.id);
+    this.db
+      .prepare('UPDATE members SET parent_checked_at = ?, parent_check_idx = ? WHERE id = ?')
+      .run(this.now().toISOString(), this.parentIdentity(m.id, result.subject), m.id);
     if (this.maybeRecordParentConsent(m.id, tokenHash)) await this.reconcile(m.id);
     return 'ok';
   }
 
   /**
-   * Keep a parent's flag only while it holds. A child's account that is deleted (or removed unpaid) no longer counts;
-   * a flag at or under the limit is deleted, so nothing about that parent stays behind. Called after an account is
-   * deleted and by the retention sweep. Returns how many flags went.
+   * How a parent's bank login is kept with a child's consent: a keyed hash of the login together with that child's
+   * account, so it's different for every child. BOLT can still tell "this is the bank login of this child's parent",
+   * but can't tell which children have the same parent: it keeps nothing about who are siblings.
    */
-  refreshParentFlags(): number {
-    this.db
-      .prepare(
-        'UPDATE parent_flags SET children = (SELECT COUNT(*) FROM members m WHERE m.parent_check_idx = parent_flags.parent_check_idx AND m.deleted_at IS NULL)',
-      )
-      .run();
-    return Number(this.db.prepare('DELETE FROM parent_flags WHERE children <= ?').run(this.config.parentFlagChildren).changes);
-  }
-
-  /** One bank login agreeing for more than PARENT_FLAG_CHILDREN children is flagged for staff. Consent still counts. */
-  private flagBusyParent(identity: string, memberId: string) {
-    const { n } = this.db.prepare('SELECT COUNT(*) AS n FROM members WHERE parent_check_idx = ? AND deleted_at IS NULL').get(identity) as { n: number };
-    if (n <= this.config.parentFlagChildren) return;
-    const now = this.now().toISOString();
-    this.db
-      .prepare(
-        `INSERT INTO parent_flags (parent_check_idx, children, flagged_at, updated_at) VALUES (?, ?, ?, ?)
-         ON CONFLICT(parent_check_idx) DO UPDATE SET children = excluded.children, updated_at = excluded.updated_at, reviewed_at = NULL, reviewed_by = NULL`,
-      )
-      .run(identity, n, now, now);
-    this.logEvent(memberId, 'parent.flagged', { children: n });
+  private parentIdentity(memberId: string, subject: string): string {
+    return this.vault.index('parent_bank_identity', `${memberId}\u0000${subject}`);
   }
 
   pricing() {

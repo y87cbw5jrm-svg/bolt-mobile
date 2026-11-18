@@ -24,8 +24,10 @@ export type Field =
   | 'age_check_verifier'
   // The child's date of birth as a parent gave it, kept with their bank check until it passes.
   | 'child_birth_date'
-  // Blind index only: the bank identity (Signicat's pseudonymous id) behind a check of age.
-  | 'bank_identity';
+  // Blind index only: the bank identity (Signicat's pseudonymous id) behind a member's own check of age.
+  | 'bank_identity'
+  // Blind index only: a parent's bank identity together with one child's account (different for every child).
+  | 'parent_bank_identity';
 
 export interface VaultKeys {
   /** 32 bytes, for AES-256-GCM. */

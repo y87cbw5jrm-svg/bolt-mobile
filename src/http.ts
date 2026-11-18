@@ -865,21 +865,6 @@ export function buildApp(
       return bolt.surveyDeletionRequests();
     });
 
-    // Parents who agreed for more than PARENT_FLAG_CHILDREN children: for staff to look at.
-    app.get('/admin/api/parent-flags', async (req) => {
-      const who = staff(req);
-      staffAccounts.record(who, 'parent_flags.viewed', null);
-      return admin.parentFlags();
-    });
-
-    app.post('/admin/api/parent-flags/:ref/reviewed', async (req) => {
-      const who = staff(req);
-      const { ref } = req.params as { ref: string };
-      const result = admin.reviewParentFlag(ref, who.name);
-      staffAccounts.record(who, 'parent_flag.reviewed', ref);
-      return result;
-    });
-
     app.post('/admin/api/orders/:id/refund', async (req) => {
       const who = staff(req);
       const { id } = req.params as { id: string };

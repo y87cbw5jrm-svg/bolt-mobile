@@ -68,7 +68,6 @@
     <button data-tab="sponsors">Sponsors</button>
     <button data-tab="members">Members</button>
     <button data-tab="refunds">Refunds</button>
-    <button data-tab="parents">Parents</button>
     <button data-tab="surveys">Surveys</button>
     <button data-tab="audit">Audit</button>
   </nav>
@@ -200,7 +199,6 @@
         tile(euros(d.esim.revenueCents), 'eSIM fees (' + num(d.esim.ordersPaid) + ' paid)') +
         tile(num(d.premium.paymentsReceived), 'Premium payments received') +
         tile(num(d.esim.refundsDue), 'eSIM payments to refund') +
-        tile(num(d.parentFlags), 'Parents to look at (many children)') +
         '</div><p class="muted">Data given is what free members earned (welcome, courtesy and messages), not measured use.</p>';
       document.getElementById('days').addEventListener('change', function (e) { dashboard(Number(e.target.value)); });
     }).catch(fail);
@@ -576,29 +574,6 @@
     }).catch(fail);
   }
 
-  // ---------------------------------------------------------------- parents
-  // One bank login that agreed as a parent for more children than the limit. BOLT doesn't know who the parent is:
-  // only an unreadable code of their bank login, and the children's accounts.
-  function parents() {
-    api('/admin/api/parent-flags').then(function (list) {
-      main.innerHTML =
-        '<h2>Parents to look at</h2><p class="muted">One bank login agreed as parent or guardian for more than 10 children. That can be real (a large family, a foster home) or someone posing as a parent. Look at the children\'s accounts; a new child for the same parent flags them again.</p>' +
-        (list.length ? '<table><thead><tr><th>Parent (code)</th><th class="num">Children</th><th>Flagged</th><th>Children\'s accounts</th><th></th></tr></thead><tbody>' +
-          list.map(function (f) {
-            return '<tr><td class="mono">' + esc(f.ref) + '</td><td class="num">' + num(f.children) + '</td><td>' + day(f.updatedAt) + '</td><td>' +
-              f.memberIds.map(function (id) { return '<button class="btn ghost mono" data-member="' + esc(id) + '">' + esc(id) + '</button>'; }).join(' ') +
-              '</td><td>' + (f.reviewedAt ? 'Looked at by ' + esc(f.reviewedBy || '') + ', ' + day(f.reviewedAt) : '<button class="btn ghost" data-reviewed="' + esc(f.ref) + '">Mark as looked at</button>') + '</td></tr>';
-          }).join('') + '</tbody></table>'
-          : '<p>Nothing to look at.</p>');
-      main.querySelectorAll('[data-member]').forEach(function (b) { b.addEventListener('click', function () { member(b.dataset.member); }); });
-      main.querySelectorAll('[data-reviewed]').forEach(function (b) {
-        b.addEventListener('click', function () {
-          api('/admin/api/parent-flags/' + encodeURIComponent(b.dataset.reviewed) + '/reviewed', { method: 'POST' }).then(parents).catch(fail);
-        });
-      });
-    }).catch(fail);
-  }
-
   // ---------------------------------------------------------------- surveys
   // Survey companies without an API for deleting a member's profile: staff forward each request and mark it sent.
   function surveys() {
@@ -640,7 +615,7 @@
   }
 
   // ------------------------------------------------------------------- tabs
-  var views = { dashboard: dashboard, campaigns: campaigns, sponsors: function () { sponsors(); }, members: members, refunds: refunds, parents: parents, surveys: surveys, audit: audit };
+  var views = { dashboard: dashboard, campaigns: campaigns, sponsors: function () { sponsors(); }, members: members, refunds: refunds, surveys: surveys, audit: audit };
   function show(tab) {
     nav.hidden = false;
     api('/admin/api/me').then(function (me) { document.getElementById('who').textContent = 'Signed in as ' + me.name; }).catch(function () {});

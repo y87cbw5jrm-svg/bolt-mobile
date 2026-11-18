@@ -83,8 +83,6 @@ export interface Config {
    * younger). Never below 18. A younger real parent or guardian goes through support.
    */
   parentMinAge: number;
-  /** One parent (bank login) agreeing for more children than this is flagged for staff to look at. */
-  parentFlagChildren: number;
   /**
    * Euro cents BOLT counts per US dollar a survey company pays. Deliberately below the real rate: they pay in
    * dollars one to three months later, so exchange-rate moves and transfer costs must not leave data unpaid.
@@ -380,7 +378,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     ageCheckCostCents: int(env, 'AGE_CHECK_COST_CENTS', 50),
     ageCheckMaxTries: ageCheckTries(env),
     parentMinAge: parentMinAge(env),
-    parentFlagChildren: int(env, 'PARENT_FLAG_CHILDREN', 10),
     surveyEurCentsPerUsd: int(env, 'SURVEY_EUR_CENTS_PER_USD', 80),
     surveyReversalLimit: int(env, 'SURVEY_REVERSAL_LIMIT', 3),
     surveyDailyCapUsd: surveyDailyCap(env),
