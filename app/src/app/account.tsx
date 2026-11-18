@@ -167,7 +167,7 @@ export default function Account() {
         ) : null}
       </Card>
 
-      {status ? (
+      {status?.googleAds ? (
         // Ads from Google: off unless the member turns them on (under 16 only if a parent allowed them).
         <Card>
           <Txt variant="label" tone="muted">

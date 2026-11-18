@@ -179,7 +179,7 @@ describe('videos only on Wi-Fi', () => {
 });
 
 describe('the last numbers kept on the phone', () => {
-  const status = { memberId: 'mem_1', bucketMb: 283, earnedTodayMb: 233, profile: 'FREE_1M', esim: { state: 'ready' }, ageCheck: { state: 'done', triesLeft: 2 }, polls: { strikesLeft: 3 }, surveys: { on: false, off: null, owedMb: 0, companies: [] } };
+  const status = { memberId: 'mem_1', bucketMb: 283, earnedTodayMb: 233, profile: 'FREE_1M', esim: { state: 'ready' }, ageCheck: { state: 'done', triesLeft: 2 }, googleAds: { on: false, allowed: true }, polls: { strikesLeft: 3 }, surveys: { on: false, off: null, owedMb: 0, companies: [] } };
 
   it("are shown again when they are this member's and complete", () => {
     assert.equal(readSavedStatus(JSON.stringify(status), 'mem_1')?.bucketMb, 283);

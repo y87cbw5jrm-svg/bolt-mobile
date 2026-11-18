@@ -107,7 +107,7 @@ export default function Home() {
   const direct = status?.rewardMbPerMessage ?? 0;
   // Ads from Google only for members who turned them on (Account).
   const adNetworkHasAds = direct === 0 && adsAvailable() && (status?.adRewardMb ?? 0) > 0;
-  const useAdNetwork = adNetworkHasAds && status?.googleAds.on === true;
+  const useAdNetwork = adNetworkHasAds && status?.googleAds?.on === true;
   const reward = useAdNetwork ? (status?.adRewardMb ?? 0) : direct;
 
   return (
@@ -300,7 +300,7 @@ export default function Home() {
             {status.messagesLeftToday > 0 ? t.home.messagesLeft(status.messagesLeftToday) : t.home.capReached}
           </Txt>
           {adNote ? <Notice>{adNote}</Notice> : null}
-          {adNetworkHasAds && !status.googleAds.on && status.googleAds.allowed ? (
+          {adNetworkHasAds && status.googleAds && !status.googleAds.on && status.googleAds.allowed ? (
             <Notice>
               <Txt variant="small">{t.home.googleAdsHint}</Txt>
               <Pressable accessibilityRole="link" hitSlop={8} onPress={() => router.push('/account')}>

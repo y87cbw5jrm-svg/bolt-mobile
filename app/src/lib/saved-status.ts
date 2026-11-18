@@ -14,6 +14,7 @@ export function readSavedStatus(raw: string | null, memberId: string): MemberSta
       typeof saved.profile === 'string' &&
       typeof saved.esim === 'object' &&
       typeof saved.ageCheck === 'object' &&
+      typeof saved.googleAds === 'object' &&
       typeof saved.polls === 'object' &&
       (saved.surveys === null || Array.isArray(saved.surveys?.companies));
     return sound ? (saved as MemberStatus) : null;
