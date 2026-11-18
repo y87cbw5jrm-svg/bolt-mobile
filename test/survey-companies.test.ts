@@ -30,7 +30,11 @@ type H = ReturnType<typeof harness>;
 type Auth = Record<string, string>;
 
 const me = async (h: H, auth: Auth) => (await h.app.inject({ method: 'GET', url: '/v1/me', headers: auth })).json();
-const open = (h: H, auth: Auth, company: string) => h.app.inject({ method: 'POST', url: `/v1/me/surveys/${company}`, headers: auth });
+/** Say yes to a company (after reading who it is), then open its surveys. */
+const open = async (h: H, auth: Auth, company: string) => {
+  await h.app.inject({ method: 'POST', url: `/v1/me/surveys/${company}/opt-in`, headers: auth });
+  return h.app.inject({ method: 'POST', url: `/v1/me/surveys/${company}`, headers: auth });
+};
 async function wall(h: H, auth: Auth, company: string) {
   const res = await open(h, auth, company);
   assert.equal(res.statusCode, 200, res.body);
@@ -70,7 +74,7 @@ describe('survey companies: who sees which', () => {
     assert.deepEqual(await companies(h, sixteen.auth), ['bitlabs', 'tapresearch', 'ayet']);
     assert.deepEqual(await companies(h, seventeen.auth), ['bitlabs', 'tapresearch', 'ayet'], 'TheoremReach, inBrain and Prime Surveys: adults only');
     assert.deepEqual(await companies(h, adult.auth), ['bitlabs', 'tapresearch', 'theoremreach', 'inbrain', 'ayet', 'primeearn']);
-    assert.deepEqual((await me(h, adult.auth)).surveys.companies[3], { id: 'inbrain', name: 'inBrain' });
+    assert.deepEqual((await me(h, adult.auth)).surveys.companies[3], { id: 'inbrain', name: 'inBrain', optedIn: false, seat: 'United States' });
 
     // The server enforces it, not only the app.
     for (const company of SURVEY_PROVIDERS) assert.equal((await open(h, fifteen.auth, company)).statusCode, 403, company);

@@ -56,6 +56,12 @@ const en = {
   account: {
     title: 'Account',
     languageTitle: 'Language',
+    googleAdsTitle: 'Ads from Google',
+    googleAdsBody:
+      "Off unless you turn them on. With them on, you can also watch ads Google picks, for extra data. Google then sees your phone's internet address and model, and on Android its advertising ID. BOLT tells Google nothing about you, except whether to treat you as a child, teen or adult, as the law requires.",
+    googleAdsOn: 'On',
+    googleAdsOff: 'Off',
+    googleAdsParentNo: "Your parent hasn't allowed ads from Google. They can change that on the parent page.",
     supportTitle: 'Need help?',
     supportHint: "Give BOLT this code. It's all we need to find your account: BOLT has no name, phone number or email of yours.",
     languagePhone: 'Same as phone',
@@ -189,6 +195,8 @@ const en = {
     androidAdId:
       "These ads come from Google. On Android, Google can see your phone's advertising ID and uses it to count ads and stop fraud. You can delete it: Settings → Google → Ads → Delete advertising ID.",
     adSettings: 'Open ad settings',
+    googleAdsHint: 'No videos from BOLT\'s sponsors right now. Want ads from Google too? You can turn them on in Account.',
+    googleAdsOpen: 'Go to Account',
     surveysTitle: 'Surveys',
     surveysIntro: 'Longer questionnaires from survey companies. Each finished survey gives data.',
     surveysCta: (companies: number) => (companies === 1 ? 'See surveys' : `See surveys · ${companies} companies`),
@@ -200,6 +208,12 @@ const en = {
     surveysPay:
       'You get data for what each survey pays BOLT, after BOLT\'s share. Answer honestly: data from rejected surveys is paid back from your next data, and after 3 rejected surveys they stop for you.',
     surveysFrom: (company: string) => `Surveys from ${company}`,
+    surveysSeat: (seat: string) => `Based in ${seat}.`,
+    surveysSees: "It sees your phone's internet address and browser, and asks its own questions. BOLT only gives it a random number.",
+    surveysOutsideEu: 'Your answers go to the United States, outside the EU.',
+    surveysOptIn: (company: string) => `Yes, use ${company}`,
+    surveysOptOut: (company: string) => `Stop with ${company}`,
+    surveysOptOutNote: 'BOLT then asks it to delete what it holds about you.',
     surveysOff: 'Turn surveys off',
     surveysOffNote: 'BOLT then asks every survey company you opened to delete what it holds about you.',
     surveysDone: 'Data from a finished survey arrives a moment after you finish.',
@@ -343,6 +357,12 @@ const nl: Copy = {
   account: {
     title: 'Account',
     languageTitle: 'Taal',
+    googleAdsTitle: 'Advertenties van Google',
+    googleAdsBody:
+      'Staan uit, tenzij je ze aanzet. Staan ze aan, dan kun je ook advertenties bekijken die Google kiest, voor extra data. Google ziet dan het internetadres en het type van je telefoon, en op Android de advertentie-ID. BOLT vertelt Google niets over jou, alleen of Google je als kind, tiener of volwassene moet behandelen, zoals de wet vraagt.',
+    googleAdsOn: 'Aan',
+    googleAdsOff: 'Uit',
+    googleAdsParentNo: 'Je ouder heeft advertenties van Google niet toegestaan. Dat kan je ouder veranderen op de ouderpagina.',
     supportTitle: 'Hulp nodig?',
     supportHint: 'Geef BOLT deze code. Meer hebben we niet nodig om je account te vinden: BOLT heeft geen naam, telefoonnummer of e-mailadres van je.',
     languagePhone: 'Taal van je telefoon',
@@ -480,6 +500,8 @@ const nl: Copy = {
     androidAdId:
       'Deze advertenties komen van Google. Op Android kan Google de advertentie-ID van je telefoon zien en gebruikt die om advertenties te tellen en fraude tegen te gaan. Je kunt die ID verwijderen via Instellingen → Google → Advertenties → Advertentie-ID verwijderen.',
     adSettings: 'Advertentie-instellingen openen',
+    googleAdsHint: "Er zijn nu geen video's van BOLT-sponsors. Wil je ook advertenties van Google? Die kun je aanzetten bij Account.",
+    googleAdsOpen: 'Naar Account',
     surveysTitle: 'Enquêtes',
     surveysIntro: 'Langere vragenlijsten van onderzoeksbureaus. Voor elke enquête die je afmaakt, krijg je data.',
     surveysCta: (companies: number) => (companies === 1 ? 'Bekijk enquêtes' : `Bekijk enquêtes · ${companies} bureaus`),
@@ -491,6 +513,12 @@ const nl: Copy = {
     surveysPay:
       'Hoeveel data je krijgt, hangt af van wat de enquête BOLT oplevert, na aftrek van het deel voor BOLT. Antwoord eerlijk: wordt een enquête afgekeurd, dan wordt die data verrekend met je volgende data. Na 3 afgekeurde enquêtes kun je geen enquêtes meer doen.',
     surveysFrom: (company: string) => `Enquêtes van ${company}`,
+    surveysSeat: (seat: string) => `Gevestigd in ${seat}.`,
+    surveysSees: 'Ziet het internetadres en de browser van je telefoon, en stelt eigen vragen. BOLT geeft alleen een willekeurig nummer door.',
+    surveysOutsideEu: 'Je antwoorden gaan naar de Verenigde Staten, buiten de EU.',
+    surveysOptIn: (company: string) => `Ja, meedoen met ${company}`,
+    surveysOptOut: (company: string) => `Stoppen met ${company}`,
+    surveysOptOutNote: 'BOLT vraagt het bureau dan om je gegevens te wissen.',
     surveysOff: 'Enquêtes uitzetten',
     surveysOffNote: 'BOLT vraagt dan elk bureau dat je hebt gebruikt om je gegevens te wissen.',
     surveysDone: 'Je krijgt de data kort nadat je de enquête hebt afgerond.',

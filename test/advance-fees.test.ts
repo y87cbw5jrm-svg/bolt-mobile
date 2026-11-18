@@ -13,6 +13,7 @@ describe('the fee for getting money early is a cost, not BOLT', () => {
     // A 5% fee to get BitLabs' money early: $1.00 counts as €0.80, of which BOLT receives €0.76.
     const h = harness({ bitlabs: BITLABS, advanceFeePercent: fees({ surveys: 5 }) });
     const m = await h.join(20);
+    await h.app.inject({ method: 'POST', url: '/v1/me/surveys/bitlabs/opt-in', headers: m.auth });
     const uid = new URL((await h.app.inject({ method: 'POST', url: '/v1/me/surveys/bitlabs', headers: m.auth })).json().url).searchParams.get('uid')!;
     const signed = signBitlabsUrl(`${h.config.publicBaseUrl}/v1/rewards/bitlabs?${new URLSearchParams({ uid, tx: 'tx-1', usd: '1.00' })}`, BITLABS.appSecret);
     const res = await h.app.inject({ method: 'GET', url: signed.slice(h.config.publicBaseUrl.length) });

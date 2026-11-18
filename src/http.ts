@@ -185,11 +185,23 @@ export function buildApp(
             type: 'object',
             required: ['childBirthDate'],
             additionalProperties: false,
-            properties: { childBirthDate: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' } },
+            properties: { childBirthDate: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' }, googleAds: { type: 'boolean' } },
           },
         },
       },
-      async (req) => bolt.parentConsent(parentToken(req), (req.body as { childBirthDate: string }).childBirthDate),
+      async (req) => {
+        const body = req.body as { childBirthDate: string; googleAds?: boolean };
+        return bolt.parentConsent(parentToken(req), body.childBirthDate, body.googleAds ?? false);
+      },
+    );
+    // After agreeing: whether the child may turn on ads from Google.
+    app.post(
+      '/v1/parent/google-ads',
+      {
+        config: { rateLimit: LIMITS.parentPage },
+        schema: { body: { type: 'object', required: ['allow'], additionalProperties: false, properties: { allow: { type: 'boolean' } } } },
+      },
+      async (req) => bolt.parentGoogleAds(parentToken(req), (req.body as { allow: boolean }).allow),
     );
     // Withdrawing consent deletes the account: the line ends and personal data is erased, as when the member deletes it.
     app.post(
@@ -465,7 +477,24 @@ export function buildApp(
     return bolt.openSurveys(member(req), provider);
   });
 
+  // Each survey company separately: the member says yes to it (after the app shows who it is and what it sees), or
+  // stops with it (it's asked to delete what it holds).
+  const surveyCompany = (req: FastifyRequest) => {
+    const { provider } = req.params as { provider: string };
+    if (!isSurveyProvider(provider)) throw new BoltError('not_found', 404, 'No such survey company.');
+    return provider;
+  };
+  app.post('/v1/me/surveys/:provider/opt-in', async (req) => bolt.optInSurveys(member(req), surveyCompany(req)));
+  app.delete('/v1/me/surveys/:provider', async (req) => bolt.optOutSurveys(member(req), surveyCompany(req)));
+
   app.delete('/v1/me/surveys', async (req) => bolt.closeSurveys(member(req)));
+
+  // Ads from Google (AdMob): off until the member turns them on. Under 16 a parent has to allow them first.
+  app.put(
+    '/v1/me/google-ads',
+    { schema: { body: { type: 'object', required: ['on'], additionalProperties: false, properties: { on: { type: 'boolean' } } } } },
+    async (req) => bolt.setGoogleAds(member(req), (req.body as { on: boolean }).on),
+  );
 
   // A one-time ticket for the next AdMob ad: the app passes it to Google instead of the member id.
   app.post('/v1/me/ad-ticket', async (req, reply) => reply.status(201).send(bolt.newAdTicket(member(req))));

@@ -147,7 +147,18 @@ export interface MemberStatus {
    * were taken back, 'network' while a survey company bans them. owedMb: data from taken-back surveys, paid
    * back from what the member earns next.
    */
-  surveys: { on: boolean; off: 'reversals' | 'network' | null; owedMb: number; companies: { id: SurveyProvider; name: string }[] } | null;
+  surveys: {
+    on: boolean;
+    off: 'reversals' | 'network' | null;
+    owedMb: number;
+    /** optedIn: the member said yes to this company (only then can it be opened). seat: where the company is based. */
+    companies: { id: SurveyProvider; name: string; optedIn: boolean; seat: string }[];
+  } | null;
+  /**
+   * Ads from Google (AdMob): off unless the member opted in. allowed: under 16 only if a parent allowed it on the
+   * parent page; from 16 always.
+   */
+  googleAds: { on: boolean; allowed: boolean };
   isMinor: boolean;
   /** Under 16: whether a parent has agreed yet ('needed' until they have). null from 16. */
   parentConsent: 'needed' | 'given' | null;
@@ -196,6 +207,8 @@ interface StoredMember {
   line_warned_at: string | null;
   line_closed_at: string | null;
   parent_consent_at: string | null;
+  google_ads_at: string | null;
+  parent_google_ads: number;
   age_checked_at: string | null;
   age_check_idx: string | null;
   parent_checked_at: string | null;
@@ -231,6 +244,8 @@ interface MemberRow {
   line_warned_at: string | null;
   line_closed_at: string | null;
   parent_consent_at: string | null;
+  google_ads_at: string | null;
+  parent_google_ads: number;
   age_checked_at: string | null;
   age_check_idx: string | null;
   parent_checked_at: string | null;
@@ -470,6 +485,7 @@ export class Bolt {
       // Whether the eSIM is paid (by the parent, or earlier by the member): then only the bank check is left.
       paid: this.config.esimPriceCents === 0 || this.hasPaidOrder(m.id),
       ageCheckTriesLeft: this.ageCheckTriesLeft(m.id),
+      googleAdsAllowed: m.parent_google_ads === 1,
       minAge: this.config.minAge,
       parentMinAge: this.config.parentMinAge,
       esimPriceCents: this.config.esimPriceCents,
@@ -490,6 +506,7 @@ export class Bolt {
   async parentConsent(
     token: string,
     childBirthDate: string,
+    allowGoogleAds = false,
   ): Promise<{ checkoutUrl: string | null; ageCheckUrl: string | null; childDecides: boolean }> {
     const m = this.member(this.memberForParentToken(token));
     if (m.parent_consent_at) throw new BoltError('consent_given', 409, 'You have already agreed.');
@@ -509,7 +526,22 @@ export class Bolt {
       const { checkoutUrl } = await this.createEsimOrder(m, hashToken(token));
       return { checkoutUrl, ageCheckUrl: null, childDecides: false };
     }
-    return { checkoutUrl: null, ageCheckUrl: await this.startAgeCheck(m.id, 'parent', hashToken(token), childBirthDate), childDecides: false };
+    return {
+      checkoutUrl: null,
+      ageCheckUrl: await this.startAgeCheck(m.id, 'parent', hashToken(token), childBirthDate, allowGoogleAds),
+      childDecides: false,
+    };
+  }
+
+  /** After agreeing, the parent allows ads from Google for the child, or stops allowing them (which turns them off). */
+  parentGoogleAds(token: string, allow: boolean) {
+    const m = this.member(this.memberForParentToken(token));
+    if (!m.parent_consent_at) throw new BoltError('consent_needed', 409, 'Agree first; then you can choose about ads from Google.');
+    this.db
+      .prepare('UPDATE members SET parent_google_ads = ?, google_ads_at = CASE WHEN ? = 1 THEN google_ads_at ELSE NULL END WHERE id = ?')
+      .run(allow ? 1 : 0, allow ? 1 : 0, m.id);
+    this.logEvent(m.id, allow ? 'parent.google_ads_allowed' : 'parent.google_ads_stopped', {});
+    return this.parentPage(token);
   }
 
   /**
@@ -695,7 +727,13 @@ export class Bolt {
   }
 
   /** Start a bank check: a single-use state, nonce and PKCE verifier, kept until the bank sends the person back. */
-  private async startAgeCheck(memberId: string, purpose: AgeCheckPurpose, parentTokenHash: string | null, childBirthDate: string | null = null): Promise<string> {
+  private async startAgeCheck(
+    memberId: string,
+    purpose: AgeCheckPurpose,
+    parentTokenHash: string | null,
+    childBirthDate: string | null = null,
+    allowGoogleAds = false,
+  ): Promise<string> {
     if (this.ageCheckTriesLeft(memberId) <= 0) {
       throw new BoltError('age_check_limit', 429, 'No more bank checks can be started for this account. Contact BOLT support.');
     }
@@ -710,7 +748,7 @@ export class Bolt {
     }
     this.db
       .prepare(
-        'INSERT INTO age_checks (id, member_id, purpose, state_hash, nonce, verifier_enc, parent_token_hash, child_birth_date_enc, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        'INSERT INTO age_checks (id, member_id, purpose, state_hash, nonce, verifier_enc, parent_token_hash, child_birth_date_enc, allow_google_ads, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       )
       .run(
         newId('agc'),
@@ -721,6 +759,7 @@ export class Bolt {
         this.vault.seal('age_check_verifier', verifier),
         parentTokenHash,
         this.vault.seal('child_birth_date', childBirthDate),
+        allowGoogleAds ? 1 : 0,
         this.now().toISOString(),
       );
     // Each check costs BOLT, passed or not: the eSIM fee pays for up to ageCheckMaxTries of them.
@@ -744,6 +783,7 @@ export class Bolt {
           verifier_enc: string | null;
           parent_token_hash: string | null;
           child_birth_date_enc: string | null;
+          allow_google_ads: number;
           created_at: string;
           finished_at: string | null;
         }
@@ -786,7 +826,14 @@ export class Bolt {
     const outcome =
       row.purpose === 'member'
         ? await this.applyMemberAgeCheck(m, result, identity)
-        : await this.applyParentAgeCheck(m, result, identity, row.parent_token_hash, this.vault.open('child_birth_date', row.child_birth_date_enc));
+        : await this.applyParentAgeCheck(
+            m,
+            result,
+            identity,
+            row.parent_token_hash,
+            this.vault.open('child_birth_date', row.child_birth_date_enc),
+            row.allow_google_ads === 1,
+          );
     return finish(outcome);
   }
 
@@ -834,6 +881,7 @@ export class Bolt {
     identity: string,
     tokenHash: string | null,
     childBirthDate: string | null,
+    allowGoogleAds: boolean,
   ): Promise<AgeCheckOutcome> {
     // The member's own bank identity can't be their parent too.
     if (ageOn(result.birthDate, this.today()) < this.config.parentMinAge || identity === m.age_check_idx) return 'parent_too_young';
@@ -851,8 +899,8 @@ export class Bolt {
     // 16 or over: the child decides, and proves their age with their own bank.
     if (childAge >= DIGITAL_CONSENT_AGE) return 'child_decides';
     this.db
-      .prepare('UPDATE members SET parent_checked_at = ?, parent_check_idx = ? WHERE id = ?')
-      .run(this.now().toISOString(), this.parentIdentity(m.id, result.subject), m.id);
+      .prepare('UPDATE members SET parent_checked_at = ?, parent_check_idx = ?, parent_google_ads = ? WHERE id = ?')
+      .run(this.now().toISOString(), this.parentIdentity(m.id, result.subject), allowGoogleAds ? 1 : 0, m.id);
     if (this.maybeRecordParentConsent(m.id, tokenHash)) await this.reconcile(m.id);
     return 'ok';
   }
@@ -1001,7 +1049,8 @@ export class Bolt {
     const premium = profile === 'PREMIUM_MAX';
     const hasSim = m.sim_id !== null;
     const week = this.activeSponsoredWeek(memberId);
-    const surveyCompanies = this.surveyCompaniesFor(m).map((id) => ({ id, name: SURVEY_COMPANIES[id].name }));
+    const optedIn = this.surveyOptIns(memberId);
+    const surveyCompanies = this.surveyCompaniesFor(m).map((id) => ({ id, name: SURVEY_COMPANIES[id].name, optedIn: optedIn.has(id), seat: SURVEY_COMPANIES[id].seat }));
     return {
       memberId,
       esim: {
@@ -1033,6 +1082,7 @@ export class Bolt {
       replacement: this.waitingReplacement(memberId),
       sponsoredWeek: week ? { sponsor: week.sponsor, endsAt: week.endsAt, banner: week.banner } : null,
       surveys: surveyCompanies.length > 0 ? { on: m.surveys_on_at !== null, off: m.surveys_off, owedMb: m.survey_owed_mb, companies: surveyCompanies } : null,
+      googleAds: { on: this.googleAdsOn(m), allowed: this.googleAdsAllowed(m) },
       isMinor: ageOn(m.birth_date, this.today()) < ADULT_AGE,
       parentConsent: this.needsParent(m) ? (m.parent_consent_at ? 'given' : 'needed') : null,
       adAge: adAgeOf(ageOn(m.birth_date, this.today())),
@@ -1470,7 +1520,10 @@ export class Bolt {
    */
   newAdTicket(memberId: string): { ticket: string; expiresAt: string } {
     // No ads before the eSIM: there's no line to put data on, and under 16 it means a parent hasn't agreed yet.
-    if (!this.member(memberId).sim_id) throw new BoltError('no_esim', 409, 'Your eSIM is not ready yet.');
+    const m = this.member(memberId);
+    if (!m.sim_id) throw new BoltError('no_esim', 409, 'Your eSIM is not ready yet.');
+    // Google sees the phone (its internet address and model) when it shows an ad: only for members who opted in.
+    if (!this.googleAdsOn(m)) throw new BoltError('google_ads_off', 409, 'Ads from Google are off. You can turn them on in Account.');
     const now = this.now();
     const recent = (
       this.db.prepare('SELECT COUNT(*) AS n FROM ad_tickets WHERE member_id = ? AND created_at > ?').get(memberId, new Date(now.getTime() - AD_TICKET_TTL_MS).toISOString()) as {
@@ -1481,6 +1534,26 @@ export class Bolt {
     const ticket = `adt_${newToken()}`;
     this.db.prepare('INSERT INTO ad_tickets (ticket_hash, member_id, created_at) VALUES (?, ?, ?)').run(hashToken(ticket), memberId, now.toISOString());
     return { ticket, expiresAt: new Date(now.getTime() + AD_TICKET_TTL_MS).toISOString() };
+  }
+
+  /** Under 16 a parent decides whether ads from Google are allowed; from 16 the member does. */
+  private googleAdsAllowed(m: MemberRow): boolean {
+    return !this.needsParent(m) || m.parent_google_ads === 1;
+  }
+
+  private googleAdsOn(m: MemberRow): boolean {
+    return m.google_ads_at !== null && this.googleAdsAllowed(m);
+  }
+
+  /** The member turns ads from Google on or off. On needs a parent's permission under 16. */
+  setGoogleAds(memberId: string, on: boolean): MemberStatus {
+    const m = this.member(memberId);
+    if (on && !this.googleAdsAllowed(m)) {
+      throw new BoltError('parent_not_allowed', 403, "Your parent hasn't allowed ads from Google. They can change that on the parent page.");
+    }
+    this.db.prepare('UPDATE members SET google_ads_at = ? WHERE id = ?').run(on ? (m.google_ads_at ?? this.now().toISOString()) : null, memberId);
+    this.logEvent(memberId, on ? 'google_ads.on' : 'google_ads.off', {});
+    return this.status(memberId);
   }
 
   /** The member an AdMob callback is for. A ticket counts for one ad: Google's retries of that same ad are let through as duplicates. */
@@ -1563,13 +1636,40 @@ export class Bolt {
     throw new BoltError('surveys_unavailable', 403, 'These surveys are not available.');
   }
 
+  private surveyOptIns(memberId: string): Set<string> {
+    return new Set((this.db.prepare('SELECT provider FROM survey_optins WHERE member_id = ?').all(memberId) as { provider: string }[]).map((r) => r.provider));
+  }
+
   /**
-   * Open one company's surveys (the app showed who runs them first): turns surveys on and returns the link to
-   * that company's survey wall. Safe to repeat: the member keeps the same random id for a company until they
-   * turn surveys off. Each company gets a different id, so they can't link the member between them.
+   * The member opts in to one survey company, after the app showed who it is, where it's based and what it sees.
+   * Each company separately: only those the member said yes to can be opened.
    */
-  openSurveys(memberId: string, provider: SurveyProvider): { url: string } {
+  optInSurveys(memberId: string, provider: SurveyProvider): MemberStatus {
     const m = this.member(memberId);
+    this.checkSurveysOpen(m, provider);
+    const now = this.now().toISOString();
+    transaction(this.db, () => {
+      const added = this.db.prepare('INSERT OR IGNORE INTO survey_optins (member_id, provider, opted_in_at) VALUES (?, ?, ?)').run(memberId, provider, now).changes;
+      if (Number(added) === 1) this.logEvent(memberId, 'surveys.opt_in', { company: provider });
+      if (m.surveys_on_at === null) this.db.prepare('UPDATE members SET surveys_on_at = ? WHERE id = ?').run(now, memberId);
+    });
+    return this.status(memberId);
+  }
+
+  /** The member opts out of one survey company: it's asked to delete what it holds, and can't be opened again until they opt in. */
+  async optOutSurveys(memberId: string, provider: SurveyProvider): Promise<MemberStatus> {
+    const now = this.now().toISOString();
+    transaction(this.db, () => {
+      this.db.prepare('DELETE FROM survey_optins WHERE member_id = ? AND provider = ?').run(memberId, provider);
+      this.db.prepare('UPDATE survey_ids SET forget_at = ? WHERE member_id = ? AND provider = ? AND forget_at IS NULL').run(now, memberId, provider);
+      if (this.surveyOptIns(memberId).size === 0) this.db.prepare('UPDATE members SET surveys_on_at = NULL WHERE id = ?').run(memberId);
+      this.logEvent(memberId, 'surveys.opt_out', { company: provider });
+    });
+    await this.forgetSurveyIds();
+    return this.status(memberId);
+  }
+
+  private checkSurveysOpen(m: MemberRow, provider: SurveyProvider) {
     if (!this.surveyCompaniesFor(m).includes(provider)) {
       const minAge = this.config.surveyCompanyMinAge[provider];
       throw new BoltError('surveys_unavailable', 403, `${SURVEY_COMPANIES[provider].name} surveys are for members aged ${minAge} and over.`);
@@ -1577,6 +1677,19 @@ export class Bolt {
     if (!m.sim_id) throw new BoltError('no_esim', 409, 'Get your eSIM first: surveys pay in data.');
     if (m.surveys_off === 'reversals') throw new BoltError('surveys_off', 403, 'Surveys are off for you: too many of your answers were rejected.');
     if (m.surveys_off === 'network') throw new BoltError('surveys_off', 403, "The survey company has paused surveys for you. Ask BOLT's support if you think that's wrong.");
+  }
+
+  /**
+   * Open one company's surveys (the app showed who runs them first): turns surveys on and returns the link to
+   * that company's survey wall. Safe to repeat: the member keeps the same random id for a company until they
+   * turn surveys off. Each company gets a different id, so they can't link the member between them.
+   */
+  openSurveys(memberId: string, provider: SurveyProvider): { url: string } {
+    const m = this.member(memberId);
+    this.checkSurveysOpen(m, provider);
+    if (!this.surveyOptIns(memberId).has(provider)) {
+      throw new BoltError('survey_opt_in_required', 409, `Say yes to ${SURVEY_COMPANIES[provider].name} first: the app shows who it is and what it sees.`);
+    }
     const now = this.now().toISOString();
     const uid = transaction(this.db, () => {
       const current = this.db
@@ -1602,6 +1715,7 @@ export class Bolt {
     const now = this.now().toISOString();
     transaction(this.db, () => {
       this.db.prepare('UPDATE members SET surveys_on_at = NULL WHERE id = ?').run(memberId);
+      this.db.prepare('DELETE FROM survey_optins WHERE member_id = ?').run(memberId);
       this.db.prepare('UPDATE survey_ids SET forget_at = ? WHERE member_id = ? AND forget_at IS NULL').run(now, memberId);
       if (m.surveys_on_at) this.logEvent(memberId, 'surveys.off', {});
     });
@@ -2555,6 +2669,8 @@ export class Bolt {
       line_warned_at: row.line_warned_at,
       line_closed_at: row.line_closed_at,
       parent_consent_at: row.parent_consent_at,
+      google_ads_at: row.google_ads_at,
+      parent_google_ads: row.parent_google_ads,
       age_checked_at: row.age_checked_at,
       age_check_idx: row.age_check_idx,
       parent_checked_at: row.parent_checked_at,

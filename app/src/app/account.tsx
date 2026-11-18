@@ -25,6 +25,15 @@ export default function Account() {
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
 
+  /** Turn ads from Google on or off. */
+  async function changeGoogleAds(on: boolean) {
+    try {
+      setStatus(await api.setGoogleAds(on));
+    } catch {
+      // The switch shows the server's state again on the next refresh.
+    }
+  }
+
   if (!session) return <Redirect href="/welcome" />;
 
   async function addPasskey() {
@@ -157,6 +166,31 @@ export default function Account() {
           <Button label={t.account.turnOnNotifications} kind="ghost" onPress={turnOnNotifications} loading={busy === 'notify'} disabled={busy !== null} />
         ) : null}
       </Card>
+
+      {status ? (
+        // Ads from Google: off unless the member turns them on (under 16 only if a parent allowed them).
+        <Card>
+          <Txt variant="label" tone="muted">
+            {t.account.googleAdsTitle}
+          </Txt>
+          <Txt variant="small">{t.account.googleAdsBody}</Txt>
+          {status.googleAds.allowed ? (
+            <Chips
+              label={t.account.googleAdsTitle}
+              options={[
+                { value: 'off', label: t.account.googleAdsOff },
+                { value: 'on', label: t.account.googleAdsOn },
+              ]}
+              value={status.googleAds.on ? 'on' : 'off'}
+              onChange={(v: 'on' | 'off') => void changeGoogleAds(v === 'on')}
+            />
+          ) : (
+            <Txt variant="small" tone="muted">
+              {t.account.googleAdsParentNo}
+            </Txt>
+          )}
+        </Card>
+      ) : null}
 
       {status ? (
         <Card>

@@ -255,6 +255,8 @@ export function harness(overrides: Partial<Config> = {}, opts: { mollie?: boolea
 
   /** The one-time ticket the app gives AdMob for the next ad (Google sends it back as user_id). */
   async function adTicket(auth: Record<string, string>): Promise<string> {
+    // The member opted in to ads from Google (they're off until then).
+    await app.inject({ method: 'PUT', url: '/v1/me/google-ads', headers: auth, payload: { on: true } });
     const res = await app.inject({ method: 'POST', url: '/v1/me/ad-ticket', headers: auth });
     if (res.statusCode !== 201) throw new Error(`ad ticket refused: ${res.statusCode} ${res.body}`);
     return (res.json() as { ticket: string }).ticket;

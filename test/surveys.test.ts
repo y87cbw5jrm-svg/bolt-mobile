@@ -18,6 +18,8 @@ const paid = (h: H, uid: string, tx: string, usd: string, more: Record<string, s
 const takenBack = (h: H, uid: string, tx: string, usd: string, ref: string) => bitlabs(h, '/v1/rewards/bitlabs', { uid, tx, usd, type: 'RECONCILIATION', ref });
 
 async function openSurveys(h: H, auth: Record<string, string>) {
+  // The member says yes to BitLabs first (after the app showed who it is and what it sees).
+  await h.app.inject({ method: 'POST', url: '/v1/me/surveys/bitlabs/opt-in', headers: auth });
   const res = await h.app.inject({ method: 'POST', url: '/v1/me/surveys/bitlabs', headers: auth });
   assert.equal(res.statusCode, 200, res.body);
   const url = new URL(res.json().url as string);
@@ -37,7 +39,12 @@ describe('rewarded surveys (BitLabs)', () => {
     assert.equal((await me(h, young.auth)).surveys, null);
     assert.equal((await h.app.inject({ method: 'POST', url: '/v1/me/surveys/bitlabs', headers: young.auth })).json().error, 'surveys_unavailable');
     const sixteen = await h.join(16);
-    assert.deepEqual((await me(h, sixteen.auth)).surveys, { on: false, off: null, owedMb: 0, companies: [{ id: 'bitlabs', name: 'BitLabs' }] });
+    assert.deepEqual((await me(h, sixteen.auth)).surveys, {
+      on: false,
+      off: null,
+      owedMb: 0,
+      companies: [{ id: 'bitlabs', name: 'BitLabs', optedIn: false, seat: 'Germany (BitBurst GmbH), owned by Prodege (United States)' }],
+    });
 
     assert.throws(() => loadConfig({ SURVEY_MIN_AGE: '15' }), /below 16/);
     assert.throws(() => loadConfig({ BITLABS_APP_TOKEN: 'x' }), /together/);

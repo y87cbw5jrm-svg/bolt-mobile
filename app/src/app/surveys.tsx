@@ -7,6 +7,17 @@ import { formatList, formatMb } from '../lib/format';
 import { useLowData } from '../lib/lowdata';
 import { useSession } from '../lib/session';
 
+/** Where a survey company is based, in the app's language. */
+function seatIn(seat: string, lang: 'en' | 'nl'): string {
+  const words: [RegExp, string, string][] = [
+    [/United States/g, 'the United States', 'de Verenigde Staten'],
+    [/Germany/g, 'Germany', 'Duitsland'],
+    [/Sweden/g, 'Sweden', 'Zweden'],
+    [/owned by/g, 'owned by', 'eigendom van'],
+  ];
+  return words.reduce((s, [re, en, nl]) => s.replace(re, lang === 'nl' ? nl : en), seat);
+}
+
 /** How often, and how long apart, the app looks for a survey's data after the member comes back from it. */
 const CHECKS = 5;
 const CHECK_EVERY_MS = 3000;
@@ -52,6 +63,19 @@ export default function Surveys() {
     }
   }
 
+  /** Say yes to one company, or stop with it (BOLT then asks it to delete what it holds). */
+  async function choose(company: string, yes: boolean) {
+    setBusy(company);
+    setNote(null);
+    try {
+      setStatus(yes ? await api.optInSurveys(company) : await api.optOutSurveys(company));
+    } catch {
+      setNote(t.common.genericError);
+    } finally {
+      setBusy(null);
+    }
+  }
+
   async function turnOff() {
     setBusy('off');
     setNote(null);
@@ -87,20 +111,51 @@ export default function Surveys() {
           <Txt variant="small" tone="muted">
             {t.home.surveysPay}
           </Txt>
-          {lowData ? (
-            <Notice>{t.home.surveysLowData}</Notice>
-          ) : (
-            surveys.companies.map((company) => (
-              <Button
-                key={company.id}
-                label={t.home.surveysFrom(company.name)}
-                kind="volt"
-                loading={busy === company.id}
-                disabled={!status?.esim.activationCode || busy !== null}
-                onPress={() => void open(company.id)}
-              />
-            ))
-          )}
+          {lowData ? <Notice>{t.home.surveysLowData}</Notice> : null}
+          {/* One card per company: who it is, where it's based, what it sees. Only a yes opens it. */}
+          {surveys.companies.map((company) => (
+            <Card key={company.id}>
+              <Txt variant="bodyStrong">{company.name}</Txt>
+              <Txt variant="small" tone="muted">
+                {[
+                  t.home.surveysSeat(seatIn(company.seat, lang)),
+                  t.home.surveysSees,
+                  company.seat.startsWith('United States') ? t.home.surveysOutsideEu : null,
+                ]
+                  .filter(Boolean)
+                  .join(' ')}
+              </Txt>
+              {company.optedIn ? (
+                <>
+                  {!lowData ? (
+                    <Button
+                      label={t.home.surveysFrom(company.name)}
+                      kind="volt"
+                      loading={busy === company.id}
+                      disabled={!status?.esim.activationCode || busy !== null}
+                      onPress={() => void open(company.id)}
+                    />
+                  ) : null}
+                  <Pressable accessibilityRole="button" hitSlop={8} disabled={busy !== null} onPress={() => void choose(company.id, false)} style={{ gap: 2 }}>
+                    <Txt variant="small" style={{ textDecorationLine: 'underline' }}>
+                      {t.home.surveysOptOut(company.name)}
+                    </Txt>
+                    <Txt variant="small" tone="muted">
+                      {t.home.surveysOptOutNote}
+                    </Txt>
+                  </Pressable>
+                </>
+              ) : (
+                <Button
+                  label={t.home.surveysOptIn(company.name)}
+                  kind="ghost"
+                  loading={busy === company.id}
+                  disabled={!status?.esim.activationCode || busy !== null}
+                  onPress={() => void choose(company.id, true)}
+                />
+              )}
+            </Card>
+          ))}
         </>
       ) : null}
 

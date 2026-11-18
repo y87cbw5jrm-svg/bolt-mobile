@@ -59,7 +59,10 @@ export interface MemberStatus {
    * use (it depends on their age). off: 'reversals' after too many were rejected, 'network' while a survey
    * company pauses them. owedMb: data from rejected surveys, paid back first.
    */
-  surveys: { on: boolean; off: 'reversals' | 'network' | null; owedMb: number; companies: { id: string; name: string }[] } | null;
+  /** companies: optedIn = the member said yes to that company (only then can it be opened); seat = where it's based. */
+  surveys: { on: boolean; off: 'reversals' | 'network' | null; owedMb: number; companies: { id: string; name: string; optedIn: boolean; seat: string }[] } | null;
+  /** Ads from Google: off unless the member turned them on. allowed: under 16 only if a parent allowed them. */
+  googleAds: { on: boolean; allowed: boolean };
   /** How ad networks treat this member: under 16 as a child, 16–17 as a teen. */
   adAge: 'child' | 'teen' | 'adult';
   /** Data added to the line today for what the member did: messages, polls, sponsored weeks and surveys. */
@@ -282,6 +285,12 @@ export function createApi(
     openSurveys: (company: string) => call<{ url: string }>('POST', `/v1/me/surveys/${encodeURIComponent(company)}`),
     /** Turn surveys off: every survey company the member used is asked to delete its profile of them. */
     closeSurveys: () => call<MemberStatus>('DELETE', '/v1/me/surveys'),
+    /** Say yes to one survey company, after reading who it is and what it sees. */
+    optInSurveys: (company: string) => call<MemberStatus>('POST', `/v1/me/surveys/${encodeURIComponent(company)}/opt-in`),
+    /** Stop with one survey company: BOLT asks it to delete what it holds. */
+    optOutSurveys: (company: string) => call<MemberStatus>('DELETE', `/v1/me/surveys/${encodeURIComponent(company)}`),
+    /** Turn ads from Google on or off. */
+    setGoogleAds: (on: boolean) => call<MemberStatus>('PUT', '/v1/me/google-ads', { on }),
     offers: () => call<Offer[]>('GET', '/v1/me/offers'),
     /** Starts a view of the brand's message; completing it (completeView) starts the week. */
     claimOffer: (campaignId: string) => call<ViewStart>('POST', `/v1/me/offers/${encodeURIComponent(campaignId)}/claim`),

@@ -116,7 +116,7 @@ There is no "barred" profile in the code. `decideProfile` in `src/core/policy.ts
 
 **Sponsored messages** (`Bolt.startView`, `Bolt.completeView`, `src/verify/admob.ts`)
 - Direct-sold: the server issues the view and a one-time token. Data is credited only if the token matches, the full duration has passed, the view hasn't been used, and it hasn't expired. How much is fixed when the view starts, from the campaign's price (see "The free plan pays for itself"), and the app shows it before the message plays.
-- AdMob: the server-side verification callback is checked against Google's ECDSA keys. The `ad_unit` must be one of BOLT's own: Google signs every publisher's callbacks with the same keys, so a valid signature alone isn't enough.
+- AdMob (ads from Google): only for members who opted in (Account; under 16 a parent allows it first on the parent page). The app starts Google's SDK only when it shows an ad. The server-side verification callback is checked against Google's ECDSA keys. The `ad_unit` must be one of BOLT's own: Google signs every publisher's callbacks with the same keys, so a valid signature alone isn't enough.
 - Every credit is idempotent by transaction id, so replays credit nothing.
 - **Videos play from BOLT's own server, never the sponsor's** (`src/core/video.ts`, `src/gateways/video-fetch.ts`). When staff save a campaign with a video link, BOLT downloads the MP4 once and keeps its own copy (or staff upload the file: *Campaigns* → *Video*); the app only ever gets BOLT's address (`/videos/<campaign>/<hash>`, with range requests for phones), so a sponsor never sees who watched or when. A campaign without its video isn't shown. The download is fenced in: https on the standard port, a host name that resolves only to public internet addresses (checked again on each of at most three redirects), at most 25 MB, MP4 checked by its bytes.
 - A daily cap per member, counted in Amsterdam days.
@@ -188,7 +188,8 @@ Member app (header `Authorization: Bearer <token from signup>`):
 | `POST` | `/v1/me/recovery-code` | A new recovery code; the old one stops working |
 | `PUT` | `/v1/me/push-token` | `{ token, lang? }`: this phone's Expo push token, or `null` to stop notifications |
 | `POST` | `/v1/me/views` | Start a sponsored message. Returns the campaign and a view token |
-| `POST` | `/v1/me/ad-ticket` | A one-time ticket for the next AdMob ad. The app gives it to Google as the reward's user id instead of the member id; it credits one ad and expires after an hour |
+| `PUT` | `/v1/me/google-ads` | `{ on }`: ads from Google (AdMob) on or off. Off until the member turns them on; under 16 only if a parent allowed them (`googleAds` in `GET /v1/me`) |
+| `POST` | `/v1/me/ad-ticket` | Only with ads from Google on. A one-time ticket for the next AdMob ad. The app gives it to Google as the reward's user id instead of the member id; it credits one ad and expires after an hour |
 | `POST` | `/v1/me/views/:viewId/complete` | `{ viewToken }` after the message has played. Credits data, or starts a sponsored week |
 | `GET` | `/v1/me/offers` | Sponsored weeks the member can join now |
 | `GET` | `/v1/me/polls` | Sponsored polls the member can answer now, and how many more today |
@@ -198,6 +199,8 @@ Member app (header `Authorization: Bearer <token from signup>`):
 | `POST` | `/v1/me/premium` | Start premium. Returns a checkout URL and who pays |
 | `DELETE` | `/v1/me/premium` | Cancel premium. It runs to the end of the paid month |
 | `POST` | `/v1/me/surveys/:company` | Open one company's surveys (`bitlabs`, `tapresearch`, `ayet`, `theoremreach`, `inbrain`, `primeearn`): turns surveys on and returns that company's survey wall link, with the member's random id for that company. Refused when the member is too young for it. The companies a member may open are in `surveys.companies` of `GET /v1/me` |
+| `POST` | `/v1/me/surveys/:company/opt-in` | Say yes to one survey company, after the app showed who it is, where it's based and what it sees. Only companies the member said yes to can be opened (`optedIn` in `surveys.companies`) |
+| `DELETE` | `/v1/me/surveys/:company` | Stop with one survey company: it's asked to delete what it holds, and can't be opened until the member says yes again |
 | `DELETE` | `/v1/me/surveys` | Turn surveys off. Every company the member opened is asked to delete its profile of them; turning surveys on again uses new ids |
 | `POST` | `/v1/me/parent-link` | Under 16: a link for a parent (`/parent#<token>`) to share from the app. Refused once a parent paid or agreed, so the parent's link keeps working |
 
@@ -208,6 +211,7 @@ Parent page (header `Authorization: Bearer <token from the parent link>`):
 | `GET` | `/parent` | The page, in Dutch and English |
 | `GET` | `/v1/parent` | The child's age, whether consent is given, whether the eSIM is paid, bank checks left, and the prices. Nothing that identifies the child |
 | `POST` | `/v1/parent/consent` | `{ childBirthDate }`: agree, with the child's date of birth. Returns the next step: the eSIM payment (`checkoutUrl`, iDEAL), or once it's paid, the bank check (`ageCheckUrl`); or `childDecides` when the date makes the child 16 or over. Consent is recorded when both are done |
+| `POST` | `/v1/parent/google-ads` | `{ allow }`: after agreeing, whether the child may turn on ads from Google (also asked, optionally, when agreeing: `googleAds` in `/v1/parent/consent`). Stopping turns them off at once |
 | `POST` | `/v1/parent/withdraw` | `{ confirm: "DELETE" }`: withdraw consent. The account is deleted and the line ends |
 
 Sponsor portal (header `Authorization: Bearer <sponsor token>`), for advertisers:

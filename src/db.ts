@@ -50,6 +50,10 @@ CREATE TABLE IF NOT EXISTS members (
   -- index of the bank identity that did it, so one bank identity verifies one account. parent_checked_at and
   -- parent_check_idx: the same for the parent who agreed (under 16), kept as part of the consent record. The parent's
   -- index is keyed with this child's id, so it differs for every child: nothing here shows who are siblings.
+  -- Ads from Google (AdMob), only after the member opted in (google_ads_at). Under 16 the parent decides first, on the
+  -- parent page (parent_google_ads); the member can still leave it off.
+  google_ads_at        TEXT,
+  parent_google_ads    INTEGER NOT NULL DEFAULT 0,
   age_checked_at       TEXT,
   age_check_idx        TEXT UNIQUE,
   parent_checked_at    TEXT,
@@ -175,6 +179,8 @@ CREATE TABLE IF NOT EXISTS age_checks (
   -- A parent's check: the child's date of birth as the parent gave it (sealed). It replaces the one the child typed
   -- once the parent passes, and is emptied when the check finishes.
   child_birth_date_enc TEXT,
+  -- A parent's check: whether they allow ads from Google for the child (applied once they pass).
+  allow_google_ads  INTEGER NOT NULL DEFAULT 0,
   created_at        TEXT NOT NULL,
   finished_at       TEXT,
   outcome           TEXT
@@ -191,6 +197,15 @@ CREATE TABLE IF NOT EXISTS campaign_videos (
   hash         TEXT NOT NULL,
   source_url   TEXT NOT NULL,
   stored_at    TEXT NOT NULL
+);
+
+-- Survey companies the member opted in to, one by one, after reading who the company is, where it's based and what it
+-- sees. Only those can be opened. Opting out of one asks that company to delete what it holds.
+CREATE TABLE IF NOT EXISTS survey_optins (
+  member_id    TEXT NOT NULL REFERENCES members(id),
+  provider     TEXT NOT NULL,
+  opted_in_at  TEXT NOT NULL,
+  PRIMARY KEY (member_id, provider)
 );
 
 -- A sponsored week's banner: the sponsor's ad that stays on the member's home screen for the week. Uploaded by staff,
@@ -393,7 +408,7 @@ CREATE TABLE IF NOT EXISTS events (
 `;
 
 /** Bump when SCHEMA changes in a way CREATE TABLE IF NOT EXISTS can't apply to an existing file. */
-const SCHEMA_VERSION = 37;
+const SCHEMA_VERSION = 38;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);

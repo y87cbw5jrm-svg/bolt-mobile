@@ -65,6 +65,7 @@ describe('a stolen survey-company key', () => {
   it('cannot take more than the daily limit per member', async () => {
     const h = harness({ tapresearch: TAP });
     const m = await h.join(30);
+    await h.app.inject({ method: 'POST', url: '/v1/me/surveys/tapresearch/opt-in', headers: m.auth });
     const uid = new URL((await h.app.inject({ method: 'POST', url: '/v1/me/surveys/tapresearch', headers: m.auth })).json().url).searchParams.get('uid')!;
     const before = (await me(h, m.auth)).bucketMb;
 

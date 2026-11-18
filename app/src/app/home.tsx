@@ -105,7 +105,9 @@ export default function Home() {
   // What the next message gives: it depends on what its sponsor pays. 0 when there's none right now.
   // BOLT's own sponsored messages first; otherwise an ad from the ad network (AdMob), which finds the advertisers.
   const direct = status?.rewardMbPerMessage ?? 0;
-  const useAdNetwork = direct === 0 && adsAvailable() && (status?.adRewardMb ?? 0) > 0;
+  // Ads from Google only for members who turned them on (Account).
+  const adNetworkHasAds = direct === 0 && adsAvailable() && (status?.adRewardMb ?? 0) > 0;
+  const useAdNetwork = adNetworkHasAds && status?.googleAds.on === true;
   const reward = useAdNetwork ? (status?.adRewardMb ?? 0) : direct;
 
   return (
@@ -298,6 +300,16 @@ export default function Home() {
             {status.messagesLeftToday > 0 ? t.home.messagesLeft(status.messagesLeftToday) : t.home.capReached}
           </Txt>
           {adNote ? <Notice>{adNote}</Notice> : null}
+          {adNetworkHasAds && !status.googleAds.on && status.googleAds.allowed ? (
+            <Notice>
+              <Txt variant="small">{t.home.googleAdsHint}</Txt>
+              <Pressable accessibilityRole="link" hitSlop={8} onPress={() => router.push('/account')}>
+                <Txt variant="small" style={{ textDecorationLine: 'underline', marginTop: 6 }}>
+                  {t.home.googleAdsOpen}
+                </Txt>
+              </Pressable>
+            </Notice>
+          ) : null}
           {useAdNetwork && Platform.OS === 'android' ? (
             <Notice>
               <Txt variant="small">{t.home.androidAdId}</Txt>

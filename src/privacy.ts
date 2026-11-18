@@ -94,6 +94,8 @@ export class Privacy {
       dataEarned: all('SELECT source, outcome, mb, created_at FROM credits WHERE member_id = ? ORDER BY created_at'),
       passkeys: all('SELECT created_at, last_used_at FROM passkeys WHERE member_id = ? ORDER BY created_at'),
       ageChecks: all('SELECT purpose, created_at, finished_at, outcome FROM age_checks WHERE member_id = ? ORDER BY created_at'),
+      // What the member said yes to: each survey company, and ads from Google (in status.googleAds).
+      surveyOptIns: all('SELECT provider, opted_in_at FROM survey_optins WHERE member_id = ? ORDER BY opted_in_at'),
       sponsoredWeeks: all(
         `SELECT c.sponsor, s.starts_at, s.ends_at FROM sponsored_weeks s JOIN campaigns c ON c.id = s.campaign_id
          WHERE s.member_id = ? ORDER BY s.starts_at`,
@@ -144,7 +146,7 @@ export class Privacy {
         .prepare(
           `UPDATE members SET birth_date_enc = NULL, consent_ref_enc = NULL, gender_enc = NULL, country_enc = NULL, token_hash = ?,
              sim_id = NULL, activation_code_enc = NULL, recovery_code_hash = NULL, push_token_enc = NULL,
-             bucket_mb = 0, applied_profile = NULL, surveys_on_at = NULL, survey_owed_mb = 0, parent_token_hash = NULL, parent_token_expires = NULL,
+             bucket_mb = 0, applied_profile = NULL, surveys_on_at = NULL, survey_owed_mb = 0, google_ads_at = NULL, parent_token_hash = NULL, parent_token_expires = NULL,
              age_check_idx = NULL, parent_check_idx = NULL,
              deleted_at = ? WHERE id = ?`,
         )
@@ -159,6 +161,7 @@ export class Privacy {
       this.db.prepare('DELETE FROM sponsored_weeks WHERE member_id = ?').run(memberId);
       this.db.prepare('DELETE FROM survey_payments WHERE member_id = ?').run(memberId);
       this.db.prepare('DELETE FROM age_checks WHERE member_id = ?').run(memberId);
+      this.db.prepare('DELETE FROM survey_optins WHERE member_id = ?').run(memberId);
       // Each survey company deletes its profile of the member's id: BitLabs through its API (Bolt.forgetSurveyIds, retried
       // on every tick), the others on a request staff forward from the console. Then the id goes.
       this.db.prepare('DELETE FROM survey_ids WHERE member_id = ? AND forgotten_at IS NOT NULL').run(memberId);
@@ -198,7 +201,7 @@ export class Privacy {
           .all(before(RETENTION.abandonedSignupDays)) as { id: string }[]
       ).map((r) => r.id);
       for (const id of abandoned) {
-        for (const table of ['passkey_challenges', 'ad_tickets', 'passkeys', 'payment_events', 'esim_replacements', 'esim_orders', 'payment_accounts', 'sponsored_weeks', 'survey_payments', 'survey_ids', 'age_checks', 'events']) {
+        for (const table of ['passkey_challenges', 'ad_tickets', 'passkeys', 'payment_events', 'esim_replacements', 'esim_orders', 'payment_accounts', 'sponsored_weeks', 'survey_payments', 'survey_ids', 'survey_optins', 'age_checks', 'events']) {
           this.db.prepare(`DELETE FROM ${table} WHERE member_id = ?`).run(id);
         }
         this.db.prepare('DELETE FROM views WHERE member_id = ?').run(id);

@@ -69,6 +69,12 @@
       title: 'Je kind wil BOLT mobile gebruiken',
       titleGiven: function (age) { return 'Je kind (' + age + ' jaar) gebruikt BOLT mobile'; },
       childDob: 'Geboortedatum van je kind',
+      googleAdsAllow: 'Mijn kind mag ook advertenties van Google aanzetten (niet verplicht). Google ziet dan het internetadres en het type telefoon van mijn kind.',
+      googleAdsTitle: 'Advertenties van Google',
+      googleAdsYes: 'Toegestaan: je kind kan ze aanzetten in de app.',
+      googleAdsNo: 'Niet toegestaan.',
+      googleAdsAllowBtn: 'Toestaan',
+      googleAdsStopBtn: 'Niet meer toestaan',
       childDobHint: 'BOLT gaat uit van de geboortedatum die jij invult, niet van wat je kind zelf heeft opgegeven.',
       childTooYoung: function (min) { return 'BOLT is er vanaf ' + min + ' jaar. Je kind kan BOLT nog niet gebruiken.'; },
       childTooYoungPaid: 'Volgens de geboortedatum die je invulde is je kind te jong voor BOLT. Je krijgt je betaling terug.',
@@ -86,7 +92,7 @@
       ads: function (info) { return [
         'Je kind kiest zelf of het een korte gesponsorde video bekijkt of een poll invult, in ruil voor data. Video’s spelen alleen via wifi.',
         'Wat de wet alleen voor volwassenen toestaat, krijgt je kind niet te zien: geen reclame voor alcohol, gokken en loterijen, leningen, tabak of vapes van de sponsors van BOLT, en geen reclame op basis van geslacht of gedrag.',
-        'Reclame van Google staat op de strengste instelling (‘kind’): niet gepersonaliseerd en met de kinderbescherming van Google.',
+        'Advertenties van Google alleen als jij dat hieronder toestaat én je kind ze zelf aanzet. Google ziet dan het internetadres en het type telefoon. Ze staan op de strengste instelling (‘kind’): niet gepersonaliseerd.',
         'Kinderen onder de 16 krijgen geen enquêtes van onderzoeksbureaus.',
         'Antwoorden op polls zijn anoniem: merken zien alleen totalen per leeftijdsgroep, geslacht en land.'
       ]; },
@@ -129,6 +135,12 @@
       title: 'Your child wants to use BOLT mobile',
       titleGiven: function (age) { return 'Your child (' + age + ') uses BOLT mobile'; },
       childDob: "Your child's date of birth",
+      googleAdsAllow: "My child may also turn on ads from Google (optional). Google then sees my child's phone's internet address and model.",
+      googleAdsTitle: 'Ads from Google',
+      googleAdsYes: 'Allowed: your child can turn them on in the app.',
+      googleAdsNo: 'Not allowed.',
+      googleAdsAllowBtn: 'Allow',
+      googleAdsStopBtn: 'Stop allowing',
       childDobHint: 'BOLT goes by the date of birth you fill in, not by what your child typed.',
       childTooYoung: function (min) { return 'BOLT is for children aged ' + min + ' and over. Your child can\'t use BOLT yet.'; },
       childTooYoungPaid: 'By the date of birth you filled in, your child is too young for BOLT. You will get your payment back.',
@@ -146,7 +158,7 @@
       ads: function (info) { return [
         'Your child chooses whether to watch a short sponsored video or answer a poll, for data. Videos only on Wi-Fi.',
         'What the law keeps for adults, your child doesn\'t get: no ads for alcohol, gambling and lotteries, credit, tobacco or vapes from BOLT\'s sponsors, and no ads chosen by gender or behaviour.',
-        'Ads from Google get its strictest setting (\'child\'): not personalised, with Google\'s protections for children.',
+        'Ads from Google only if you allow them below and your child turns them on. Google then sees the phone\'s internet address and model. They get Google\'s strictest setting (\'child\'): not personalised.',
         'No surveys from survey companies under 16.',
         'Poll answers are anonymous: brands only see totals per age group, gender and country.'
       ]; },
@@ -221,11 +233,23 @@
         wb.disabled = true;
         call('POST', '/v1/parent/withdraw', { confirm: 'DELETE' }).then(function () {
           info = null; token = ''; history.replaceState(null, '', location.pathname);
-          try { sessionStorage.removeItem('bolt.parent'); sessionStorage.removeItem('bolt.parent.child'); } catch (e) { /* nothing kept */ }
+          try { sessionStorage.removeItem('bolt.parent'); sessionStorage.removeItem('bolt.parent.child'); sessionStorage.removeItem('bolt.parent.google'); } catch (e) { /* nothing kept */ }
           show([notice(t.withdrawn)]);
         }).catch(function () { wb.disabled = false; main.appendChild(notice(t.error, true)); });
       });
       w.appendChild(wb);
+      // Ads from Google: the parent can allow them, or stop allowing them (they're then off at once).
+      var g = el('div', null, 'card');
+      g.appendChild(el('h2', t.googleAdsTitle));
+      g.appendChild(el('p', info.googleAdsAllowed ? t.googleAdsYes : t.googleAdsNo, 'muted'));
+      var gb2 = el('button', info.googleAdsAllowed ? t.googleAdsStopBtn : t.googleAdsAllowBtn, 'ghost');
+      gb2.addEventListener('click', function () {
+        gb2.disabled = true;
+        call('POST', '/v1/parent/google-ads', { allow: !info.googleAdsAllowed }).then(function (data) { info = data; render(); })
+          .catch(function () { gb2.disabled = false; main.appendChild(notice(t.error, true)); });
+      });
+      g.appendChild(gb2);
+      nodes.push(g);
       nodes.push(w);
       return show(nodes);
     }
@@ -242,6 +266,10 @@
       var l = el('label', null, 'check'); var i = document.createElement('input'); i.type = 'checkbox';
       l.appendChild(i); l.appendChild(el('span', text)); nodes.push(l); return i;
     });
+    // Optional: whether the child may turn on ads from Google. Off unless ticked.
+    var gl = el('label', null, 'check'); var gAds = document.createElement('input'); gAds.type = 'checkbox';
+    try { gAds.checked = sessionStorage.getItem('bolt.parent.google') === '1'; } catch (e) { /* not kept */ }
+    gl.appendChild(gAds); gl.appendChild(el('span', t.googleAdsAllow)); nodes.push(gl);
     // The child's date of birth: BOLT goes by the parent's, not the child's. Kept in this tab between the steps.
     var dobLabel = el('label', null, 'field');
     dobLabel.appendChild(el('span', t.childDob));
@@ -265,9 +293,9 @@
     ready();
     go.addEventListener('click', function () {
       go.disabled = true;
-      try { sessionStorage.setItem('bolt.parent.child', dob.value); } catch (e) { /* asked again */ }
+      try { sessionStorage.setItem('bolt.parent.child', dob.value); sessionStorage.setItem('bolt.parent.google', gAds.checked ? '1' : '0'); } catch (e) { /* asked again */ }
       // The next step: the payment page, or the bank. Both send the parent back here.
-      call('POST', '/v1/parent/consent', { childBirthDate: dob.value }).then(function (r) {
+      call('POST', '/v1/parent/consent', { childBirthDate: dob.value, googleAds: gAds.checked }).then(function (r) {
         if (r.childDecides) { show([el('h1', t.title), notice(t.childDecides)]); return; }
         if (r.checkoutUrl) { location.href = r.checkoutUrl; return; }
         if (r.ageCheckUrl) { location.href = r.ageCheckUrl; return; }

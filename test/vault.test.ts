@@ -19,7 +19,10 @@ describe('vault', () => {
 
   it('refuses a changed ciphertext, or one moved to another column', () => {
     const sealed = vault.seal('birth_date', '2009-05-04');
-    const flipped = sealed.slice(0, -2) + (sealed.endsWith('A') ? 'B' : 'A') + sealed.slice(-1);
+    // Change the second-to-last character to a different one (always different, whatever it was).
+    const i = sealed.length - 2;
+    const flipped = sealed.slice(0, i) + (sealed[i] === 'A' ? 'B' : 'A') + sealed.slice(i + 1);
+    assert.notEqual(flipped, sealed);
     assert.throws(() => vault.open('birth_date', flipped));
     assert.throws(() => vault.open('gender', sealed), 'bound to its column');
   });

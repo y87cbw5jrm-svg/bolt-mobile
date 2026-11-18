@@ -38,6 +38,7 @@ describe('members under 16: a parent agrees first', () => {
       consentedAt: null,
       paid: false,
       ageCheckTriesLeft: 3,
+      googleAdsAllowed: false,
       minAge: 13,
       parentMinAge: 25,
       esimPriceCents: 500,
