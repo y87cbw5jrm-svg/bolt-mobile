@@ -1,5 +1,7 @@
 # BOLT mobile backend
 
+**Web app (test version):** https://bolt-mobile-test.expo.app
+
 Backend for the BOLT mobile pilot in the Netherlands: free mobile data funded by sponsored messages, a €20 premium plan, and a promise that nobody gets cut off. BOLT is for everyone from 13 (`MIN_AGE`), teens and adults alike, with no upper age; under 16 a parent agrees first, and every ad, poll and survey a member sees fits their age.
 
 The member app (iPhone and Android) lives in [`app/`](app/README.md). How member data is protected, and what advertisers can see, is in [SECURITY.md](SECURITY.md).
