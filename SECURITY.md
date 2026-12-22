@@ -65,7 +65,7 @@ Only **age group, gender and country**, and only **as totals**.
 | Eavesdropping | Release builds of the app on phones refuse plain HTTP. HSTS on every response. TLS itself is set up at the load balancer. | `app/src/lib/session.tsx` |
 | Personal data in server logs | Request logs keep only the method and path: never the query string (callbacks carry tickets and signatures) and never the sender's IP address (rate limits work from memory). Tokens travel in headers, which aren't logged. A test checks the log for IP addresses, numbers, tokens, tickets and member ids. | `src/http.ts` |
 | Keeping data longer than needed | Codes and unpaid sign-ups: 30 days. Who watched what, and what a member earned by day: 90 days. Support history: 90 days. Staff audit: 2 years. Payment records: 7 years, as Dutch tax rules require, under an anonymous id once an account is deleted. | `src/privacy.ts` |
-| Vulnerable dependencies | CI fails on known vulnerabilities: moderate or worse for the server, high or worse for the app. Both had none on 16 November 2026 (the app pins one dependency of two build tools to its fixed version in `app/package.json`). | `.github/workflows/ci.yml` |
+| Vulnerable dependencies | CI fails on known vulnerabilities: moderate or worse for the server, high or worse for the app. On 22 December 2026 neither had any that serious (the app pins one dependency of three build tools to its fixed version in `app/package.json`). The three moderate ones left in the app sit in the CSS parser of its drawing library, which the app doesn't use. | `.github/workflows/ci.yml` |
 
 ## Where zero-knowledge proofs fit
 

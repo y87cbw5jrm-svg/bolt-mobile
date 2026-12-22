@@ -36,8 +36,8 @@ jobs:
           cache: npm
           cache-dependency-path: app/package-lock.json
       - run: npm ci
-      # High or critical issues in the app's dependencies fail the build. (Expo's build tooling
-      # currently carries moderate advisories with no fix released yet.)
+      # High or critical issues in the app's dependencies fail the build. (react-native-svg's CSS parser,
+      # which the app doesn't use, currently carries moderate advisories with no fix released yet.)
       - run: npm audit --omit=dev --audit-level=high
       - run: npm run typecheck
       - run: npm test
